@@ -3,20 +3,22 @@
 // mois, années), cumul jour par jour et moyenne des périodes d'avant. Aucune dépendance au DOM, au magasin ni à l'horloge :
 // les écrans passent les opérations (moves()), la monnaie, le portefeuille et la fonction qui donne la catégorie
 // principale (topOf).
-import { daysBetween, shiftDay } from './pace.js';
+import { daysBetween, shiftDay, typical } from './pace.js';
+export { typical };
 import { period, shiftWindow, parse, shortDate } from './format.js';
 
 /** @typedef {{ start: string, end: string }} Span  dates « AAAA-MM-JJ », bornes comprises */
-/** @typedef {{ cur: string, curOf: (t: any) => string, acc?: string|null, cat?: string|null, top?: (id: string) => string }} Scope
+/** @typedef {{ cur: string, curOf: (t: any) => string, acc?: string|null, cat?: string|null, top?: (id: string) => string, skip?: Set<string> }} Scope
  * cur : la devise comptée (les autres ne s'additionnent pas) ; curOf : la devise d'une opération ; acc : un portefeuille ;
- * cat : une catégorie principale (avec ses sous-catégories) ; top : la catégorie principale d'une catégorie. */
+ * cat : une catégorie principale (avec ses sous-catégories) ; top : la catégorie principale d'une catégorie ; skip : des
+ * opérations à laisser de côté (les dépenses prévues, pour comparer à d'habitude). */
 
 /** Nombre de jours d'une période. @param {Span} s */
 export const spanDays = s => daysBetween(s.start, s.end) + 1;
 
 /** Une opération compte-t-elle ? Ni annulée, ni prévue, dans la devise, et dans le portefeuille s'il y en a un. @param {any} t @param {Scope} sc */
 export function counted(t, sc) {
-  if (t.void || t.planned || sc.curOf(t) !== sc.cur) return false;
+  if (t.void || t.planned || sc.curOf(t) !== sc.cur || sc.skip?.has(t.id)) return false;
   return !sc.acc || t.accountId === sc.acc || t.toAccountId === sc.acc;
 }
 const inSpan = (/** @type {any} */ t, /** @type {Span} */ s) => t.date >= s.start && t.date <= s.end;
@@ -49,6 +51,47 @@ export function flows(list, span, sc) {
  */
 export function transferred(list, span, sc) {
   return list.reduce((s, t) => (t.type === 'transfer' && inSpan(t, span) && counted(t, sc) ? s + t.amount : s), 0);
+}
+
+/**
+ * Les trajets des virements (2026-11-28, avec l'utilisateur : une ligne « Virements » ne disait rien ; les trajets disent
+ * comment l'argent circule et ce qui part à l'abri) : par portefeuille de départ et d'arrivée, la somme et le nombre de
+ * fois, les plus gros d'abord.
+ * @param {any[]} list @param {Span} span @param {Scope} sc
+ * @returns {{ from: string, to: string, amount: number, count: number }[]}
+ */
+export function routes(list, span, sc) {
+  const m = new Map();
+  for (const t of list) {
+    if (t.type !== 'transfer' || !inSpan(t, span) || !counted(t, sc)) continue;
+    const k = `${t.accountId}>${t.toAccountId}`;
+    const r = m.get(k) || { from: t.accountId, to: t.toAccountId, amount: 0, count: 0 };
+    r.amount += t.amount; r.count++;
+    m.set(k, r);
+  }
+  return [...m.values()].sort((a, b) => b.amount - a.amount);
+}
+
+/**
+ * Une catégorie principale vue de près (2026-11-28, avec l'utilisateur : « sur quoi, exactement ») : ses opérations d'un
+ * type sur la période — combien de fois, la plus grosse, et la part de chaque sous-catégorie (id : la principale
+ * elle-même quand l'opération n'a pas de sous-catégorie), les plus grosses d'abord.
+ * @param {any[]} list @param {Span} span @param {Scope} sc @param {string} cat @param {'expense'|'income'} type
+ * @returns {{ count: number, total: number, max: { amount: number, date: string } | null, subs: { id: string, amount: number, count: number }[] }}
+ */
+export function inside(list, span, sc, cat, type) {
+  const m = new Map();
+  let count = 0, total = 0, max = /** @type {{ amount: number, date: string } | null} */ (null);
+  for (const t of list) {
+    if (t.type !== type || !inSpan(t, span) || !counted(t, sc) || topOfCat(sc, t.categoryId) !== cat) continue;
+    count++; total += t.amount;
+    if (!max || t.amount > max.amount) max = { amount: t.amount, date: t.date };
+    const id = t.categoryId || cat;
+    const r = m.get(id) || { id, amount: 0, count: 0 };
+    r.amount += t.amount; r.count++;
+    m.set(id, r);
+  }
+  return { count, total, max, subs: [...m.values()].sort((a, b) => b.amount - a.amount) };
 }
 
 /**
@@ -126,22 +169,23 @@ export function previousSpans(w, k, ms = 1) {
   return out;
 }
 
+
 /**
- * La moyenne de courbes cumulées, jour par jour sur `length` jours ; une courbe plus courte garde sa dernière valeur
- * (un mois de 28 jours face à un de 31). Arrondie à l'unité.
+ * La courbe ordinaire de courbes cumulées, jour par jour sur `length` jours (typical à chaque jour) ; une courbe plus
+ * courte garde sa dernière valeur (un mois de 28 jours face à un de 31).
  * @param {number[][]} curves @param {number} length
  */
-export function averageCurve(curves, length) {
+export function typicalCurve(curves, length) {
   if (!curves.length) return [];
-  return Array.from({ length }, (_, i) => Math.round(curves.reduce((s, c) => s + (c.length ? c[Math.min(i, c.length - 1)] : 0), 0) / curves.length));
+  return Array.from({ length }, (_, i) => typical(curves.map(c => (c.length ? c[Math.min(i, c.length - 1)] : 0))));
 }
 
 /**
- * La période contre la moyenne des périodes d'avant (« Comparé à la moyenne des 3 mois ») : le cumul jour par jour
- * jusqu'à aujourd'hui, la courbe moyenne sur toute la période, et la moyenne des totaux. Seules comptent les périodes
+ * La période contre d'habitude (les périodes d'avant, leur valeur ordinaire : typical) : le cumul jour par jour jusqu'à
+ * aujourd'hui, la courbe d'habitude sur toute la période, et le total d'habitude. Seules comptent les périodes
  * d'avant qui touchent l'historique (finissent après la première opération) ; rien à comparer, ou un seul jour : null.
  * @param {{ list: any[], span: Span, prev: Span[], sc: Scope, type: 'expense'|'income', today: string, first: string }} o
- * @returns {{ n: number, now: number[], avg: number[], avgTotal: number, upto: number }|null}
+ * @returns {{ n: number, now: number[], usual: number[], usualTotal: number, upto: number }|null}
  */
 export function compare({ list, span, prev, sc, type, today, first }) {
   const used = prev.filter(p => p.end >= first);
@@ -150,9 +194,81 @@ export function compare({ list, span, prev, sc, type, today, first }) {
   const upto = today < span.start ? 0 : Math.min(n, daysBetween(span.start, today) + 1);
   const now = cumulate(dailySums(list, span, sc, type), upto);
   const curves = used.map(p => cumulate(dailySums(list, p, sc, type)));
-  const avg = averageCurve(curves, n);
-  const avgTotal = Math.round(curves.reduce((s, c) => s + (c.length ? c[c.length - 1] : 0), 0) / curves.length);
-  return { n: used.length, now, avg, avgTotal, upto };
+  return { n: used.length, now, usual: typicalCurve(curves, n), usualTotal: typical(curves.map(c => (c.length ? c[c.length - 1] : 0))), upto };
+}
+
+/**
+ * D'habitude, sous-période par sous-période (2026-11-28, avec l'utilisateur : comparer la 1re semaine à ta 1re semaine
+ * d'avant, pas aux autres semaines du mois, où tombent souvent les charges fixes ; sans aller voir la période d'avant) :
+ * pour le rang i, la valeur ordinaire (typical) des entrées et des sorties du rang i des périodes d'avant (celles où il y avait déjà des
+ * opérations). null pour un rang qu'aucune période d'avant n'a.
+ * @param {{ list: any[], prev: Span[], sc: any, first: string, ms?: number, grain?: 'day'|'week'|'month'|'year', count: number }} o
+ * @returns {({ inc: number, out: number } | null)[]}
+ */
+export function usualBySub({ list, prev, sc, first, ms = 1, grain = undefined, count }) {
+  const seen = Array.from({ length: count }, () => ({ inc: /** @type {number[]} */ ([]), out: /** @type {number[]} */ ([]) }));
+  for (const p of prev.filter(x => x.end >= first)) {
+    subPeriods(p, ms, grain).slice(0, count).forEach((s, i) => {
+      const f = flows(list, s, sc);
+      seen[i].inc.push(f.inc); seen[i].out.push(f.out);
+    });
+  }
+  return seen.map(x => (x.inc.length ? { inc: typical(x.inc), out: typical(x.out) } : null));
+}
+
+// Ce qui a bougé (2026-11-28, avec l'utilisateur) : les seuils
+export const MOVED = { gap: 0.25, trend: 0.2, share: 0.05, income: 0.1, follow: 0.75, max: 3 };
+
+/**
+ * Ce qui a bougé, sur la période regardée : les catégories de sortie qui, à ce stade, s'écartent nettement de d'habitude
+ * (médiane des périodes d'avant) — d'au moins 25 % et d'au moins 5 % des sorties d'habitude à ce stade (pas pour 600 F
+ * de café). Les hausses d'abord, puis les baisses, chacune de la plus grosse à la plus petite ; 3 au plus.
+ * @param {{ list: any[], span: Span, prev: Span[], sc: Scope, today: string, first: string, cats: string[] }} o
+ * @returns {{ id: string, now: number, usual: number, diff: number }[]}
+ */
+export function gaps({ list, span, prev, sc, today, first, cats }) {
+  const all = compare({ list, span, prev, sc, type: 'expense', today, first });
+  if (!all || all.upto < 1) return [];
+  const floor = (all.usual[all.upto - 1] || 0) * MOVED.share;
+  const out = [];
+  for (const cat of cats) {
+    const c = compare({ list, span, prev, sc: { ...sc, cat }, type: 'expense', today, first });
+    if (!c) continue;
+    const now = c.now[c.upto - 1] || 0, usual = c.usual[c.upto - 1] || 0, diff = now - usual;
+    if (Math.abs(diff) >= Math.max(floor, 1) && Math.abs(diff) >= usual * MOVED.gap) out.push({ id: cat, now, usual, diff });
+  }
+  const up = out.filter(x => x.diff > 0).sort((a, b) => b.diff - a.diff), down = out.filter(x => x.diff < 0).sort((a, b) => a.diff - b.diff);
+  return [...up, ...down].slice(0, MOVED.max);
+}
+
+/**
+ * Ce qui monte doucement : les 3 derniers mois terminés contre les 3 d'avant (médiane de chaque bloc). recent et older :
+ * les 6 mois, du plus récent au plus ancien (previousSpans) ; il faut que le plus ancien touche l'historique (sinon rien).
+ * - rising : les catégories de sortie qui ont monté d'au moins 20 % et d'au moins 5 % des sorties d'avant, chacun des 3
+ *   derniers mois au-dessus d'avant ; 3 au plus ;
+ * - follows : les revenus ont monté d'au moins 10 % et les sorties d'au moins les ¾ de cette hausse — presque tout ce
+ *   qu'on gagne en plus repart.
+ * @param {{ list: any[], months: Span[], sc: Scope, first: string, cats: string[] }} o
+ * @returns {{ rising: { id: string, before: number, after: number, diff: number }[], follows: { inc: number, out: number } | null }}
+ */
+export function trends({ list, months, sc, first, cats }) {
+  if (months.length < 6 || months[5].end < first) return { rising: [], follows: null };
+  const recent = months.slice(0, 3), older = months.slice(3, 6);
+  const block = (/** @type {Span[]} */ ms, /** @type {(f: Span) => number} */ v) => typical(ms.map(v));
+  const outOf = (/** @type {Span} */ m, /** @type {string|null} */ cat = null) => flows(list, m, { ...sc, cat }).out;
+  const before = block(older, m => outOf(m)), after = block(recent, m => outOf(m));
+  const floor = Math.max(before * MOVED.share, 1);
+  // chacun des 3 derniers mois au-dessus d'avant : une marche, pas deux achats isolés (2026-11-28, avec l'utilisateur :
+  // 15 000 en août, rien en septembre, 30 000 en octobre passaient pour une hausse)
+  const rising = cats.map(id => ({ id, before: block(older, m => outOf(m, id)), after: block(recent, m => outOf(m, id)), low: Math.min(...recent.map(m => outOf(m, id))) }))
+    .map(x => ({ id: x.id, before: x.before, after: x.after, diff: x.after - x.before, low: x.low }))
+    .filter(x => x.diff >= floor && x.diff >= x.before * MOVED.trend && x.low > x.before)
+    .map(({ low, ...x }) => x)
+    .sort((a, b) => b.diff - a.diff).slice(0, MOVED.max);
+  const incB = block(older, m => flows(list, m, sc).inc), incA = block(recent, m => flows(list, m, sc).inc);
+  const incUp = incA - incB, outUp = after - before;
+  const follows = incB > 0 && incUp >= incB * MOVED.income && outUp >= incUp * MOVED.follow ? { inc: incUp, out: outUp } : null;
+  return { rising, follows };
 }
 
 /**
@@ -175,19 +291,22 @@ const rangeOf = (/** @type {string} */ a, /** @type {string} */ b) => (a === b ?
  * Les sous-périodes d'une période, pour les barres et les listes : des jours jusqu'à une semaine, des semaines (lundi →
  * dimanche, coupées aux bords de la période) jusqu'à deux mois, des mois jusqu'à environ deux ans, puis des années.
  * label : pour une liste (« 2 nov – 8 nov », « Novembre 2026 ») ; short : sous une barre (« 02/11 », « nov. », « 2026 »).
- * @param {Span} span @param {number} [ms] le jour de début du mois
+ * grain force le découpage (2026-11-28, avec l'utilisateur : un trimestre en cours, coupé à aujourd'hui, tombait en
+ * semaines ; il se lit en mois) : 'day', 'week', 'month' ou 'year' ; sans lui, selon la durée.
+ * @param {Span} span @param {number} [ms] le jour de début du mois @param {'day'|'week'|'month'|'year'} [grain]
  * @returns {{ start: string, end: string, label: string, short: string }[]}
  */
-export function subPeriods(span, ms = 1) {
+export function subPeriods(span, ms = 1, grain = undefined) {
   const n = spanDays(span);
+  const g = grain || (n > 800 ? 'year' : n > 62 ? 'month' : n > 7 ? 'week' : 'day');
   const out = [];
   const clip = (/** @type {string} */ a, /** @type {string} */ b) => ({ start: a < span.start ? span.start : a, end: b > span.end ? span.end : b });
-  if (n > 800) {
+  if (g === 'year') {
     for (let y = parse(span.start).getFullYear(); y <= parse(span.end).getFullYear(); y++) {
       const c = clip(`${y}-01-01`, `${y}-12-31`);
       out.push({ ...c, label: String(y), short: String(y) });
     }
-  } else if (n > 62) {
+  } else if (g === 'month') {
     for (let ref = span.start; ref <= span.end;) {
       const p = period(ref, ms);
       const c = clip(p.start, p.end);
@@ -196,7 +315,7 @@ export function subPeriods(span, ms = 1) {
       out.push({ ...c, label: whole ? (ms === 1 ? cap(monLong.format(named)) : rangeOf(c.start, c.end)) : rangeOf(c.start, c.end), short: mon.format(named) });
       ref = shiftDay(p.end, 1);
     }
-  } else if (n > 7) {
+  } else if (g === 'week') {
     const dow = (/** @type {string} */ d) => (parse(d).getDay() + 6) % 7;
     for (let a = shiftDay(span.start, -dow(span.start)); a <= span.end; a = shiftDay(a, 7)) {
       const c = clip(a, shiftDay(a, 6));

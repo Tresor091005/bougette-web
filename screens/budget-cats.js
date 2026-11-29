@@ -183,7 +183,7 @@ export const allScreen = {
     wireCatRows(app, ctx);
     wireDone(app, ctx);
     const rep = $('[data-report]', app);
-    if (rep) rep.onclick = () => { buzz(6); ctx.go('#/rapport/detail?type=expense'); };
+    if (rep) rep.onclick = () => { buzz(6); ctx.go('#/rapport'); };
   },
 };
 

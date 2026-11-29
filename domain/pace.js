@@ -1,7 +1,7 @@
 // Rythme du mois (D3) : jusqu'où tient l'argent à ce rythme, et les calculs de dates qui vont avec. Fonctions pures : aucune dépendance au DOM, au stockage ni à l'horloge.
 
 /** @typedef {{ start: string, end: string, days: number }} Period  dates « AAAA-MM-JJ », bornes comprises */
-/** @typedef {{ type: string, amount: number, date: string, planned?: boolean, categoryId?: string|null, cur?: string, schedule?: string|null }} Move */
+/** @typedef {{ id?: string, type: string, amount: number, date: string, planned?: boolean, categoryId?: string|null, cur?: string, schedule?: string|null }} Move */
 
 const DAY = 864e5;
 /** @param {string} d */
@@ -56,6 +56,20 @@ export function runway({ base, moves, today, period, window = 14, step = 1 }) {
 }
 
 /**
+ * D'habitude, la même règle dans toute l'app (2026-11-28, avec l'utilisateur : une moyenne, une seule période
+ * exceptionnelle la fausse — 10 000, 11 000 et 68 000 font 29 667 ; la médiane dit 11 000) : la médiane de quelques
+ * périodes ; de deux, la plus basse ; d'une, elle-même ; de rien, 0. Les dépenses prévues sont laissées de côté par
+ * l'appelant (skip) : prévues, elles ne font pas l'habitude.
+ * @param {number[]} values
+ */
+export function typical(values) {
+  if (!values.length) return 0;
+  const v = [...values].sort((a, b) => a - b), n = v.length;
+  if (n === 2) return v[0];
+  return n % 2 ? v[(n - 1) / 2] : Math.round((v[n / 2 - 1] + v[n / 2]) / 2);
+}
+
+/**
  * Ce mois face à d'habitude (2026-11-23, avec l'utilisateur : l'anneau « F / jour » se lisait comme ce qu'on a le droit
  * de dépenser ; comme Money Lover, on compare plutôt ce qui est dépensé depuis le début de la période à ce qui l'était
  * d'habitude au même jour). D'habitude : la moyenne des périodes d'avant (previous, la plus récente d'abord) que
@@ -67,11 +81,11 @@ export function runway({ base, moves, today, period, window = 14, step = 1 }) {
  * curveUsual (toute la période) : le cumul jour après jour, pour la courbe.
  * since (2026-11-27, avec l'utilisateur : les budgets) : la première dépense du journal entier, quand `moves` ne
  * porte que celles d'une catégorie — une période d'avant est couverte par le journal, pas par la catégorie seule.
- * @param {{ moves: Move[], today: string, current: Period, previous: Period[], since?: string }} o
+ * @param {{ moves: Move[], today: string, current: Period, previous: Period[], since?: string, skip?: Set<string>|null }} o
  * @returns {{ now: number, usual: number, pct: number|null, months: number, day: number, curveNow: number[], curveUsual: number[] }}
  */
-export function habitPace({ moves, today, current, previous, since }) {
-  const spends = moves.filter(m => m.type === 'expense' && !m.planned && m.date <= today);
+export function habitPace({ moves, today, current, previous, since, skip = null }) {
+  const spends = moves.filter(m => m.type === 'expense' && !m.planned && m.date <= today && !(m.id && skip?.has(m.id)));
   const first = since ?? spends.reduce((d, m) => (m.date < d ? m.date : d), today);
   /** le cumul jour après jour d'une période (jusqu'à `upTo` compris) @param {Period} p @param {string} upTo */
   const cumul = (p, upTo) => {
@@ -84,8 +98,7 @@ export function habitPace({ moves, today, current, previous, since }) {
   const nowAll = cumul(current, today);
   const curveNow = nowAll.slice(0, day + 1);
   const used = previous.filter(p => first <= p.start).map(p => cumul(p, p.end));
-  const curveUsual = Array.from({ length: current.days }, (_, i) =>
-    used.length ? Math.round(used.reduce((n, c) => n + c[Math.min(i, c.length - 1)], 0) / used.length) : 0);
+  const curveUsual = Array.from({ length: current.days }, (_, i) => typical(used.map(c => c[Math.min(i, c.length - 1)])));
   const now = curveNow[day] || 0, usual = curveUsual[day] || 0;
   return { now, usual, pct: used.length && usual > 0 ? Math.round((now / usual - 1) * 100) : null, months: used.length, day, curveNow, curveUsual };
 }

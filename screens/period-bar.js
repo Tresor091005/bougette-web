@@ -72,7 +72,7 @@ export function swipePeriods(scr, perEl, moving, onDir = () => {}) {
   scr.addEventListener('click', e => { if (swallow) { e.stopPropagation(); e.preventDefault(); swallow = false; } }, true);
   scr.addEventListener('pointerdown', (/** @type {any} */ e) => {
     const el = /** @type {Element} */ (e.target);
-    if (!e.isPrimary || e.button > 0 || el.closest('.ops-tabs, .ops-find, input')) return;
+    if (!e.isPrimary || e.button > 0 || el.closest('.ops-tabs, .ops-find, input, .rp-scroll')) return;
     const on = $('.ops-tab.on', perEl);
     if (!on) return;
     const sib = n => (n && n.classList.contains('ops-tab') ? n : null);
@@ -123,13 +123,14 @@ export function swipePeriods(scr, perEl, moving, onDir = () => {}) {
 export const reportState = { unit: 'month' };
 if (typeof window !== 'undefined') window.addEventListener('bougette:space', () => { reportState.unit = 'month'; });
 /**
- * Adresse d'un écran de rapport : route = '' (Rapport), 'net', 'detail' ou 'categorie'. Portefeuille, période, type et
+ * Adresse d'un écran de rapport : route = '' (Rapport), 'categorie' ou 'operations' (dest : un trajet de virements). Portefeuille, période, type et
  * catégorie dans l'adresse, comme le Journal (opsHref).
- * @param {string} route @param {{ acc?: string|null, from?: string|null, to?: string|null, type?: string|null, cat?: string|null }} [f]
+ * @param {string} route @param {{ acc?: string|null, dest?: string|null, from?: string|null, to?: string|null, type?: string|null, cat?: string|null }} [f]
  */
-export function reportHref(route = '', { acc = null, from = null, to = null, type = null, cat = null } = {}) {
+export function reportHref(route = '', { acc = null, dest = null, from = null, to = null, type = null, cat = null } = {}) {
   const q = new URLSearchParams();
   if (acc) q.set('acc', acc);
+  if (dest) q.set('vers', dest);
   if (from && to) { q.set('from', from); q.set('to', to); }
   if (type) q.set('type', type);
   if (cat) q.set('cat', cat);

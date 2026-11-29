@@ -56,16 +56,17 @@ export const accountPill = (a, size = '') => `<span class="pill ${size}" style="
 export const negBadge = (a, bal) => (bal < 0 && blocksNegative(a) ? '<span class="badge-neg">négatif</span>' : '');
 
 // Grille de catégories ; résout l'id choisi, ou null si on ferme. all : case « Toutes » pour les filtres.
-export function pickCategory({ type = 'expense', current = null, title = 'Catégorie', all = false } = {}) {
+export function pickCategory({ type = 'expense', current = null, title = 'Catégorie', all = false, subs = true } = {}) {
   return new Promise(resolve => {
     let picked = null;
-    // la liste partagée (catlist.js) ; type 'any' : dépenses puis revenus ; all : « Toutes les catégories » en tête
+    // la liste partagée (catlist.js) ; type 'any' : dépenses puis revenus ; all : « Toutes les catégories » en tête ; subs : false,
+    // les principales seules (le rapport d'une catégorie, 2026-11-28)
     const types = type === 'any' ? [['expense', 'Dépenses'], ['income', 'Revenus']] : [[type, '']];
     const allRow = all ? `<div class="group cl-g">${rowHTML({ cls: `cl-row${current === '*' ? ' on' : ''}`, attrs: 'data-cat="*"', pill: `<span class="pill">${icon('squares-four')}</span>`,
       title: 'Toutes les catégories', end: current === '*' ? `<span class="end">${icon('check')}</span>` : '' })}</div>` : '';
     const s = openSheet(`${sheetHead({ title })}
       ${catSearchHTML()}
-      <div class="cl" data-tree>${allRow}${types.map(([t, label]) => `${label ? `<div class="section-h cl-h"><h2>${label}</h2></div>` : ''}<div data-part>${catTreeHTML({ type: t, current })}</div>`).join('')}</div>
+      <div class="cl" data-tree>${allRow}${types.map(([t, label]) => `${label ? `<div class="section-h cl-h"><h2>${label}</h2></div>` : ''}<div data-part>${catTreeHTML({ type: t, current, withSubs: subs })}</div>`).join('')}</div>
       <div class="cl-none" data-none hidden>${NONE_ILLU}<p class="cl-none-t">Aucune catégorie trouvée.</p></div>`, {
       cls: 'pick-sheet', label: title, onClose: () => resolve(picked),
     });

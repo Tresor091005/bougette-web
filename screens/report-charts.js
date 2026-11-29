@@ -1,6 +1,6 @@
 // Les dessins des rapports (2026-11-27, avec l'utilisateur : reproduit de Money Lover) : l'anneau des catégories (parts
 // de la teinte de la catégorie, icône et pourcentage au bout d'un trait), les barres par sous-période (entrées au-dessus
-// de la ligne zéro, sorties dessous) et la courbe cumulée du mois contre la moyenne. SVG à la main, sans bibliothèque ;
+// de la ligne zéro, sorties dessous). SVG à la main, sans bibliothèque ;
 // les couleurs viennent des jetons de theme.css (--cN, --gain, --loss, --accent-text, --ink-2, --line, --rule), le style
 // de screens.css (.rp-*). Les icônes sont du HTML posé sur le dessin (une icône de catégorie n'est pas un dessin SVG).
 import { moneyShort, money, esc } from '../core/format.js';
@@ -40,7 +40,7 @@ export function smoothPath(p) {
  * @param {Part[]} parts @param {{ big?: boolean, total?: number, cur?: string }} [o]
  */
 export function donutHTML(parts, { big = false, total = 0, cur = undefined } = {}) {
-  const W = big ? 320 : 120, H = big ? 336 : 120, cx = W / 2, cy = big ? 168 : 60;
+  const W = big ? 320 : 120, H = big ? 372 : 120, cx = W / 2, cy = big ? 186 : 60;
   const R = big ? 84 : 56, r = big ? 50 : 34, rm = (R + r) / 2, th = R - r;
   const sum = parts.reduce((s, p) => s + p.amount, 0);
   const pct = percents(parts.map(p => p.amount));
@@ -60,20 +60,14 @@ export function donutHTML(parts, { big = false, total = 0, cur = undefined } = {
     marks.push({ i, mid, share: p.amount / sum });
     a += sweep;
   });
-  // les icônes : les plus grosses parts d'abord, jamais deux trop proches (la pastille et son pourcentage doivent tenir)
   let badges = '', lines = '';
   if (big && sum > 0) {
-    const kept = /** @type {number[]} */ ([]);
-    for (const m of [...marks].sort((x, y) => y.share - x.share)) {
-      if (m.share < 0.04 || pct[m.i] < 1 || kept.some(k => Math.abs(Math.atan2(Math.sin(marks[k].mid - m.mid), Math.cos(marks[k].mid - m.mid))) < 0.34)) continue;
-      kept.push(m.i);
-    }
-    for (const i of kept.sort((x, y) => x - y)) {
-      const p = parts[i], m = marks[i];
-      const [x0, y0] = pt(m.mid, R), [x1, y1] = pt(m.mid, R + 36 - 15), [px, py] = pt(m.mid, R + 36), [tx, ty] = pt(m.mid, R + 36 + 26);
+    for (const { i, tier } of badged(parts)) {
+      const p = parts[i], m = marks[i], d = STEM[tier];
+      const [x0, y0] = pt(m.mid, R), [x1, y1] = pt(m.mid, R + d - 15), [px, py] = pt(m.mid, R + d), [tx, ty] = pt(m.mid, R + d + 26);
       lines += `<line x1="${f1(x0)}" y1="${f1(y0)}" x2="${f1(x1)}" y2="${f1(y1)}" stroke="var(--${p.tint || 'c0'})" stroke-width="1.5"/>`;
       const at = (/** @type {number} */ x, /** @type {number} */ y) => `left:${((x / W) * 100).toFixed(2)}%;top:${((y / H) * 100).toFixed(2)}%`;
-      badges += `<span class="rp-badge" data-badge="${esc(p.id || '')}" style="${at(px, py)}">${p.cat ? chip(p.cat, 'sm') : `<span class="pill sm acc">${icon('tag')}</span>`}</span>`
+      badges += `<span class="rp-badge" data-badge="${esc(p.id || '')}" style="${at(px, py)}">${p.cat ? chip(p.cat, 'sm') : `<span class="pill sm acc">${icon(p.id === '~virements' ? 'arrows-left-right' : 'tag')}</span>`}</span>`
         + `<span class="rp-pct" style="${at(tx, ty)}">${pct[i]} %</span>`;
     }
   }
@@ -83,54 +77,74 @@ export function donutHTML(parts, { big = false, total = 0, cur = undefined } = {
     <svg viewBox="0 0 ${W} ${H}" aria-hidden="true" data-donut>${lines}${ring}</svg>${badges}${big ? `<div class="rp-mid"><span>Total</span><b>${esc(money(total, { cur }))}</b></div>` : ''}</div>`;
 }
 
+// la longueur des tiges du grand anneau (à partir du bord extérieur, R = 84) : courte, puis longue quand la courte est prise
+const STEM = [36, 66];
+
 /**
- * Des barres par sous-période : up au-dessus de la ligne zéro, down dessous (up seul pour un graphique simple). Une ligne de
- * grille et son montant court tous les pas de l'axe ; les noms des périodes dessous (penchés au-delà de 7).
- * @param {{ short: string, up: number, down?: number }[]} items @param {{ cur?: string, upCls?: string, downCls?: string }} [o]
+ * Les parts qui portent leur icône sur le grand anneau (2026-11-28, avec l'utilisateur : la règle ne dépend que de la
+ * taille) : de la plus grosse à la plus petite, chacune sur une tige courte, sinon longue si la courte est trop près d'une
+ * autre pastille (la longue ne va pas sur les côtés : elle sortirait du dessin) ; dès qu'une ne tient nulle part, ou pèse
+ * moins de 4 %, elle et toutes les plus petites se listent sous l'anneau (report.js). Jamais une grosse en bas et une plus
+ * petite sur l'anneau.
+ * @param {Part[]} parts @returns {{ i: number, tier: number }[]} leurs rangs et leur tige (0 courte, 1 longue), dans l'ordre
  */
-export function barsHTML(items, { cur = undefined, upCls = 'gain', downCls = 'loss' } = {}) {
-  const W = 320, L = 44, top = 8, tilt = items.length > 7, plotH = 150, H = top + plotH + (tilt ? 36 : 26);
-  const { step, hi, lo } = axisFor(Math.max(0, ...items.map(x => x.up)), Math.max(0, ...items.map(x => x.down || 0)));
-  const unit = plotH / (hi + lo), y0 = top + hi * unit, slot = (W - L) / Math.max(1, items.length), bw = Math.min(slot * 0.62, 40);
-  let g = '';
-  for (let v = -lo; v <= hi; v += step) {
-    const y = y0 - v * unit;
-    g += `<line class="${v === 0 ? 'zero' : 'grid'}" x1="${L}" x2="${W}" y1="${f1(y)}" y2="${f1(y)}"/><text class="ax" x="${L - 6}" y="${f1(y + 4)}" text-anchor="end">${esc(v === 0 ? '0' : moneyShort(v, { cur }).replace(/\s*(F|FCFA)$/, ''))}</text>`;
+export function badged(parts) {
+  const sum = parts.reduce((s, p) => s + p.amount, 0);
+  if (!(sum > 0)) return [];
+  const pct = percents(parts.map(p => p.amount));
+  let a = 0;
+  const marks = parts.map((p, i) => { const sweep = (p.amount / sum) * 2 * Math.PI, m = { i, mid: a + sweep / 2, share: p.amount / sum }; a += sweep; return m; });
+  const apart = (/** @type {number} */ x, /** @type {number} */ y) => Math.abs(Math.atan2(Math.sin(x - y), Math.cos(x - y)));
+  // l'écart d'angle minimal entre deux pastilles : même tige (courte, longue), tiges différentes
+  const NEED = [[0.34, 0.22], [0.22, 0.27]];
+  const kept = /** @type {{ i: number, tier: number }[]} */ ([]);
+  for (const m of [...marks].sort((x, y) => y.share - x.share)) {
+    if (m.share < 0.04 || pct[m.i] < 1) break;
+    const fits = (/** @type {number} */ tier) => (tier === 0 || Math.abs(Math.sin(m.mid)) <= 0.8)
+      && kept.every(k => apart(marks[k.i].mid, m.mid) >= NEED[tier][k.tier]);
+    const tier = fits(0) ? 0 : fits(1) ? 1 : -1;
+    if (tier < 0) break;
+    kept.push({ i: m.i, tier });
   }
-  let bars = '', names = '';
-  items.forEach((x, i) => {
-    const cx = L + slot * (i + 0.5);
-    if (x.up > 0) bars += `<rect class="${upCls}" data-bar x="${f1(cx - bw / 2)}" y="${f1(y0 - x.up * unit)}" width="${f1(bw)}" height="${f1(Math.max(1.5, x.up * unit))}" rx="2"/>`;
-    if ((x.down || 0) > 0) bars += `<rect class="${downCls}" data-bar x="${f1(cx - bw / 2)}" y="${f1(y0)}" width="${f1(bw)}" height="${f1(Math.max(1.5, (x.down || 0) * unit))}" rx="2"/>`;
-    const ly = top + plotH + 16;
-    names += tilt ? `<text class="ax" x="${f1(cx)}" y="${ly}" text-anchor="end" transform="rotate(-40 ${f1(cx)} ${ly})">${esc(x.short)}</text>`
-      : `<text class="ax" x="${f1(cx)}" y="${ly}" text-anchor="middle">${esc(x.short)}</text>`;
-  });
-  return `<svg class="rp-bars" viewBox="0 0 ${W} ${H}" aria-hidden="true" data-bars>${g}${bars}${names}</svg>`;
+  return kept.sort((x, y) => x.i - y.i);
 }
 
 /**
- * La courbe cumulée : la période en trait épais d'accent jusqu'à aujourd'hui (un point dessus), la moyenne des périodes
- * d'avant en gris sur toute la durée (un point à la même date) ; le repère vertical à aujourd'hui, dessous la date du
- * début, celle d'aujourd'hui et celle de la fin.
- * @param {{ now: number[], avg: number[], n: number, start: string, end: string, at: string }} o
+ * Des barres par sous-période : up seul pour un graphique simple ; avec down, les deux côte à côte au-dessus de zéro (entrées
+ * en vert, sorties en rouge, collées : 2026-11-28, avec l'utilisateur, plus lisible que les sorties sous la ligne). Une ligne
+ * de grille et son montant court tous les pas de l'axe ; les noms des périodes dessous (penchés au-delà de 7).
+ * Chaque sous-période se touche (data-i) ; sel : celle qu'on lit, les autres pâlissent. upN / downN : d'habitude (2026-11-28,
+ * avec l'utilisateur) : le squelette de la barre en pointillés neutres, sans couleur, sur chaque sous-période.
+ * @param {{ short: string, up: number, down?: number, upN?: number|null, downN?: number|null }[]} items @param {{ cur?: string, upCls?: string, downCls?: string, sel?: number|null }} [o]
  */
-export function curveHTML({ now, avg, n, start, end, at }) {
-  const W = 320, H = 130, pad = 6;
-  const max = Math.max(1, ...now, ...avg) * 1.08;
-  const x = (/** @type {number} */ i) => pad + (i / Math.max(1, n - 1)) * (W - 2 * pad);
-  const y = (/** @type {number} */ v) => H - pad - (v / max) * (H - 2 * pad);
-  const pts = (/** @type {number[]} */ c) => c.map((v, i) => [x(i), y(v)]);
-  const last = now.length - 1;
-  const mark = last >= 0 && last < n;
-  const dot = (/** @type {string} */ cls, /** @type {number} */ v) => `<circle class="${cls}" cx="${f1(x(last))}" cy="${f1(y(v))}" r="4.5"/>`;
-  const pos = mark ? (x(last) / W) * 100 : 0;
-  return `<svg class="rp-curve" viewBox="0 0 ${W} ${H}" aria-hidden="true" data-curve>
-    <line class="base" x1="${pad}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}"/>
-    ${mark ? `<line class="tick" x1="${f1(x(last))}" x2="${f1(x(last))}" y1="${pad}" y2="${H - pad}"/>` : ''}
-    <path class="avg" d="${smoothPath(pts(avg))}"/>
-    <path class="now" d="${smoothPath(pts(now))}"/>
-    ${mark ? dot('avg', avg[Math.min(last, avg.length - 1)] || 0) + dot('now', now[last]) : ''}
-  </svg>
-  <div class="rp-axis"><span>${esc(start)}</span>${mark && pos > 16 && pos < 84 ? `<span class="at" style="left:${pos.toFixed(1)}%">${esc(at)}</span>` : ''}<span>${esc(end)}</span></div>`;
+export function barsHTML(items, { cur = undefined, upCls = 'gain', downCls = 'loss', sel = null } = {}) {
+  // une largeur minimale par sous-période (2026-11-28, avec l'utilisateur : sur « Tout », tout se serrait, illisible) : au-delà,
+  // le dessin défile à l'horizontale et l'axe des montants reste en place à gauche
+  const W = 320, L = 44, top = 8, plotH = 150, H = top + plotH + 26, MIN = 46; // MIN : « 02/11 » et un blanc de chaque côté
+  const pair = items.some(x => x.down !== undefined);
+  const { step, hi, lo } = axisFor(Math.max(0, ...items.map(x => Math.max(x.up, x.down || 0, x.upN || 0, x.downN || 0))), 0);
+  const slot = Math.max(MIN, (W - L) / Math.max(1, items.length)), PW = slot * Math.max(1, items.length);
+  const unit = plotH / (hi + lo), y0 = top + hi * unit, bw = Math.min(slot * (pair ? 0.38 : 0.62), pair ? 20 : 40);
+  let ax = '', g = '';
+  for (let v = -lo; v <= hi; v += step) {
+    const y = y0 - v * unit;
+    ax += `<text class="ax" x="${L - 6}" y="${f1(y + 4)}" text-anchor="end">${esc(v === 0 ? '0' : moneyShort(v, { cur }).replace(/\s*(F|FCFA)$/, ''))}</text>`;
+    g += `<line class="${v === 0 ? 'zero' : 'grid'}" x1="0" x2="${f1(PW)}" y1="${f1(y)}" y2="${f1(y)}"/>`;
+  }
+  let bars = '', names = '';
+  items.forEach((x, i) => {
+    const cx = slot * (i + 0.5), dim = sel !== null && sel !== i ? ' dim' : '';
+    const bar = (/** @type {number} */ v, /** @type {string} */ c, /** @type {number} */ x0) => (v > 0
+      ? `<rect class="${c}${dim}" data-bar x="${f1(x0)}" y="${f1(y0 - v * unit)}" width="${f1(bw)}" height="${f1(Math.max(1.5, v * unit))}" rx="2"/>` : '');
+    // d'habitude : le squelette de la barre en pointillés neutres, de zéro à son niveau, sur chaque sous-période
+    const usual = (/** @type {number|null|undefined} */ n, /** @type {number} */ x0) => (n && n > 0
+      ? `<rect class="usual${dim}" x="${f1(x0 + 0.75)}" y="${f1(y0 - n * unit + 0.75)}" width="${f1(bw - 1.5)}" height="${f1(Math.max(0, n * unit - 0.75))}" rx="2"/>` : '');
+    bars += pair ? bar(x.up, upCls, cx - bw) + bar(x.down || 0, downCls, cx) + usual(x.upN, cx - bw) + usual(x.downN, cx)
+      : bar(x.up, upCls, cx - bw / 2) + usual(x.upN, cx - bw / 2);
+    bars += `<rect class="hit" data-i="${i}" x="${f1(slot * i)}" y="0" width="${f1(slot)}" height="${H}"/>`;
+    names += `<text class="ax${sel === i ? ' on' : ''}" x="${f1(cx)}" y="${top + plotH + 16}" text-anchor="middle">${esc(x.short)}</text>`;
+  });
+  // les deux dessins à la même échelle : l'axe prend L/W de la largeur, le dessin PW/(W-L) du reste
+  return `<div class="rp-bars" aria-hidden="true" data-bars><svg class="rp-axis-y" viewBox="0 0 ${L} ${H}" style="flex-basis:${f1((L / W) * 100)}%">${ax}</svg>
+    <div class="rp-scroll" data-scroll><svg viewBox="0 0 ${f1(PW)} ${H}" style="width:${f1((PW / (W - L)) * 100)}%">${g}${bars}${names}</svg></div></div>`;
 }

@@ -506,6 +506,8 @@ export const closedReserves = walletId => lazy('reserves', s => V.reservesOf(s))
   .sort((a, b) => (a.closed < b.closed ? 1 : a.closed > b.closed ? -1 : 0));
 export const reserveChain = id => V.reserveChain(S(), id);
 // Réserve utilisée par une opération (D17), ou null : la catégorie dit pour quoi, la réserve d'où l'argent était préparé.
+// les opérations qui ont utilisé une dépense prévue (D17) : les rapports les laissent de côté pour comparer à d'habitude
+export const reservedEntries = () => lazy('reservedEntries', s => new Set(V.reservesOf(s).flatMap(r => r.uses)));
 export const reserveOfEntry = entryId => lazy('reserveByEntry', s => { const m = new Map(); for (const r of V.reservesOf(s)) for (const e of r.uses) m.set(e, r); return m; }).get(entryId) || null;
 export const reserveReconducted = id => V.reconducted(S(), id);
 export const reserveDeletedUses = r => V.deletedUses(S(), r);

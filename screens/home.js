@@ -2,12 +2,14 @@
 // dans « Protofinance ») : une grille de tuiles, un chiffre par tuile (« 26 / 30 nov ») ; chaque style y garde ses
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
-import { settings, accounts, countedAccounts, balances, transactions, budgetReport, txCur, category } from '../core/store.js';
-import { DUE } from '../domain/words.js';
-import { period, today, money, esc, parse, shortDate, stepOf } from '../core/format.js';
+import { settings, accounts, countedAccounts, balances, transactions, budgetReport, txCur, category, reservedEntries } from '../core/store.js';
+import { DUE, RES } from '../domain/words.js';
+import { period, today, money, moneyShort, esc, parse, shortDate, stepOf, approx } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { runway, daysBetween, habitPace } from '../domain/pace.js';
+import { axisFor } from '../domain/report.js';
+import { PACE_SAME } from '../domain/budgets.js';
 import { unread } from '../core/inbox.js';
 import { openInboxSheet } from './backup.js';
 import { openEntry } from './entry.js';
@@ -31,16 +33,22 @@ const amt = v => esc(money(v)).replace(/\s*(F|FCFA)$/, '');
 /**
  * La courbe du rythme (revue le 2026-11-23, avec l'utilisateur) : d'habitude en trait fin pointillé sur toute la période,
  * ce mois-ci en trait plein avec une aire légère dessous, un point sur aujourd'hui ; lissée (courbe de Bézier entre les
- * jours). big : la feuille du détail, avec la date de début, aujourd'hui et la fin dessous.
+ * jours). big : la feuille du détail, avec la date de début, aujourd'hui et la fin dessous. Des repères en hauteur
+ * (2026-11-29, avec l'utilisateur : sans eux, la courbe ne disait pas combien) : en grand, une ligne et son montant à
+ * chaque pas de l'axe ; sur la tuile, rien (trop petite pour qu'un montant y dise quelque chose).
  * @param {ReturnType<typeof habitPace>} h @param {string} cls @param {{ big?: boolean, start?: string, end?: string, today?: string }} [o]
  */
 function habitCurve(h, cls, { big = false, start = '', end = '', today: now = '' } = {}) {
   if (!h.months && !h.now) return '';
-  const W = big ? 320 : 140, H = big ? 120 : 58, pad = 4;
+  const W = big ? 320 : 140, H = big ? 120 : 58, pad = 4, L = big ? 40 : pad;
   const n = Math.max(2, h.curveUsual.length);
-  const max = Math.max(1, ...h.curveUsual, ...h.curveNow) * 1.08;
-  const x = (/** @type {number} */ i) => pad + (i / (n - 1)) * (W - 2 * pad);
+  const { step, hi } = axisFor(Math.max(1, ...h.curveUsual, ...h.curveNow), 0);
+  const max = hi;
+  const x = (/** @type {number} */ i) => L + (i / (n - 1)) * (W - L - pad);
   const y = (/** @type {number} */ v) => H - pad - (v / max) * (H - 2 * pad);
+  const short = (/** @type {number} */ v) => esc(moneyShort(v).replace(/\s*(F|FCFA)$/, ''));
+  let grid = '';
+  if (big) for (let v = step; v <= hi; v += step) grid += `<line class="grid" x1="${L}" x2="${W - pad}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${short(v)}</text>`;
   /** une courbe lissée par les points (report-charts.js) @param {number[]} c */
   const path = c => smoothPath(c.map((v, i) => [x(i), y(v)]));
   const last = h.curveNow.length - 1;
@@ -49,7 +57,8 @@ function habitCurve(h, cls, { big = false, start = '', end = '', today: now = ''
   const gid = `hg-${cls}`;
   return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
     <defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent-text)" stop-opacity=".38"/><stop offset="1" stop-color="var(--accent-text)" stop-opacity="0"/></linearGradient></defs>
-    <line class="base" x1="${pad}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}"/>
+    ${grid}
+    <line class="base" x1="${L}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}"/>${big ? `<text class="ax" x="${L - 6}" y="${H - pad + 4}" text-anchor="end">0</text>` : ''}
     ${big ? `<line class="tick" x1="${x(last).toFixed(1)}" x2="${x(last).toFixed(1)}" y1="${pad}" y2="${H - pad}"/>` : ''}
     ${h.months ? `<path class="usual" d="${path(h.curveUsual)}"/>` : ''}
     ${area ? `<path class="area" d="${area}" fill="url(#${gid})"/>` : ''}
@@ -69,7 +78,7 @@ function openHabitSheet(h, day, cur, dates) {
     <div class="hb-nums"><div><span class="hb-l"><i class="hb-k now"></i>Ce mois-ci, au ${esc(day)}</span><b>${esc(money(h.now, { cur }))}</b></div>
       <div><span class="hb-l"><i class="hb-k usual"></i>D’habitude, au ${esc(day)}</span><b>${h.months ? esc(money(h.usual, { cur })) : '—'}</b></div></div>
     ${habitCurve(h, 'hb-curve', { big: true, ...dates })}
-    <p class="field-note">${h.months ? `D’habitude : la moyenne de ${h.months > 1 ? `tes ${h.months} derniers mois` : 'ton dernier mois'}, au même jour. ` : 'Pas encore de mois complet pour comparer : reviens le mois prochain. '}Toutes tes dépenses notées, ${DUE.theMany} comprises, sans les opérations à venir.</p>
+    <p class="field-note">${h.months ? `D’habitude : ${h.months > 2 ? `le milieu de tes ${h.months} derniers mois` : h.months > 1 ? 'le plus bas de tes 2 derniers mois' : 'ton dernier mois'}, au même jour, sans ${RES.theMany}. ` : 'Pas encore de mois complet pour comparer : reviens le mois prochain. '}Toutes tes dépenses notées, ${DUE.theMany} comprises, sans les opérations à venir.</p>
   </div>`, { label: 'Rythme' });
 }
 
@@ -105,11 +114,15 @@ export function render(app, { go }) {
 
   // anneau : le rythme par jour ; plein quand l'argent tient tout le mois
   // le rythme face à d'habitude (2026-11-23, avec l'utilisateur : l'anneau « F / jour » se lisait comme ce qu'on a le droit
-  // de dépenser) : dépensé depuis le début de la période, face à la moyenne des 3 d'avant au même jour
-  const habit = habitPace({ moves, today: t, current: p, previous: [1, 2, 3].map(k => period(t, st.monthStart, -k)) });
-  const habitV = habit.pct == null ? '—' : `${habit.pct > 0 ? '+' : habit.pct < 0 ? '−' : ''}${Math.abs(habit.pct)} %`;
+  // de dépenser) : dépensé depuis le début de la période, face à d'habitude au même jour (la médiane des 3 d'avant, typical)
+  const habit = habitPace({ moves, today: t, current: p, previous: [1, 2, 3].map(k => period(t, st.monthStart, -k)), skip: reservedEntries() });
+  // l'écart en francs (2026-11-29, avec l'utilisateur : en début de mois un % s'affole — +200 % pour 2 000 F), arrondi ;
+  // comme d'habitude à 10 % près (PACE_SAME), comme ailleurs
+  const gap = approx(habit.now - habit.usual, main);
+  const same = habit.pct != null && Math.abs(habit.now - habit.usual) <= habit.usual * PACE_SAME;
+  const habitV = habit.pct == null ? '—' : same ? '=' : `${gap > 0 ? '+' : '−'}${amt(Math.abs(gap))}`;
   const habitS = habit.pct == null ? (habit.months ? 'Rien d’habitude à cette date' : 'Pas encore d’habitude')
-    : `${habit.pct > 0 ? 'de plus' : habit.pct < 0 ? 'de moins' : 'comme'} que d’habitude`;
+    : same ? 'comme d’habitude' : `${gap > 0 ? 'de plus' : 'de moins'} que d’habitude`;
 
   // échéances à payer d'ici la fin du mois
   const dues = report.dues;
@@ -140,13 +153,13 @@ export function render(app, { go }) {
       <button type="button" class="pf-t" data-go="#/mois"><span class="pf-l">Disponible<i>:</i></span>
         <span class="pf-row"><b class="pf-v sm${report.available < 0 ? ' loss' : ''}">${amt(report.available)}</b><span class="pf-d">F</span></span></button>
 
-      <button type="button" class="pf-t w tall" data-go="#/rapport/detail?type=expense"><span class="pf-l">Dépenses · ${esc(p.label)}<i>${perWeek.map((_, i) => `<em class="${i === nowWeek ? 'on' : ''}">S${i + 1}</em>`).join(' ')}</i></span>
+      <button type="button" class="pf-t w tall" data-go="#/rapport"><span class="pf-l">Dépenses · ${esc(p.label)}<i>${perWeek.map((_, i) => `<em class="${i === nowWeek ? 'on' : ''}">S${i + 1}</em>`).join(' ')}</i></span>
         <span class="pf-row"><span class="pf-col"><span class="pf-s">${esc(shortDate(t))}</span><b class="pf-v">${amt(spent)}</b></span>
           <span class="pf-bars" aria-hidden="true">${perWeek.map((v, i) => `<i class="${i === nowWeek ? 'on' : ''}" style="height:${Math.max(4, Math.round((v / maxW) * 100))}%"></i>`).join('')}</span></span></button>
 
       <button type="button" class="pf-t habit" data-habit><span class="pf-l">Rythme<i>:</i></span>
         ${habitCurve(habit, 'pf-curve')
-          ? `<b class="pf-v sm${habit.pct != null && habit.pct > 10 ? ' warn' : ''}">${habitV}</b>${habitCurve(habit, 'pf-curve')}`
+          ? `<b class="pf-v xs${habit.pct != null && !same && gap > 0 ? ' warn' : ''}">${habitV}</b>${habitCurve(habit, 'pf-curve')}`
           // rien à tracer encore : le chiffre en bas, comme À payer à côté (2026-11-24, avec l'utilisateur)
           : `<span class="pf-row"><b class="pf-v">${habitV}</b></span>`}
         <span class="pf-s pf-say">${esc(habitS)}</span></button>

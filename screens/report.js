@@ -1,35 +1,34 @@
-// Rapports (2026-11-27, avec l'utilisateur : reproduit de Money Lover ; on enlèvera ou renommera plus tard, avec lui) :
-//   #/rapport            Rapport : le solde et le portefeuille, la période, solde au début et à la fin, Revenu net, Par
-//                        catégorie (deux anneaux, Entrées | Sorties), Virements
-//   #/rapport/net        Vue d'ensemble : le net par sous-période (barres, puis une ligne chacune)
-//   #/rapport/detail     Détail des sorties (ou des entrées, ?type=income) : total, moyenne par jour, comparé à la moyenne
-//                        des 3 périodes d'avant (la courbe cumulée), Répartition (l'anneau) | Tendance (les barres)
-//   #/rapport/categorie  Rapport d'une catégorie : mêmes chiffres, barres par sous-période, liste → Journal filtré
+// Rapports (2026-11-27, reproduits de Money Lover ; resserrés et racontés les 2026-11-28 et 29 avec l'utilisateur : quatre
+// pages qui racontaient la même chose, des listes qui répétaient le dessin, on s'y perdait) :
+//   #/rapport             le solde et le portefeuille, la période, puis en étapes, chacune une phrase avant son dessin :
+//                         Combien (gardé ou puisé, reçu et dépensé contre d'habitude), Quand (barres par sous-période),
+//                         Où (Sorties | Entrées | Virements, l'anneau qui se touche), Ce qui a bougé, Bilan
+//   #/rapport/categorie   une catégorie : Combien, Quand, Sur quoi (ses sous-catégories), Combien de fois, et ses opérations
+//                         qui s'ouvrent et se ferment sur place
+//   #/rapport/operations  les opérations d'un trajet de virements, à lire seulement : la fin du parcours
+// #/rapport/net et #/rapport/detail (anciennes adresses) ouvrent #/rapport.
 // Même barre d'onglets de période que le Journal (period-bar.js), le calendrier en haut à droite choisit l'échelle. La
 // période, le portefeuille, le type et la catégorie vivent dans l'adresse (?acc=&from=&to=&type=&cat=). Une seule devise :
 // celle du portefeuille choisi, sinon la principale. Les calculs sont dans src/domain/report.js, les dessins dans
 // report-charts.js.
-import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals } from '../core/store.js';
-import { money, esc, today, windowOf, windowFor, shortDate, addDays } from '../core/format.js';
+import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries } from '../core/store.js';
+import { money, esc, today, windowOf, windowFor, shortDate, addDays, approx } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { buzz, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, fitText, $, $$ } from '../core/ui.js';
 import { pickAccount, pickCategory, pickDate } from './pickers.js';
 import { topbarHTML, wireBack, sheetHead, rowHTML, sectionHTML } from './parts.js';
-import { opsHref } from './transactions.js';
+import { txRow } from './common.js';
 import { UNITS, tabsFor, tabHTML, centerTab, swipePeriods, reportHref, reportState } from './period-bar.js';
-import { flows, byCategory, transferred, percents, perDay, previousSpans, compare, subPeriods, spanDays } from '../domain/report.js';
-import { donutHTML, barsHTML, curveHTML } from './report-charts.js';
+import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub } from '../domain/report.js';
+import { PACE_SAME } from '../domain/budgets.js';
+import { donutHTML, barsHTML, badged } from './report-charts.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-// ce qui se garde d'un rendu à l'autre : la bascule Répartition | Tendance et la courbe dépliée (l'adresse, elle, garde la période)
-const ui = { mode: 'share', curve: false };
-if (typeof window !== 'undefined') window.addEventListener('bougette:space', () => Object.assign(ui, { mode: 'share', curve: false }));
-
-// ce que dit « 3 périodes d'avant » selon l'échelle : [au pluriel, pour une seule]
-const BEFORE = {
-  day: ['jours', 'au jour d’avant'], week: ['semaines', 'à la semaine d’avant'], month: ['mois', 'au mois d’avant'],
-  quarter: ['trimestres', 'au trimestre d’avant'], year: ['années', 'à l’année d’avant'], custom: ['périodes', 'à la période d’avant'],
-};
+// le découpage des barres selon l'échelle : une semaine en jours, un mois en semaines, un trimestre, une année et « Tout »
+// en mois (2026-11-28, avec l'utilisateur) ; des dates choisies : en jours jusqu'à une semaine, en semaines jusqu'à deux mois,
+// puis en mois ; « Tout » et des dates choisies passent en années au-delà de deux ans
+/** @type {Record<string, 'day'|'week'|'month'>} */
+const GRAIN = { week: 'day', month: 'week', quarter: 'month', year: 'month', all: 'month' };
 
 /** Filtres lus dans l'adresse ; un portefeuille ou une catégorie disparus sont ignorés. La catégorie est une catégorie principale. */
 function readFilters() {
@@ -38,7 +37,7 @@ function readFilters() {
   const span = !!(from && to && DAY.test(from) && DAY.test(to) && from <= to);
   return {
     acc: acc && account(acc) ? acc : null, cat: cat && category(cat) ? topOf(cat) : null,
-    type: type === 'income' ? 'income' : type === 'expense' ? 'expense' : null, from: span ? from : null, to: span ? to : null,
+    type: type === 'income' || type === 'expense' || type === 'transfer' ? type : null, from: span ? from : null, to: span ? to : null,
   };
 }
 
@@ -70,7 +69,7 @@ function screen(app, ctx, { route, title, back, head = false, pre = () => '', wi
       ctx.refresh();
     });
   };
-  const env = { app, fl, w, ms, acc, cur, list, first, span, shown, sc, route, ctx, setFilters, paint: () => {}, setPeriod: (/** @type {any} */ nw) => {} };
+  const env = { sel: /** @type {number|null} */ (null), barsLeft: /** @type {number|undefined} */ (undefined), app, fl, w, ms, acc, cur, list, first, span, shown, sc, route, ctx, setFilters, paint: () => {}, setPeriod: (/** @type {any} */ nw) => {} };
   /** Le choix d'une échelle ou de dates : « Tout » n'a pas de dates dans l'adresse (period-bar.js). */
   env.setPeriod = nw => {
     reportState.unit = nw.unit;
@@ -213,62 +212,132 @@ function openPeriod(env, further) {
 // ---------- morceaux communs ----------
 const cls = (/** @type {number} */ v) => (v > 0 ? 'gain' : v < 0 ? 'loss' : '');
 /** La pastille d'une catégorie principale (ou « Sans catégorie »). @param {string|null} id */
-const pillOf = id => (id ? chip(category(id)) : `<span class="pill acc">${icon('tag')}</span>`);
+const pillOf = id => (id === XFER ? `<span class="pill acc">${icon('arrows-left-right')}</span>` : id ? chip(category(id)) : `<span class="pill acc">${icon('tag')}</span>`);
+// la part « Virements » de l'anneau, avec un portefeuille choisi
+const XFER = '~virements';
 const nameOf = (/** @type {string|null} */ id) => (id ? category(id)?.name || 'Sans catégorie' : 'Sans catégorie');
 /** Une opération dans une autre devise est-elle dans la période ? (la note « Sans les opérations dans une autre devise ») @param {any} env */
 const hasForeign = ({ list, span, fl, cur }) => list.some((/** @type {any} */ t) => !t.void && !t.planned && t.date >= span.start && t.date <= span.end
   && txCur(t) !== cur && (!fl.acc || t.accountId === fl.acc || t.toAccountId === fl.acc));
 const foreignNote = (/** @type {any} */ env) => (hasForeign(env) ? '<p class="ops-note rp-note">Sans les opérations dans une autre devise.</p>' : '');
-/** Le Journal sur une période (et ce qu'il faut garder du filtre). @param {any} env @param {{ from?: string, to?: string, type?: string|null, cat?: string|null }} p */
-const opsTo = (env, p) => opsHref({ acc: env.fl.acc, from: p.from || env.span.start, to: p.to || env.span.end, type: p.type || null, cat: p.cat || null });
-/** Les parts de l'anneau d'un type. @param {any} env @param {'expense'|'income'} type */
+/** Les opérations derrière un chiffre, sur la période : la fin du parcours (#/rapport/operations). @param {any} env @param {{ type?: string|null, cat?: string|null, acc?: string|null, dest?: string|null }} p */
+const opsTo = (env, p) => reportHref('operations', { acc: p.acc ?? env.fl.acc, dest: p.dest || null, from: env.span.start, to: env.span.end, type: p.type || null, cat: p.cat || null });
+/**
+ * Les parts de l'anneau d'un type. Avec un portefeuille choisi, ses virements y sont une part « Virements » (2026-11-28,
+ * avec l'utilisateur : pour lui, l'argent qui arrive est une entrée ; l'anneau et le revenu net disent alors la même chose).
+ * @param {any} env @param {'expense'|'income'} type
+ */
 function partsOf(env, type) {
   const { rows, total } = byCategory(env.list, env.span, env.sc, type);
-  return {
-    total,
-    parts: rows.map(r => { const c = r.id ? category(r.id) : null; return { id: r.id, amount: r.amount, tint: c?.color || 'c0', name: nameOf(r.id), cat: c }; }),
-  };
+  const parts = rows.map(r => { const c = r.id ? category(r.id) : null; return { id: r.id, amount: r.amount, tint: c?.color || 'c0', name: nameOf(r.id), cat: c }; });
+  if (!env.fl.acc) return { total, parts };
+  const f = flows(env.list, env.span, env.sc), moved = (type === 'income' ? f.inc : f.out) - total;
+  if (moved > 0) parts.push({ id: XFER, amount: moved, tint: 'c0', name: 'Virements', cat: null });
+  return { total: total + Math.max(0, moved), parts: parts.sort((a, b) => b.amount - a.amount) };
 }
-/** Une ligne de sous-période, qui ouvre le Journal sur elle. */
-const subRow = (/** @type {string} */ label, /** @type {string} */ amount, /** @type {string} */ href, /** @type {string} */ tone) => rowHTML({
-  cls: 'rp-subrow', attrs: `data-go="${esc(href)}"`, title: esc(label), end: `<span class="end"><span class="amt ${tone}">${amount}</span>${icon('caret-right')}</span>` });
-
-/** « Total » et « Moyenne par jour ». @param {any} env @param {number} total @param {'expense'|'income'} type */
-function figuresHTML(env, total, type) {
-  const tone = type === 'income' ? 'gain' : 'loss';
-  return `<div class="rp-figs"><div><span class="eyebrow">Total</span><b class="rp-big ${tone}">${esc(money(total, { cur: env.cur }))}</b></div>
-    <div><span class="eyebrow">Moyenne par jour</span><b class="rp-big ${tone}">${esc(money(perDay(total, env.span, today()), { cur: env.cur }))}</b></div></div>`;
-}
-/** « Comparé à la moyenne des 3 mois », avec Afficher/Masquer la courbe cumulée. @param {any} env @param {'expense'|'income'} type @param {string|null} cat */
+/**
+ * À ce stade (2026-11-28, avec l'utilisateur : la courbe cumulée et son Afficher/Masquer répétaient les barres ; il en
+ * reste « globalement au-dessus ou en dessous », et un montant suffit, dit comme la Marge de Plan) : l'écart avec
+ * d'habitude au même jour de la période (moyenne des périodes d'avant, arrondie : approx), rouge quand c'est moins bien
+ * (plus de sorties, moins d'entrées), vert quand c'est mieux, sans couleur à 10 % près (PACE_SAME) ; « Sur la période »
+ * quand elle est finie.
+ * @param {any} env @param {'expense'|'income'} type @param {string|null} cat
+ */
 function compareHTML(env, type, cat) {
-  const { w, ms, span } = env;
-  if (!w.start) return '';
-  const c = compare({ list: env.list, span, prev: previousSpans(w, 3, ms), sc: { ...env.sc, cat }, type, today: today(), first: env.first });
-  if (!c) return '';
-  const [many, one] = BEFORE[w.unit] || BEFORE.custom;
-  const head = c.n > 1 ? `Comparé à la moyenne des ${c.n} ${many}` : `Comparé ${one}`;
-  let curve = '';
-  if (ui.curve && c.upto > 0) {
-    const day = addDays(span.start, c.upto - 1);
-    curve = `<div class="rp-curvebox">${curveHTML({ now: c.now, avg: c.avg, n: spanDays(span), start: shortDate(span.start), end: shortDate(span.end), at: day === today() ? 'aujourd’hui' : shortDate(day) })}
-      <div class="rp-legend"><span><i class="rp-k now"></i>Cette période, au ${esc(shortDate(day))}<b>${esc(money(c.now[c.upto - 1] || 0, { cur: env.cur }))}</b></span>
-        <span><i class="rp-k avg"></i>Moyenne, au ${esc(shortDate(day))}<b>${esc(money(c.avg[c.upto - 1] || 0, { cur: env.cur }))}</b></span></div></div>`;
-  }
-  return `<div class="rp-cmp"><div class="rp-cmpt"><span class="eyebrow">${esc(head)}</span><b class="rp-avg">${esc(money(c.avgTotal, { cur: env.cur }))}</b></div>
-    <button type="button" class="fchip" data-curve aria-pressed="${ui.curve}">${icon(ui.curve ? 'eye-slash' : 'eye')}${ui.curve ? 'Masquer' : 'Afficher'}</button></div>${curve}`;
+  const p = paceOf(env, type, cat);
+  if (!p) return '';
+  const { cur } = env;
+  // une ligne comme la Marge de Plan : le nom, l'écart signé (rouge quand c'est moins bien), « sur X d'habitude » ; sans
+  // habitude (0), pas d'écart à donner (2026-11-29, avec l'utilisateur : « 3 475 F dépensés, 3 500 F de plus que
+  // d'habitude » ne collait pas)
+  const when = p.end ? 'Sur la période' : 'À ce stade';
+  if (!p.usual) return `<div class="b-marge rp-pace"><span>${when}</span><span class="of">pas encore d’habitude ici</span></div>`;
+  return `<div class="b-marge rp-pace"><span>${when}</span><b class="${p.tone}">${p.gap > 0 ? '+' : ''}${esc(money(p.gap, { cur }))}</b><span class="of">sur ${esc(money(p.usual, { cur }))} d’habitude</span></div>`;
 }
-/** Branche Afficher/Masquer la courbe. @param {any} env @param {HTMLElement} el */
-function wireCompare(env, el) {
-  const b = $('[data-curve]', el);
-  if (b) b.onclick = () => { ui.curve = !ui.curve; buzz(6); env.paint(); };
+/**
+ * L'écart avec d'habitude au même jour de la période (moyenne des périodes d'avant, arrondie), null sans période d'avant.
+ * tone : '' à 10 % près (PACE_SAME), 'loss' quand c'est moins bien (plus de sorties, moins d'entrées), 'gain' sinon.
+ * @param {any} env @param {'expense'|'income'} type @param {string|null} cat
+ */
+function paceOf(env, type, cat) {
+  const { w, ms, span, cur } = env;
+  if (!w.start) return null;
+  // les dépenses prévues ne comptent ni dans d'habitude ni dans la période : prévues, elles ne sont pas un écart
+  const c = compare({ list: env.list, span, prev: previousSpans(w, 3, ms), sc: { ...env.sc, cat, skip: reservedEntries() }, type, today: today(), first: env.first });
+  if (!c || c.upto < 1) return null;
+  const now = c.now[c.upto - 1] || 0, usual = approx(c.usual[c.upto - 1] || 0, cur), diff = now - usual;
+  const same = Math.abs(diff) <= usual * PACE_SAME;
+  const bad = type === 'income' ? diff < 0 : diff > 0;
+  return { now, usual, gap: approx(diff, cur), tone: same ? '' : bad ? 'loss' : 'gain', end: c.upto >= spanDays(span) };
 }
-/** Les barres par sous-période (une seule série de ce type), puis la liste des sous-périodes. @param {any} env @param {'expense'|'income'} type @param {string|null} cat */
-function trendHTML(env, type, cat) {
-  const subs = subPeriods(env.shown, env.ms);
-  const rows = subs.map(s => { const f = flows(env.list, s, { ...env.sc, cat }); return { s, v: type === 'income' ? f.inc : f.out }; });
-  const tone = type === 'income' ? 'gain' : 'loss';
-  return `${barsHTML(rows.map(r => ({ short: r.s.short, up: r.v })), { cur: env.cur, upCls: tone })}
-    <div class="group plain-list rp-list">${rows.map(r => subRow(r.s.label, esc(money(r.v, { cur: env.cur })), opsTo(env, { from: r.s.start, to: r.s.end, type, cat }), tone === 'gain' ? 'in' : 'out')).join('')}</div>`;
+/**
+ * Des barres par sous-période, et sous elles les montants exacts de celle qu'on touche (la dernière d'abord : 2026-11-28,
+ * avec l'utilisateur, l'axe donne l'ordre de grandeur, pas le niveau atteint). pair : entrées et sorties côte à côte.
+ * @param {any} env @param {{ cat?: string|null, type?: 'expense'|'income', pair?: boolean }} o
+ */
+/**
+ * Le découpage des barres et son grain. « Tout » et Personnalisé : en mois jusqu'à deux ans, en années au-delà
+ * (2026-11-28, avec l'utilisateur : sinon le nombre de barres grandit sans fin).
+ * @param {any} env @returns {{ subs: ReturnType<typeof subPeriods>, grain: 'day'|'week'|'month'|'year'|undefined }}
+ */
+function cutOf(env) {
+  const free = env.w.unit === 'all' || env.w.unit === 'custom';
+  /** @type {'day'|'week'|'month'|'year'|undefined} */
+  let grain = GRAIN[env.w.unit] || (free && spanDays(env.shown) > 62 ? 'month' : undefined);
+  let subs = subPeriods(env.shown, env.ms, grain);
+  if (free && subs.length > 24) { grain = 'year'; subs = subPeriods(env.shown, env.ms, grain); }
+  return { subs, grain };
+}
+function barsBlock(env, { cat = null, type = 'expense', pair = false }) {
+  const { subs, grain } = cutOf(env);
+  if (subs.length < 2) return '';
+  // d'habitude : les mêmes rangs des 3 périodes d'avant (pas pour « Tout »)
+  const usual = usualBySub({ list: env.list, prev: previousSpans(env.w, 3, env.ms), sc: { ...env.sc, cat, skip: reservedEntries() }, first: env.first, ms: env.ms, grain, count: subs.length });
+  const rows = subs.map((s, i) => { const f = flows(env.list, s, { ...env.sc, cat }); return { s, inc: f.inc, out: f.out, u: usual[i] }; });
+  const sel = env.sel !== null && env.sel < rows.length ? env.sel : rows.length - 1;
+  const r = rows[sel], m = (/** @type {number} */ v) => esc(money(v, { cur: env.cur }));
+  // le net de la sous-période aussi (2026-11-28, avec l'utilisateur : la Vue d'ensemble d'hier le donnait)
+  const net = r.inc - r.out, u = r.u;
+  const sn = (/** @type {number} */ v) => esc(money(v, { cur: env.cur, sign: v > 0 }));
+  // sous chaque montant, d'habitude au même rang
+  // une moyenne s'arrondit (« d’hab. 5 800 », pas 5 817 : 2026-11-28, avec l'utilisateur)
+  const hab = (/** @type {number} */ v, /** @type {boolean} */ sign = false) => (u ? `<i>d’hab. ${esc(money(approx(v, env.cur), { cur: env.cur, sign: sign && v > 0 }))}</i>` : '');
+  const read = pair ? `<span class="in">Entrées <b>${m(r.inc)}</b>${hab(u?.inc || 0)}</span><span class="out">Sorties <b>${m(r.out)}</b>${hab(u?.out || 0)}</span><span class="${net > 0 ? 'in' : net < 0 ? 'out' : ''}">Net <b>${sn(net)}</b>${hab((u?.inc || 0) - (u?.out || 0), true)}</span>`
+    : `<span class="${type === 'income' ? 'in' : 'out'}"><b>${m(type === 'income' ? r.inc : r.out)}</b>${hab((type === 'income' ? u?.inc : u?.out) || 0)}</span>`;
+  const items = rows.map(x => (pair ? { short: x.s.short, up: x.inc, down: x.out, upN: x.u?.inc, downN: x.u?.out }
+    : { short: x.s.short, up: type === 'income' ? x.inc : x.out, upN: type === 'income' ? x.u?.inc : x.u?.out }));
+  return `<div class="rp-barsbox" data-barsbox>${barsHTML(items, { cur: env.cur, upCls: type === 'income' || pair ? 'gain' : 'loss', sel })}
+    <div class="rp-read${pair ? ' three' : ''}"><span class="rp-readl">${esc(r.s.label)}</span>${read}</div></div>`;
+}
+/**
+ * Un toucher sur une sous-période en lit les montants : seul le bloc des barres se redessine (2026-11-28, avec
+ * l'utilisateur : tout redessiner rejouait l'animation des autres barres de la page pour rien).
+ * @param {any} env @param {HTMLElement} el @param {{ cat?: string|null, type?: 'expense'|'income', pair?: boolean }} o
+ */
+function wireBars(env, el, o) {
+  const sc = /** @type {HTMLElement|null} */ ($('[data-barsbox] [data-scroll]', el));
+  if (!sc) return;
+  // les montants en colonnes, rapetissés s'il le faut ; s'ils ne tiennent toujours pas (7 chiffres et plus sur un petit
+  // écran), un par ligne (2026-11-28, avec l'utilisateur)
+  const read = $('[data-barsbox] .rp-read', el);
+  fitText(read, '.rp-read b', 11);
+  // « d’hab. » compte aussi : coupé, il ne dirait plus rien
+  if ($$('b, i', read).some(b => b.scrollWidth > b.clientWidth + 1)) { read.classList.add('stack'); $$('b', read).forEach(b => (b.style.fontSize = '')); }
+  // la dernière sous-période en vue d'abord, puis le défilement reste où on l'a laissé
+  sc.scrollLeft = env.barsLeft ?? sc.scrollWidth;
+  // qu'il y a d'autres barres à côté : le bord fondu du côté où ça continue (2026-11-28, avec l'utilisateur : sans ça, on
+  // ne devine pas que ça défile)
+  const edges = () => {
+    sc.classList.toggle('more-l', sc.scrollLeft > 2);
+    sc.classList.toggle('more-r', sc.scrollLeft + sc.clientWidth < sc.scrollWidth - 2);
+  };
+  sc.onscroll = edges;
+  edges();
+  $$('[data-i]', sc).forEach(b => (b.onclick = () => { env.sel = Number(/** @type {HTMLElement} */ (b).dataset.i); env.barsLeft = sc.scrollLeft; buzz(6);
+    const box = /** @type {HTMLElement} */ ($('[data-barsbox]', el));
+    box.outerHTML = barsBlock(env, o);
+    wireBars(env, el, o);
+  }));
 }
 
 // ---------- #/rapport ----------
@@ -276,61 +345,106 @@ function mainBody(env) {
   const { list, span, sc, cur, acc } = env;
   const t = flows(list, span, sc);
   const bal = (/** @type {string} */ d) => (acc ? balances(d)[acc.id] || 0 : totalBalance(d, cur));
-  const line = (/** @type {string} */ label, /** @type {number} */ v) => `<div class="rp-line"><span>${label}</span><b>${esc(money(v, { cur }))}</b></div>`;
+  const line = (/** @type {string} */ label, /** @type {string} */ v) => `<div class="rp-line"><span>${label}</span><b>${v}</b></div>`;
   const max = Math.max(t.inc, t.out, 1);
   const bar = (/** @type {string} */ label, /** @type {number} */ v, /** @type {string} */ tone, /** @type {string} */ text) => `<div class="rp-hb"><div class="rp-hl"><span>${label}</span><b class="${tone}">${esc(text)}</b></div>
     <div class="rp-track"><i class="${tone}" style="width:${v ? Math.max(2, Math.round((v / max) * 100)) : 0}%"></i></div></div>`;
-  const col = (/** @type {'income'|'expense'} */ type) => {
-    const { parts, total } = partsOf(env, type);
-    return `<button type="button" class="rp-col" data-go="${esc(reportHref('detail', { ...env.fl, type }))}" data-col="${type}"><span class="rp-ch"><span>${type === 'income' ? 'Entrées' : 'Sorties'}</span>${icon('caret-right')}</span>
-      <b class="${type === 'income' ? 'gain' : 'loss'}">${esc(money(total, { cur }))}</b>${donutHTML(parts, { cur })}</button>`;
-  };
-  const moved = transferred(list, span, sc);
-  const html = `${sectionHTML({ cls: 'rp-first', body: `${line('Solde au début', bal(addDays(span.start, -1)))}${line('Solde à la fin', bal(span.end))}` })}
-    ${sectionHTML({ title: 'Revenu net', body: `<button type="button" class="rp-tap" data-go="${esc(reportHref('net', env.fl))}" data-net>
-      <div class="big s${t.net < 0 ? ' neg' : ''} rp-big">${splitAmount(Math.abs(t.net), { cur, neg: t.net < 0 })}</div>
-      ${bar('Entrées', t.inc, 'gain', money(t.inc, { cur, sign: t.inc > 0 }))}${bar('Sorties', t.out, 'loss', money(-t.out, { cur }))}
-      <span class="rp-more">Vue d’ensemble${icon('caret-right')}</span></button>` })}
-    ${sectionHTML({ title: 'Par catégorie', body: `<div class="rp-cols">${col('income')}${col('expense')}</div>` })}
-    ${sectionHTML({ cls: 'rp-xfer', body: `<div class="group plain-list">${rowHTML({ pill: '<span class="pill acc">' + icon('arrows-left-right') + '</span>', title: 'Virements',
-      attrs: `data-go="${esc(opsTo(env, { type: 'transfer' }))}" data-xfer`, end: `<span class="end"><span class="amt">${esc(money(moved, { cur }))}</span>${icon('caret-right')}</span>` })}</div>` })}
+  const net = barsBlock(env, { pair: true });
+  const type = env.fl.type || 'expense';
+  const html = `${sectionHTML({ cls: 'rp-first', body: `${line('Solde au début', esc(money(bal(addDays(span.start, -1)), { cur })))}${line('Solde à la fin', esc(money(bal(span.end), { cur })))}` })}
+    ${sectionHTML({ title: 'Revenu net', body: `<div data-net><div class="big s${t.net < 0 ? ' neg' : ''} rp-big">${splitAmount(Math.abs(t.net), { cur, neg: t.net < 0 })}</div>
+      ${bar('Entrées', t.inc, 'gain', money(t.inc, { cur, sign: t.inc > 0 }))}${bar('Sorties', t.out, 'loss', money(-t.out, { cur }))}${net}</div>` })}
+    ${movedHTML(env)}
+    ${sectionHTML({ title: 'Par catégorie', body: `<div class="rp-seg">${seg([['expense', 'Sorties'], ['income', 'Entrées'], ['transfer', 'Virements']], type, 'rp-type')}</div>
+      <div data-type>${type === 'transfer' ? transfersHTML(env) : shareHTML(env, type)}</div>` })}
     ${foreignNote(env)}`;
-  return { html };
-}
-
-// ---------- #/rapport/net ----------
-function netBody(env) {
-  const { list, span, sc, cur } = env;
-  const t = flows(list, span, sc);
-  const rows = subPeriods(env.shown, env.ms).map(s => ({ s, ...flows(list, s, sc) }));
-  const html = `<section class="section rp-first"><div class="eyebrow">Revenu net</div>
-      <div class="big s${t.net < 0 ? ' neg' : ''} rp-big">${splitAmount(Math.abs(t.net), { cur, neg: t.net < 0 })}</div>
-      ${barsHTML(rows.map(r => ({ short: r.s.short, up: r.inc, down: r.out })), { cur })}</section>
-    <div class="group plain-list rp-list">${rows.map(r => rowHTML({ cls: 'rp-net', attrs: `data-go="${esc(opsTo(env, { from: r.s.start, to: r.s.end }))}"`, title: esc(r.s.label),
-      end: `<span class="end"><span class="rp-three"><span>Entrées <b class="gain">${esc(money(r.inc, { cur }))}</b></span><span>Sorties <b class="loss">${esc(money(r.out, { cur }))}</b></span>
-        <span>Net <b class="${cls(r.net)}">${esc(money(r.net, { cur, sign: r.net > 0 }))}</b></span></span>${icon('caret-right')}</span>` })).join('')}</div>${foreignNote(env)}`;
-  return { html };
-}
-
-// ---------- #/rapport/detail ----------
-function detailBody(env) {
-  const type = env.fl.type === 'income' ? 'income' : 'expense';
-  const { parts, total } = partsOf(env, type);
-  const pct = percents(parts.map(p => p.amount));
-  const tone = type === 'income' ? 'in' : 'out';
-  const none = `<p class="muted rp-none">Aucune ${type === 'income' ? 'entrée' : 'sortie'} sur cette période.</p>`;
-  const share = `${donutHTML(parts, { big: true, total, cur: env.cur })}${total ? '' : none}
-    <div class="group plain-list rp-list">${parts.map((p, i) => rowHTML({ cls: 'rp-cat', attrs: p.id ? `data-go="${esc(reportHref('categorie', { ...env.fl, type: null, cat: p.id }))}" data-cat="${esc(p.id)}"` : 'data-cat=""', tag: p.id ? 'button' : 'div',
-      pill: pillOf(p.id), title: esc(p.name), sub: `${pct[i]} %`, end: `<span class="end"><span class="amt ${tone}">${esc(money(p.amount, { cur: env.cur }))}</span>${p.id ? icon('caret-right') : ''}</span>` })).join('')}</div>`;
-  const html = `${figuresHTML(env, total, type)}${compareHTML(env, type, null)}
-    <div class="rp-seg">${seg([['share', 'Répartition'], ['trend', 'Tendance']], ui.mode, 'rp-mode')}</div>
-    <div data-mode>${ui.mode === 'trend' ? trendHTML(env, type, null) : share}</div>${foreignNote(env)}`;
   return {
     html,
     wire(el) {
-      wireCompare(env, el);
-      wireSeg($('.rp-mode', el), v => { ui.mode = v; env.paint(); });
+      wireDonut(env, el);
+      wireBars(env, el, { pair: true });
+      wireSeg($('.rp-type', el), v => {
+        env.fl.type = v === 'expense' ? null : v;
+        history.replaceState(history.state, '', reportHref(env.route, env.fl));
+        env.paint();
+      });
     },
+  };
+}
+/**
+ * Ce qui a bougé (2026-11-28, avec l'utilisateur ; seuils : MOVED dans domain/report.js), en phrases simples, une par
+ * ligne : une catégorie qui part en vrille ce mois (ou baisse nettement) ; sur la période en cours, ce qui monte doucement
+ * depuis 3 mois, et les dépenses qui suivent les revenus. Rien de détecté : pas de section. Une ligne de catégorie ouvre
+ * son rapport. Les dépenses prévues sont laissées de côté (prévues, elles ne sont pas un écart).
+ * @param {any} env
+ */
+function movedHTML(env) {
+  const { list, span, w, ms, cur } = env;
+  const sc = { ...env.sc, skip: reservedEntries() };
+  const cats = [...new Set(list.filter((/** @type {any} */ t) => t.type === 'expense' && t.categoryId).map((/** @type {any} */ t) => topOf(t.categoryId)))];
+  const m = (/** @type {number} */ v) => esc(money(approx(Math.abs(v), cur), { cur }));
+  const name = (/** @type {string} */ id) => esc(category(id)?.name || '?');
+  const rows = [];
+  if (w.start) {
+    for (const g of gaps({ list, span, prev: previousSpans(w, 3, ms), sc, today: today(), first: env.first, cats })) {
+      rows.push(rowHTML({ pill: pillOf(g.id), title: `${name(g.id)} : <b class="${g.diff > 0 ? 'loss' : 'gain'}">${m(g.diff)} de ${g.diff > 0 ? 'plus' : 'moins'}</b> que d’habitude`, titleCls: 'wrap',
+        attrs: `data-go="${esc(catHref(env, g.id))}" data-moved="gap"`, end: `<span class="end">${icon('caret-right')}</span>` }));
+    }
+  }
+  // ce qui monte doucement : seulement sur la période en cours (c'est l'histoire des derniers mois, pas celle d'une période passée)
+  if (span.start <= today() && today() <= span.end) {
+    const t = trends({ list, months: previousSpans(windowOf('month', today(), ms), 6, ms), sc, first: env.first, cats });
+    // une tendance s'ouvre sur ses 6 mois et le mois en cours, en barres par mois : on y voit la marche, jusqu'à maintenant
+    const six = previousSpans(windowOf('month', today(), ms), 6, ms);
+    for (const r of t.rising) {
+      rows.push(rowHTML({ pill: pillOf(r.id), title: `${name(r.id)} : depuis 3 mois, <b class="loss">${m(r.diff)} de plus par mois</b> qu’avant`, titleCls: 'wrap',
+        attrs: `data-go="${esc(reportHref('categorie', { acc: env.fl.acc, cat: r.id, from: six[5].start, to: windowOf('month', today(), ms).end }))}" data-moved="trend"`, end: `<span class="end">${icon('caret-right')}</span>` }));
+    }
+    if (t.follows) {
+      rows.push(rowHTML({ tag: 'div', pill: `<span class="pill acc">${icon('trend-up')}</span>`, titleCls: 'wrap', attrs: 'data-moved="follows"',
+        title: `Tu gagnes <b>${m(t.follows.inc)} de plus</b> par mois qu’avant, et tu dépenses <b class="loss">${m(t.follows.out)} de plus</b> : presque tout ce que tu gagnes en plus repart.` }));
+    }
+  }
+  return rows.length ? sectionHTML({ title: 'Ce qui a bougé', body: `<div class="group plain-list rp-moved">${rows.join('')}</div>` }) : '';
+}
+/**
+ * Les virements de la période, trajet par trajet (2026-11-28, avec l'utilisateur : une ligne « Virements » répétait le mot
+ * sans rien dire) : « Banque → Wave », combien de fois, la somme ; une ligne ouvre ses opérations (la fin du parcours).
+ * @param {any} env
+ */
+function transfersHTML(env) {
+  const list = routes(env.list, env.span, env.sc);
+  if (!list.length) return '<p class="muted rp-none">Aucun virement sur cette période.</p>';
+  const nm = (/** @type {string} */ id) => esc(account(id)?.name || '?');
+  return `<div class="group plain-list rp-xfer">${list.map(r => rowHTML({ tag: 'button', attrs: `data-go="${esc(opsTo(env, { acc: r.from, dest: r.to, type: 'transfer' }))}" data-xfer`,
+    title: `${nm(r.from)}<span class="rp-arrow">${icon('arrow-right')}</span>${nm(r.to)}`, sub: `${r.count} fois`,
+    end: `<span class="end"><span class="amt">${esc(money(r.amount, { cur: env.cur }))}</span>${icon('caret-right')}</span>` })).join('')}</div>`;
+}
+/** Sorties ou entrées par catégorie : le grand anneau (ses parts se touchent), les petites parts en liste, la moyenne par jour, comparé à d'habitude. @param {any} env @param {'expense'|'income'} type */
+function shareHTML(env, type) {
+  const { parts, total } = partsOf(env, type);
+  if (!total) return `<p class="muted rp-none">Aucune ${type === 'income' ? 'entrée' : 'sortie'} sur cette période.</p>`;
+  const pct = percents(parts.map(p => p.amount));
+  const big = new Set(badged(parts).map(b => b.i));
+  const tone = type === 'income' ? 'in' : 'out';
+  const small = parts.map((p, i) => ({ p, i })).filter(x => !big.has(x.i));
+  return `${donutHTML(parts, { big: true, total, cur: env.cur })}
+    ${small.length ? `<div class="group plain-list rp-list">${small.map(({ p, i }) => rowHTML({ cls: 'rp-cat', attrs: p.id ? `data-go="${esc(p.id === XFER ? opsTo(env, { type: 'transfer' }) : catHref(env, p.id))}" data-cat="${esc(p.id)}"` : 'data-cat=""', tag: p.id ? 'button' : 'div',
+      pill: pillOf(p.id), title: esc(p.name), sub: `${pct[i]} %`, end: `<span class="end"><span class="amt ${tone}">${esc(money(p.amount, { cur: env.cur }))}</span>${p.id ? icon('caret-right') : ''}</span>` })).join('')}</div>` : ''}
+    <div class="rp-line rp-perday"><span>Moyenne par jour</span><b>${esc(money(perDay(total, env.span, today()), { cur: env.cur }))}</b></div>
+    ${compareHTML(env, type, null)}`;
+}
+const catHref = (/** @type {any} */ env, /** @type {string} */ id) => reportHref('categorie', { ...env.fl, type: null, cat: id });
+/** Un toucher sur une part de l'anneau (ou sa pastille) ouvre le rapport de sa catégorie. @param {any} env @param {HTMLElement} el */
+function wireDonut(env, el) {
+  const d = $('.rp-donut.big', el);
+  if (!d) return;
+  d.onclick = e => {
+    const t = /** @type {Element} */ (e.target);
+    const id = t.closest('[data-part]')?.getAttribute('data-id') ?? /** @type {HTMLElement|null} */ (t.closest('[data-badge]'))?.dataset.badge;
+    if (!id) return;
+    buzz(6);
+    env.ctx.go(id === XFER ? opsTo(env, { type: 'transfer' }) : catHref(env, id));
   };
 }
 
@@ -339,8 +453,49 @@ function categoryBody(env) {
   const cat = env.fl.cat, c = cat ? category(cat) : null;
   if (!c) return { html: '<p class="muted rp-none">Choisis une catégorie pour voir son rapport.</p>' };
   const type = c.type === 'income' ? 'income' : 'expense';
-  const total = flows(env.list, env.span, { ...env.sc, cat })[type === 'income' ? 'inc' : 'out'];
-  return { html: `${figuresHTML(env, total, type)}${compareHTML(env, type, cat)}<div class="rp-trend">${trendHTML(env, type, cat)}</div>${foreignNote(env)}`, wire: el => wireCompare(env, el) };
+  const { cur } = env;
+  const x = inside(env.list, env.span, env.sc, cat, type);
+  // des étapes sans phrases (2026-11-29, avec l'utilisateur : les dessins et les chiffres suffisent, comme le Rapport)
+  const step = (/** @type {string} */ title, /** @type {string} */ show) => `<section class="rp-step"><span class="eyebrow">${title}</span>${show}</section>`;
+  const line = (/** @type {string} */ label, /** @type {string} */ v) => `<div class="rp-line"><span>${label}</span><b>${v}</b></div>`;
+  // Combien : le total, et à ce stade face à d'habitude
+  let html = step('Combien', `<div class="big s rp-big rp-cattotal">${splitAmount(x.total, { cur })}</div>${compareHTML(env, type, cat)}`);
+  // Quand : les barres
+  const { subs } = cutOf(env);
+  if (subs.length > 1) html += step('Quand', `<div class="rp-trend">${barsBlock(env, { cat, type })}</div>`);
+  if (x.count) {
+    // Sur quoi : les sous-catégories, quand il y en a au moins deux
+    if (x.subs.length > 1) {
+      const top = x.subs[0];
+      html += step('Sur quoi', `<div class="rp-subs">${x.subs.map(r => { const sc = category(r.id); return `<div class="rp-sub" style="--c:var(--${sc?.color || c.color || 'c0'})"><span class="rp-subl"><span class="t">${esc(r.id === cat ? `${c.name}, sans précision` : sc?.name || '?')}</span><b>${esc(money(r.amount, { cur }))}</b></span>
+        <span class="bar"><i style="width:${Math.max(2, (r.amount / top.amount) * 100).toFixed(1)}%"></i></span></div>`; }).join('')}</div>`);
+    }
+    // Combien de fois : le nombre, et combien chaque fois en moyenne
+    html += step('Combien de fois', `<div class="rp-lines">${line('Opérations', String(x.count))}${x.count > 1 ? line('Par opération, en moyenne', esc(money(Math.round(x.total / x.count), { cur }))) : ''}</div>`);
+    // ses opérations s'ouvrent et se ferment sur place (2026-11-29, avec l'utilisateur : mieux qu'une page de plus), à lire
+    // seulement : la fin du parcours
+    const ops = env.list.filter((/** @type {any} */ t) => t.type === type && !t.void && !t.planned && t.date >= env.span.start && t.date <= env.span.end
+      && txCur(t) === cur && topOf(t.categoryId) === cat && (!env.fl.acc || t.accountId === env.fl.acc))
+      .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    html += `<div class="rp-opsx"><div class="group plain-list rp-ops">${rowHTML({ title: `Voir les ${ops.length} opérations`, attrs: 'data-ops aria-expanded="false"', end: `<span class="end">${icon('caret-down')}</span>` })}</div>
+      <div class="group plain-list rp-opslist" data-opslist hidden>${ops.map((/** @type {any} */ t) => txRow(t, { date: true })).join('')}</div></div>`;
+    html += foreignNote(env);
+    return {
+      html,
+      wire(el) {
+        wireBars(env, el, { cat, type });
+        const b = /** @type {HTMLElement} */ ($('[data-ops]', el)), box = /** @type {HTMLElement} */ ($('[data-opslist]', el));
+        b.onclick = () => {
+          const open = box.hidden;
+          box.hidden = !open;
+          b.setAttribute('aria-expanded', String(open));
+          $('.t', b).textContent = open ? 'Masquer les opérations' : `Voir les ${ops.length} opérations`;
+          buzz(6);
+        };
+      },
+    };
+  }
+  return { html, wire: el => wireBars(env, el, { cat, type }) };
 }
 /** La catégorie en haut, en gélule : un toucher ouvre le choix. @param {any} env */
 const catPre = env => {
@@ -353,21 +508,47 @@ const catPre = env => {
 export function render(app, ctx) {
   return screen(app, ctx, { route: '', title: 'Rapport', back: '#/', head: true, body: mainBody, wirePre: wireWallet });
 }
-export const netScreen = {
-  /** @param {HTMLElement} app @param {any} ctx */
-  render: (app, ctx) => screen(app, ctx, { route: 'net', title: 'Vue d’ensemble', back: '#/rapport', body: netBody }),
-};
-export const detailScreen = {
-  /** @param {HTMLElement} app @param {any} ctx */
-  render: (app, ctx) => screen(app, ctx, { route: 'detail', title: readFilters().type === 'income' ? 'Détail des entrées' : 'Détail des sorties', back: '#/rapport', body: detailBody }),
-};
 export const categoryScreen = {
   /** @param {HTMLElement} app @param {any} ctx */
-  render: (app, ctx) => screen(app, ctx, { route: 'categorie', title: 'Rapport d’une catégorie', back: '#/rapport', pre: catPre, body: categoryBody,
+  render: (app, ctx) => categoryRender(app, ctx),
+};
+/** @param {HTMLElement} app @param {any} ctx */
+const categoryRender = (app, ctx) => screen(app, ctx, { route: 'categorie', title: 'Rapport d’une catégorie', back: '#/rapport', pre: catPre, body: categoryBody,
     wirePre: env => {
       $('[data-pickcat]', env.app).onclick = async () => {
-        const id = await pickCategory({ type: 'any', current: env.fl.cat, title: 'Catégorie' });
+        const id = await pickCategory({ type: 'any', current: env.fl.cat, title: 'Catégorie', subs: false });
         if (id && id !== '*') env.setFilters({ cat: topOf(id) });
       };
-    } }),
+    } });
+
+// ---------- #/rapport/operations ----------
+// La fin du parcours (2026-11-28, avec l'utilisateur : « Voir les opérations » menait au Journal, avec ses filtres et le
+// menu du bas : on pouvait repartir partout, sans fin) : la liste des opérations derrière un chiffre du rapport, sur sa
+// période, à lire seulement ; pas de filtre, pas d'onglet de période, pas de menu ; on revient en arrière pour changer.
+export const opsScreen = {
+  /** @param {HTMLElement} app @param {any} ctx */
+  render(app, ctx) {
+    const q = new URLSearchParams(location.hash.split('?')[1] || '');
+    const fl = readFilters(), dest = q.get('vers');
+    const acc = fl.acc ? account(fl.acc) : null;
+    const cur = acc ? acc.currency : settings().currency;
+    const from = fl.from || '0000-01-01', to = fl.to || today();
+    const c = fl.cat ? category(fl.cat) : null;
+    const list = moves().filter(t => !t.void && !t.planned && t.date >= from && t.date <= to && txCur(t) === cur
+      && (!fl.type || t.type === fl.type) && (!fl.cat || topOf(t.categoryId) === fl.cat)
+      && (dest ? t.type === 'transfer' && t.toAccountId === dest && (!fl.acc || t.accountId === fl.acc) : !fl.acc || t.accountId === fl.acc || t.toAccountId === fl.acc))
+      .sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+    const what = dest ? `${account(fl.acc || '')?.name || '?'} → ${account(dest)?.name || '?'}` : c ? c.name : fl.type === 'transfer' ? 'Virements' : 'Opérations';
+    const total = list.reduce((n, t) => n + t.amount, 0);
+    const when = fl.from ? (fl.from === fl.to ? shortDate(fl.from) : `${shortDate(fl.from)} – ${shortDate(fl.to)}`) : 'Depuis le début';
+    app.innerHTML = `<div class="screen rep no-tabs">
+      ${topbarHTML({ title: esc(what) })}
+      <p class="rp-opsh"><span>${esc(when)} · ${list.length} opération${list.length > 1 ? 's' : ''}</span><b>${esc(money(total, { cur }))}</b></p>
+      ${list.length ? `<div class="group plain-list rp-opslist">${list.map(t => txRow(t, { date: true })).join('')}</div>` : '<p class="muted rp-none">Aucune opération.</p>'}
+    </div>`;
+    wireBack(app, () => ctx.back('#/rapport'));
+    fitText(app, '.topbar .title', 18);
+    return null;
+  },
 };
+

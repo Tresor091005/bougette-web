@@ -51,9 +51,11 @@ const ROUTES = {
   mois: { mod: month, tab: 'month' },
   // Rapports (2026-11-27, avec l'utilisateur : reproduits de Money Lover), ouverts depuis le Journal et la tuile des dépenses de l'accueil
   rapport: { mod: report },
-  'rapport/net': { mod: report.netScreen },
-  'rapport/detail': { mod: report.detailScreen },
+  // les anciennes adresses (Vue d'ensemble, Détail) : tout tient sur Rapport depuis le 2026-11-28
+  'rapport/net': { mod: report },
+  'rapport/detail': { mod: report },
   'rapport/categorie': { mod: report.categoryScreen },
+  'rapport/operations': { mod: report.opsScreen },
   // Épargne et réserves (D17), ouverte depuis Budget
   epargne: { mod: reservesScreen },
   // Plan (ex-Budget), budget par catégorie : la page d'une catégorie (budgets, opérations) et l'arbre entier
