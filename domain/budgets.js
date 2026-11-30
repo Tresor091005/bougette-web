@@ -5,7 +5,7 @@
 // Famille (tranché le 2026-11-11, D13 revu) : un budget sur une catégorie principale compte la principale et toutes
 // ses sous-catégories ; un budget sur une sous-catégorie ne compte qu'elle. Les deux peuvent coexister : le budget de la
 // sous-catégorie est une part de celui de la principale (une dépense au Marché fait avancer Marché et Alimentation).
-import { shiftDay, daysBetween, habitPace, typical } from './pace.js';
+import { shiftDay, daysBetween, habitPace, typical, PACE_SAME } from './pace.js';
 import { reservesOf } from './reserves.js';
 import { upStepOf } from './format.js';
 import { monthSpan } from './month-start.js';
@@ -512,24 +512,24 @@ export function previousPeriods(w, n = 3) {
   return out;
 }
 
-/** Marge de « comme d'habitude » : un écart de 10 % de l'habitude au plus. */
-export const PACE_SAME = 0.1;
+/** Marge de « comme d'habitude » : un écart de 10 % de l'habitude au plus (définie dans pace.js). */
+export { PACE_SAME };
 
 /**
  * Où l'on en est face à d'habitude, au même stade de la période (2026-11-27, avec l'utilisateur) : habitPace sur les
  * dépenses (argent courant, dans la monnaie) que `match` retient, la période en cours face aux périodes d'avant que le
  * journal entier couvre (since : sa première dépense). Moins de 2 périodes couvertes : null, pas de repère.
  * usual : dépensé d'habitude au même jour ; now : dépensé ; diff : now − usual ; verdict : 'same' (écart d'au plus 10 %
- * de usual), 'above' ou 'below'.
+ * de usual), 'above' ou 'below' ; values, tone, but : voir habitPace (2026-11-30, avec l'utilisateur : le ton et le « mais »).
  * @param {{ spends: Spend[], match: (x: Spend) => boolean, cur: string, today: string, current: Span, previous: { start: string, end: string, days: number }[], since: string, skip?: Set<string>|null }} o
- * @returns {{ now: number, usual: number, diff: number, verdict: 'same'|'above'|'below', months: number }|null}
+ * @returns {{ now: number, usual: number, diff: number, verdict: 'same'|'above'|'below', months: number, values: { start: string, end: string, days: number, value: number }[], tone: 'same'|'soft'|'strong', but: 'less'|'more'|null }|null}
  */
 export function paceOf({ spends, match, cur, today, current, previous, since, skip = null }) {
   const moves = spends.filter(x => x.cur === cur && match(x)).map(x => ({ id: x.id, type: 'expense', amount: x.amount, date: x.date }));
   const h = habitPace({ moves, today, current: { ...current, days: daysBetween(current.start, current.end) + 1 }, previous, since, skip });
   if (h.months < 2) return null;
   const diff = h.now - h.usual;
-  return { now: h.now, usual: h.usual, diff, verdict: Math.abs(diff) <= h.usual * PACE_SAME ? 'same' : diff > 0 ? 'above' : 'below', months: h.months };
+  return { now: h.now, usual: h.usual, diff, verdict: Math.abs(diff) <= h.usual * PACE_SAME ? 'same' : diff > 0 ? 'above' : 'below', months: h.months, values: h.values, tone: h.tone, but: h.but };
 }
 
 /** La première dépense du journal dans une monnaie (ce qui dit quelles périodes d'avant il couvre). @param {Spend[]} spends @param {string} cur */

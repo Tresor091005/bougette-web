@@ -1,7 +1,7 @@
 // Moi › Affichage (2026-11-20, avec l'utilisateur : une page à part entière, au lieu d'une feuille) : le style (Carnet ou
-// Proto, qui règle d'un coup les couleurs et les coins), la police (une pour tout : Satoshi, Geist, Geist Serif ou Roboto, celle du téléphone), les icônes (Phosphor ou Solar), les coins, et ce qui existait (vibrations, opérations annulées). Tout s'applique au toucher, sans
+// Proto, qui règle d'un coup les couleurs et les coins), la police (une pour tout : Satoshi, Geist, Geist Serif ou Roboto, celle du téléphone), les icônes (Phosphor ou Solar), les coins, l'explication de « d'habitude » (un ⓘ), et ce qui existait (vibrations, opérations annulées). Tout s'applique au toucher, sans
 // Enregistrer ; pour ce téléphone, tous espaces confondus.
-import { settings, setSettings, uiStyle, setUiStyle, look, setLook } from '../core/store.js';
+import { settings, setSettings, uiStyle, setUiStyle, look, setLook, habitInfo, setHabitInfo } from '../core/store.js';
 import { buzz, seg, wireSeg, switchHTML, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { FONTS, parseFont, fontStack } from '../core/fonts.js';
@@ -22,6 +22,7 @@ export function render(app, { back }) {
     ${sectionHTML({ title: 'Coins', body: `
       <div class="group plain"><div class="row stack">${seg([['round', 'Ronds'], ['square', 'Carrés']], l.radius, 'look-radius')}</div></div>` })}
     ${sectionHTML({ cls: 'tail', body: `<div class="group plain">
+      ${rowHTML({ attrs: 'data-habit-info', title: 'Expliquer “d’habitude”', sub: 'Un ⓘ à côté du mot ; touche-le pour voir d’où vient le chiffre', subCls: 'wrap', end: switchHTML(habitInfo()) })}
       ${rowHTML({ attrs: 'data-toggle="haptics"', title: 'Vibrations légères', end: switchHTML(st.haptics) })}
       ${rowHTML({ attrs: 'data-toggle="showVoided"', title: 'Afficher les opérations annulées', sub: 'Barrées et grisées, dans le Journal', subCls: 'wrap', end: switchHTML(st.showVoided) })}
     </div>` })}
@@ -40,6 +41,9 @@ export function render(app, { back }) {
   paintFonts();
   wireSeg(/** @type {HTMLElement} */ ($('.look-icons', app)), v => { buzz(8); setLook({ icons: v }); });
   wireSeg(/** @type {HTMLElement} */ ($('.look-radius', app)), v => { buzz(8); setLook({ radius: v }); });
+  // « Expliquer “d'habitude” » (2026-11-30, avec l'utilisateur) : un réglage du téléphone, comme le style et la police
+  const hi = /** @type {HTMLElement} */ ($('[data-habit-info]', app));
+  hi.onclick = () => { const on = !habitInfo(); hi.querySelector('.switch')?.classList.toggle('on', on); setHabitInfo(on); buzz(8); };
   $$('[data-toggle]', app).forEach(b => (b.onclick = () => {
     const k = /** @type {string} */ (b.dataset.toggle);
     const on = !settings()[k];

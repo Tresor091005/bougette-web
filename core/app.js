@@ -111,8 +111,23 @@ export function back(fallback = '#/') {
   else go(fallback, { replace: true });
 }
 
+// Le défilement de chaque page de l'historique (2026-11-30, avec l'utilisateur : un retour ramenait en haut, il fallait
+// redéfiler jusqu'à l'endroit touché) : chaque entrée porte une clé (history.state.k, gardée aussi par les feuilles) ; en
+// la quittant on note où on était, en y revenant on y retourne. Une page neuve s'ouvre en haut.
+history.scrollRestoration = 'manual';
+/** @type {Map<string, number>} */
+const scrolls = new Map();
+let keyN = 0;
+function entryKey() {
+  let k = history.state && history.state.k;
+  if (!k) { k = `${Date.now().toString(36)}${++keyN}`; history.replaceState({ ...(history.state || {}), k }, ''); }
+  return k;
+}
+let curKey = '';
+
 let current = null; // { name, mod, cleanup }
-function render({ keepScroll = false } = {}) {
+/** @param {{ keepScroll?: boolean, y?: number }} [o] */
+function render({ keepScroll = false, y: backY = undefined } = {}) {
   let name = routeName();
   const onboarded = settings().onboarded;
   if (!onboarded && name !== 'bienvenue') { go('#/bienvenue', { replace: true }); return; }
@@ -132,6 +147,11 @@ function render({ keepScroll = false } = {}) {
     const s = app.querySelector('.screen');
     if (s) /** @type {HTMLElement} */ (s).style.animation = 'none';
     window.scrollTo(0, y);
+  } else if (backY) {
+    const s = app.querySelector('.screen');
+    if (s) /** @type {HTMLElement} */ (s).style.animation = 'none';
+    window.scrollTo(0, backY);
+    requestAnimationFrame(() => window.scrollTo(0, backY)); // une fois la page posée
   } else window.scrollTo(0, 0);
   renderTabbar(route.tab);
 }
@@ -220,7 +240,10 @@ window.appQuickEntry = () => {
 };
 window.addEventListener('hashchange', () => {
   if (sheetOpen()) closeAllSheets({ silent: true });
-  render();
+  if (curKey) scrolls.set(curKey, window.scrollY);
+  const had = history.state && history.state.k;
+  curKey = entryKey();
+  render({ y: had ? scrolls.get(had) : undefined });
 });
 // Toute modification des données redessine l'écran courant (en gardant le défilement).
 subscribe(keys => {
@@ -294,6 +317,8 @@ async function switchSpace(then) {
   // l'adresse du premier écran tout de suite (l'accueil guidé pour un espace neuf) : rendu sans détour
   history.replaceState(null, '', location.pathname + location.search + (settings().onboarded ? '#/' : '#/bienvenue'));
   await fillDemo(then);
+  scrolls.clear();
+  curKey = entryKey();
   render();
   hideSplash();
   keepSplash();
@@ -306,6 +331,7 @@ reopenWith(switchSpace);
 // Compte Google (D21) : le retour de la page de Google (navigateur) est lu avant le premier écran
 const googleReturn = takeGoogleReturn();
 await fillDemo(takeThen());
+curKey = entryKey();
 render();
 document.documentElement.classList.add('ready');
 hideSplash();

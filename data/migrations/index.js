@@ -20,6 +20,7 @@ export const MIGRATIONS = [
   { version: 13, file: '013_schedule_amounts.sql' },
   { version: 14, file: '014_reserve_rhythm.sql' },
   { version: 15, file: '015_by_day.sql' },
+  { version: 16, file: '016_schedule_dates.sql' },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 

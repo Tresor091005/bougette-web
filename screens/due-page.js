@@ -2,7 +2,7 @@
 // (2026-11-12) : c'est un endroit qu'on consulte et qu'on règle (D9). Regarder d'abord, modifier ensuite. En haut, ses
 // fois — réglées, passées, en retard, à venir — dans une bande d'onglets qu'on parcourt comme les périodes du Journal
 // (toucher un onglet, ou glisser la fois choisie) ; la fois choisie dit son état et ses actions (Confirmer, Passer,
-// Changer le montant de cette fois seulement, Remettre à régler, voir l'opération ; d'avance,
+// Modifier cette fois — son montant et sa date, cette fois seulement —, Remettre à régler, voir l'opération ; d'avance,
 // seulement la prochaine). Dessous, sa règle en une ligne (« 35 000 F ·
 // chaque mois le 1er · MTN MoMo · Loyer » ; sur une fois d'une règle d'avant : « À cette date : … »), puis Modifier,
 // Arrêter, et « Regrouper avec … » quand elle a une jumelle (D18, 2026-11-20 : la même à un montant près ; une nouvelle
@@ -28,7 +28,7 @@ import { confirmWeekOr } from './week-sheet.js';
 import { DUE, RES } from '../domain/words.js';
 import {
   account, accounts, category, scheduleById, scheduleNext, schedules, createDue, updateDue, stopDue, dueStopErases,
-  dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, adjustDue, budgetReport, settings,
+  dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, adjustDue, dueMoveBounds, budgetReport, settings,
   available, endedDues, transactions, dueMerge, mergeDues,
 } from '../core/store.js';
 import { assigned } from '../core/assign.js';
@@ -40,11 +40,11 @@ import {
 import { pickAccount, pickDate, pickCategory, fillsHTML, openFillOf, accountPill } from './pickers.js';
 import { pickWhen, whenPhrase } from './when-sheet.js';
 import { monthlyHabit, monthDay } from '../domain/when.js';
-import { renewalOf } from '../domain/dues.js';
+import { renewalOf, addDays } from '../domain/dues.js';
 import { openIncomeSheet } from './budget-sheet.js';
 import { openAccountSheet } from './accounts.js';
 import { openOperation } from './history.js';
-import { topbarHTML, wireBack, rowHTML, sheetHead, sheetActions } from './parts.js';
+import { topbarHTML, wireBack, rowHTML, sheetHead, sheetActions, fieldHTML } from './parts.js';
 import { tapCaret, amountSheet } from './amount-sheet.js';
 import { openEntry } from './entry.js';
 import { editNote } from './entry/sheets.js';
@@ -84,7 +84,7 @@ export function endedLabel(x) {
   if (x.stopped) return x.last ? `Arrêtée · dernière fois le ${dayShort(x.last)}` : 'Arrêtée avant sa première fois';
   return x.last && x.last > today() ? `Réglée d’avance · dernière fois le ${dayShort(x.last)}` : `Finie le ${dayShort(x.endedOn)}`;
 }
-/** L'adresse de la page d'une échéance (une de ses règles), ouverte sur une de ses fois. @param {string} id @param {string|null} [at] */
+/** L'adresse de la page d'une échéance (une de ses règles), ouverte sur une de ses fois (la date de sa règle, même déplacée). @param {string} id @param {string|null} [at] */
 export const dueHref = (id, at = null) => `#/mois/echeance?e=${encodeURIComponent(id)}${at ? `&at=${at}` : ''}`;
 
 /** Le rythme avec son jour : « chaque mois le 1er », « chaque mois le 2e lundi », « tous les 2 mois le dernier jour », « toutes les 2 semaines le lundi », « une seule fois ». @param {Schedule} x */
@@ -762,12 +762,13 @@ function occurrences(tabsHost, cardHost, id, { at, openEntry, ro, onSelect }) {
   let list = dueOccurrences(id);
   const firstOpen = (/** @type {DueView[]} */ xs) => xs.find(o => o.state === 'late' || o.state === 'today' || o.state === 'soon') || xs[xs.length - 1] || null;
   /** @type {DueView|null} */
-  let sel = (at && list.find(o => o.date === at)) || firstOpen(list);
+  // at : la date de la règle de la fois (son identité, même déplacée : 2026-11-30), sinon le jour où elle tombe
+  let sel = (at && (list.find(o => o.on === at) || list.find(o => o.date === at))) || firstOpen(list);
   let enter = 0;
   const paint = () => {
     const xs = list;
-    // la fois choisie se retrouve par sa date (les fois relues sont d'autres objets)
-    if (!sel || !xs.includes(sel)) sel = (sel && xs.find(o => o.date === sel?.date)) || firstOpen(xs);
+    // la fois choisie se retrouve par sa clé (les fois relues sont d'autres objets ; déplacée, sa date change)
+    if (!sel || !xs.includes(sel)) sel = (sel && xs.find(o => o.key === sel?.key)) || firstOpen(xs);
     if (!sel) { tabsHost.innerHTML = ''; cardHost.innerHTML = ''; onSelect(null); return; }
     const on = sel, i0 = xs.indexOf(on);
     // la prochaine : la seule qui se confirme d'avance (les retards, dans n'importe quel ordre)
@@ -817,11 +818,11 @@ function occurrences(tabsHost, cardHost, id, { at, openEntry, ro, onSelect }) {
     // Confirmer (2026-11-24, avec l'utilisateur) : la saisie préremplie ; plusieurs fois à régler la même semaine : la
     // feuille de la semaine (les cocher, changer un jour)
     click('[data-other]', () => afterSheets(() => (d.needsWallet ? openEntry({ due: d }) : confirmWeekOr(d, () => openEntry({ due: d })))));
-    // « Changer le montant » (2026-11-24, avec l'utilisateur : « c'est juste une occurrence ») : cette fois seulement,
-    // sans regarder le solde (Confirmer, lui, peut être refusé) ; « Revenir à … » remet celui de la règle
-    click('[data-amount]', () => afterSheets(() => changeAmount(d)));
+    // « Modifier cette fois » (2026-11-30, avec l'utilisateur ; avant : « Changer le montant ») : le montant et la date de
+    // cette fois seulement, sans regarder le solde (Confirmer, lui, peut être refusé) ; « Revenir à d’habitude »
+    click('[data-once]', () => afterSheets(() => editOnce(d)));
     click('[data-skip]', () => skipNow(d));
-    click('[data-unskip]', async () => { if (d.schedule && await unskipDue(d.schedule, d.date)) toast(`${dueTitle(d)} : à régler de nouveau`); });
+    click('[data-unskip]', async () => { if (d.schedule && await unskipDue(d.schedule, d.on)) toast(`${dueTitle(d)} : à régler de nouveau`); });
     click('[data-op]', () => d.entry && openOperation(d.entry));
   };
   paint();
@@ -830,8 +831,8 @@ function occurrences(tabsHost, cardHost, id, { at, openEntry, ro, onSelect }) {
     refresh() { list = dueOccurrences(id); paint(); },
     /** Les fois telles qu'elles sont. */
     current: () => list,
-    /** La date de la fois choisie. */
-    selected: () => (sel ? sel.date : null),
+    /** La date de la règle de la fois choisie (son identité). */
+    selected: () => (sel ? sel.on : null),
   };
 }
 
@@ -860,33 +861,82 @@ function cardHTML(o, { ro, next, before = null }) {
     // sa réserve est close : on choisit le portefeuille qui paie (la saisie préremplie)
     const ok = o.paused || !may ? '' : `<button type="button" class="btn sm due-ok" data-other>${icon('check')}${now ? 'Confirmer' : 'Confirmer maintenant'}</button>`;
     acts = `${ok}<button type="button" class="btn sm due-pass" data-skip>${now ? 'Passer' : 'Passer cette fois'}</button>
-      <button type="button" class="link dv-other" data-amount>Changer le montant</button>
+      <button type="button" class="link dv-other" data-once>Modifier cette fois</button>
       ${!may && (before || next) ? `<p class="muted dv-note">Confirme d’abord celle du ${dayShort((before || next).date)}.</p>` : ''}`;
   }
   return `<div class="dv-l1"><span>${esc(dayLabel(o.date))}</span>${o.rank && o.times ? `<span>${o.rank} sur ${o.times}</span>` : ''}</div>
     <div class="dv-amt${o.kind === 'income' && open ? ' in' : ''}">${dueMoney(o)}</div>
-    ${open && o.adjusted ? `<div class="dv-adj">Montant changé pour cette fois · d’habitude ${money(o.ruleAmount, { cur: o.currency })}</div>` : ''}
+    ${open && (o.adjusted || o.moved) ? `<div class="dv-adj">${esc(onceLine(o))}</div>` : ''}
     <div class="dv-state ${o.state}">${state}${open && o.needsWallet ? (ro ? ` · ${RES.its} est ${RES.adj('clos', 'close')}` : ` · ${RES.its} est ${RES.adj('clos', 'close')} : choisis le portefeuille qui paie`) : ''}</div>
     <div class="dv-acts">${acts}</div>`;
 }
 
 /**
- * Un autre montant pour une seule fois (2026-11-24) : la feuille montant, sur la date de la fois ; aucun solde regardé.
+ * Ce qui a changé pour cette fois seulement, sur sa carte (2026-11-30, avec l'utilisateur) : « Montant changé pour cette
+ * fois · d’habitude 25 000 F », « Date changée pour cette fois · d’habitude le 5 nov », ou les deux.
+ * @param {DueView} o
+ */
+function onceLine(o) {
+  const usual = money(o.ruleAmount, { cur: o.plannedCur });
+  if (o.adjusted && o.moved) return `Changée pour cette fois · d’habitude ${usual} le ${dayShort(o.on)}`;
+  return o.adjusted ? `Montant changé pour cette fois · d’habitude ${usual}` : `Date changée pour cette fois · d’habitude le ${dayShort(o.on)}`;
+}
+
+/**
+ * « Modifier cette fois » (2026-11-30, avec l'utilisateur ; le montant seul depuis le 2026-11-24) : une petite feuille sur
+ * la fois — son montant (la feuille montant) et sa date (le calendrier, entre la fois d'avant et la suivante), chacun
+ * avec « d’habitude … » quand il diffère de la règle ; « Enregistrer », et « Revenir à d’habitude » quand l'un des deux
+ * diffère. Aucun solde regardé ; la règle ne change pas.
  * @param {DueView} d
  */
-async function changeAmount(d) {
-  const cur = d.currency;
-  const res = await amountSheet({
-    title: dayLabel(d.date), question: 'Combien, cette fois-ci ?', value: d.amount, cur,
-    button: v => (v === d.ruleAmount && d.adjusted ? `Revenir à ${money(v, { cur })}` : `Mettre ${money(v, { cur })} cette fois`),
-    remove: d.adjusted ? `Revenir à ${money(d.ruleAmount, { cur })}` : '',
-  });
-  if (!res) return;
-  const amount = 'remove' in res ? null : res.amount;
-  if ((amount ?? d.ruleAmount) === d.amount) return;
-  if (!(await adjustDue(d, amount))) return;
-  buzz(10);
-  toast(amount == null ? `${dueTitle(d)} : ${money(d.ruleAmount, { cur })} cette fois, comme d’habitude` : `${dueTitle(d)} : ${money(amount, { cur })} cette fois`);
+function editOnce(d) {
+  const cur = d.plannedCur;
+  let amount = d.planned, date = d.date;
+  const { prev, next } = dueMoveBounds(d);
+  const min = prev ? addDays(prev, 1) : null, max = next ? addDays(next, -1) : null;
+  const caret = icon('caret-right');
+  const s = openSheet(`<div class="acc-sheet">${sheetHead({ title: esc(dayLabel(d.date)) })}
+    ${fieldHTML({ label: 'Montant', control: `<button type="button" class="field-btn" data-amt></button><small class="field-note" data-amtn></small>` })}
+    ${fieldHTML({ label: 'Date', control: `<button type="button" class="field-btn" data-day></button><small class="field-note" data-dayn></small>` })}
+    <div data-err></div>
+    ${sheetActions(`<button type="button" class="btn primary" data-save>${icon('check')}Enregistrer</button>`)}
+    <button type="button" class="link dv-undo" data-usual>Revenir à d’habitude</button>
+  </div>`, { label: 'Modifier cette fois' });
+  const el = s.el, errEl = $('[data-err]', el);
+  const paint = () => {
+    $('[data-amt]', el).innerHTML = `<b>${esc(money(amount, { cur }))}</b>${caret}`;
+    $('[data-amtn]', el).textContent = amount !== d.ruleAmount ? `d’habitude ${money(d.ruleAmount, { cur })}` : '';
+    $('[data-day]', el).innerHTML = `<b>${esc(dayLabel(date))}</b>${icon('calendar-blank')}`;
+    $('[data-dayn]', el).textContent = date !== d.on ? `d’habitude le ${dayShort(d.on)}` : '';
+    $('[data-usual]', el).hidden = amount === d.ruleAmount && date === d.on && !d.adjusted && !d.moved;
+  };
+  paint();
+  const showErr = (/** @type {string} */ m) => { errEl.innerHTML = noticeHTML(esc(m)); buzz(14); };
+  /** Enregistre le montant et la date voulus (ceux de la règle : null), puis le dit en une phrase. */
+  const save = async () => {
+    errEl.innerHTML = '';
+    const a = amount === d.ruleAmount ? null : amount, day = date === d.on ? null : date;
+    if ((a ?? d.ruleAmount) === d.planned && (day ?? d.on) === d.date) { s.close(); return; }
+    if (!(await adjustDue(d, a, day, { onError: showErr }))) return;
+    s.close();
+    buzz(10);
+    const said = [a != null ? money(a, { cur }) : '', day ? `le ${dayShort(day)}` : ''].filter(Boolean).join(' ');
+    toast(said ? `${dueTitle(d)} : ${said} cette fois` : `${dueTitle(d)} : comme d’habitude`);
+  };
+  $('[data-amt]', el).onclick = async () => {
+    buzz(6);
+    const res = await amountSheet({ title: dayLabel(date), question: 'Combien, cette fois-ci ?', value: amount, cur, button: v => `Mettre ${money(v, { cur })}` });
+    if (res && 'amount' in res) { amount = res.amount; errEl.innerHTML = ''; paint(); }
+  };
+  $('[data-day]', el).onclick = async () => {
+    buzz(6);
+    const usual = (!min || d.on >= min) && (!max || d.on <= max);
+    const x = await pickDate({ current: date, title: 'Quel jour, cette fois-ci ?', future: true, min, max,
+      quick: usual ? [{ label: `D’habitude · ${dayShort(d.on)}`, date: d.on }] : [] });
+    if (x) { date = x; errEl.innerHTML = ''; paint(); }
+  };
+  $('[data-save]', el).onclick = () => save();
+  $('[data-usual]', el).onclick = () => { buzz(6); amount = d.ruleAmount; date = d.on; paint(); save(); };
 }
 
 /**

@@ -72,7 +72,13 @@ export function swipePeriods(scr, perEl, moving, onDir = () => {}) {
   scr.addEventListener('click', e => { if (swallow) { e.stopPropagation(); e.preventDefault(); swallow = false; } }, true);
   scr.addEventListener('pointerdown', (/** @type {any} */ e) => {
     const el = /** @type {Element} */ (e.target);
-    if (!e.isPrimary || e.button > 0 || el.closest('.ops-tabs, .ops-find, input, .rp-scroll')) return;
+    if (!e.isPrimary || e.button > 0 || el.closest('.ops-tabs, .ops-find, input')) return;
+    // les barres d'un rapport (2026-11-30, avec l'utilisateur : on ne pouvait pas glisser sur le graphique) : s'il tient en
+    // entier, le glisser change de période comme ailleurs ; s'il défile, il défile d'abord, et une fois au bord le glisser
+    // suivant change de période. Le défilement est fait ici (le navigateur ne fait que le vertical : touch-action en CSS).
+    const sc = /** @type {HTMLElement|null} */ (el.closest('.rp-scroll'));
+    const room = sc ? sc.scrollWidth - sc.clientWidth : 0, sl0 = sc ? sc.scrollLeft : 0;
+    if (sc) sc.dataset.glide = '';
     const on = $('.ops-tab.on', perEl);
     if (!on) return;
     const sib = n => (n && n.classList.contains('ops-tab') ? n : null);
@@ -87,18 +93,26 @@ export function swipePeriods(scr, perEl, moving, onDir = () => {}) {
     const move = (/** @type {any} */ ev) => {
       const mx = ev.clientX - x0, my = ev.clientY - y0;
       if (!mode) {
-        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.3) mode = 'h';
+        if (Math.abs(mx) > 10 && Math.abs(mx) > Math.abs(my) * 1.3) mode = room > 2 && (mx < 0 ? sl0 < room - 2 : sl0 > 2) ? 'scroll' : 'h';
         else if (Math.abs(my) > 10) { done(); return; }
         else return;
+      }
+      if (mode === 'scroll' && sc) {
+        sc.scrollLeft = sl0 - mx;
+        const now = performance.now();
+        vx = (ev.clientX - lx) / Math.max(1, now - lt); lx = ev.clientX; lt = now;
+        return;
       }
       dx = mx;
       set((dx < 0 ? next : prev) ? dx * 0.6 : dx * 0.15);
     };
+    let vx = 0, lx = x0, lt = t0;
     const up = () => {
       done();
-      if (mode !== 'h') return;
+      if (!mode) return;
       swallow = true;
       setTimeout(() => { swallow = false; }, 0);
+      if (mode === 'scroll' && sc) { glide(sc, performance.now() - lt > 80 ? 0 : vx); return; }
       const target = dx < 0 ? next : prev;
       const fast = Math.abs(dx) / Math.max(1, performance.now() - t0) > 0.5;
       if (!target || !(Math.abs(dx) > 72 || (fast && Math.abs(dx) > 30))) { set(0, true); return; }
@@ -116,6 +130,24 @@ export function swipePeriods(scr, perEl, moving, onDir = () => {}) {
     addEventListener('pointerup', up);
     addEventListener('pointercancel', up);
   });
+}
+
+// l'élan après un défilement au doigt : la vitesse (px/ms) décroît jusqu'à l'arrêt ; un nouveau toucher l'arrête
+/** @param {HTMLElement} sc @param {number} v */
+function glide(sc, v) {
+  if (reducedMotion() || Math.abs(v) < 0.05) return;
+  const id = String(performance.now());
+  sc.dataset.glide = id;
+  let last = performance.now();
+  const step = (/** @type {number} */ now) => {
+    if (sc.dataset.glide !== id) return;
+    const dt = now - last; last = now;
+    const before = sc.scrollLeft;
+    sc.scrollLeft -= v * dt;
+    v *= Math.pow(0.995, dt);
+    if (Math.abs(v) > 0.02 && sc.scrollLeft !== before) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 
 // L'échelle des rapports quand l'adresse n'a pas de dates (2026-11-27) : « Tout » n'a ni début ni fin, il ne tient donc

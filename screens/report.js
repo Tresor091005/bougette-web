@@ -11,7 +11,7 @@
 // période, le portefeuille, le type et la catégorie vivent dans l'adresse (?acc=&from=&to=&type=&cat=). Une seule devise :
 // celle du portefeuille choisi, sinon la principale. Les calculs sont dans src/domain/report.js, les dessins dans
 // report-charts.js.
-import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries } from '../core/store.js';
+import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries, inTotalIds, savingsAccounts, savingsReport } from '../core/store.js';
 import { money, esc, today, windowOf, windowFor, shortDate, addDays, approx } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { buzz, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, fitText, $, $$ } from '../core/ui.js';
@@ -19,8 +19,10 @@ import { pickAccount, pickCategory, pickDate } from './pickers.js';
 import { topbarHTML, wireBack, sheetHead, rowHTML, sectionHTML } from './parts.js';
 import { txRow } from './common.js';
 import { UNITS, tabsFor, tabHTML, centerTab, swipePeriods, reportHref, reportState } from './period-bar.js';
-import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub } from '../domain/report.js';
-import { PACE_SAME } from '../domain/budgets.js';
+import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub, oftenPrice, aside, savingsMoves } from '../domain/report.js';
+import { habitTone } from '../domain/pace.js';
+import { habitInfoHTML } from './habit.js';
+import { RES } from '../domain/words.js';
 import { donutHTML, barsHTML, badged } from './report-charts.js';
 
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -60,7 +62,8 @@ function screen(app, ctx, { route, title, back, head = false, pre = () => '', wi
   const span = { start: w.start || first, end: w.end || today() };
   // jusqu'à aujourd'hui pour une période en cours : pas de semaines à venir à zéro
   const shown = span.end > today() && span.start <= today() ? { start: span.start, end: today() } : span;
-  const sc = { cur, curOf: txCur, acc: fl.acc, top: topOf };
+  // sans portefeuille choisi, le même argent que l'accueil : les portefeuilles comptés dans le total (2026-11-30, avec l'utilisateur)
+  const sc = { cur, curOf: txCur, acc: fl.acc, top: topOf, only: fl.acc ? null : inTotalIds() };
   const setFilters = (/** @type {any} */ patch) => {
     buzz(6);
     afterSheets(() => {
@@ -252,11 +255,13 @@ function compareHTML(env, type, cat) {
   // d'habitude » ne collait pas)
   const when = p.end ? 'Sur la période' : 'À ce stade';
   if (!p.usual) return `<div class="b-marge rp-pace"><span>${when}</span><span class="of">pas encore d’habitude ici</span></div>`;
-  return `<div class="b-marge rp-pace"><span>${when}</span><b class="${p.tone}">${p.gap > 0 ? '+' : ''}${esc(money(p.gap, { cur }))}</b><span class="of">sur ${esc(money(p.usual, { cur }))} d’habitude</span></div>`;
+  return `<div class="b-marge rp-pace"><span>${when}</span><b class="${p.cls}">${p.gap > 0 ? '+' : ''}${esc(money(p.gap, { cur }))}</b><span class="of">sur ${esc(money(p.usual, { cur }))} d’habitude${habitInfoHTML(p, p.day, cur)}</span></div>`;
 }
 /**
- * L'écart avec d'habitude au même jour de la période (moyenne des périodes d'avant, arrondie), null sans période d'avant.
- * tone : '' à 10 % près (PACE_SAME), 'loss' quand c'est moins bien (plus de sorties, moins d'entrées), 'gain' sinon.
+ * L'écart avec d'habitude au même jour de la période (la médiane des périodes d'avant, arrondie), null sans période d'avant.
+ * cls : '' à 10 % près (PACE_SAME), sinon selon le ton (2026-11-30, avec l'utilisateur : habitTone) — du mauvais côté (plus de
+ * sorties, moins d'entrées) 'loss' si c'est plus que jamais, 'warn' si une période d'avant a fait pire ; du bon côté 'gain' si
+ * c'est mieux que jamais, '' sinon. values : les périodes d'avant à ce jour, day : ce jour (pour le ⓘ).
  * @param {any} env @param {'expense'|'income'} type @param {string|null} cat
  */
 function paceOf(env, type, cat) {
@@ -266,9 +271,10 @@ function paceOf(env, type, cat) {
   const c = compare({ list: env.list, span, prev: previousSpans(w, 3, ms), sc: { ...env.sc, cat, skip: reservedEntries() }, type, today: today(), first: env.first });
   if (!c || c.upto < 1) return null;
   const now = c.now[c.upto - 1] || 0, usual = approx(c.usual[c.upto - 1] || 0, cur), diff = now - usual;
-  const same = Math.abs(diff) <= usual * PACE_SAME;
+  const { tone } = habitTone({ now, usual, values: c.values });
   const bad = type === 'income' ? diff < 0 : diff > 0;
-  return { now, usual, gap: approx(diff, cur), tone: same ? '' : bad ? 'loss' : 'gain', end: c.upto >= spanDays(span) };
+  const cls = tone === 'same' ? '' : bad ? (tone === 'strong' ? 'loss' : 'warn') : (tone === 'strong' ? 'gain' : '');
+  return { now, usual, gap: approx(diff, cur), tone, cls, values: c.values, day: addDays(span.start, c.upto - 1), end: c.upto >= spanDays(span) };
 }
 /**
  * Des barres par sous-période, et sous elles les montants exacts de celle qu'on touche (la dernière d'abord : 2026-11-28,
@@ -293,7 +299,9 @@ function barsBlock(env, { cat = null, type = 'expense', pair = false }) {
   if (subs.length < 2) return '';
   // d'habitude : les mêmes rangs des 3 périodes d'avant (pas pour « Tout »)
   const usual = usualBySub({ list: env.list, prev: previousSpans(env.w, 3, env.ms), sc: { ...env.sc, cat, skip: reservedEntries() }, first: env.first, ms: env.ms, grain, count: subs.length });
-  const rows = subs.map((s, i) => { const f = flows(env.list, s, { ...env.sc, cat }); return { s, inc: f.inc, out: f.out, u: usual[i] }; });
+  // sans les dépenses prévues, comme d'habitude (2026-11-30, avec l'utilisateur : une semaine où l'on paie une dépense préparée
+  // paraissait au-dessus de ses habitudes) ; elles sont dites dans la ligne Épargne
+  const rows = subs.map((s, i) => { const f = flows(env.list, s, { ...env.sc, cat, skip: reservedEntries() }); return { s, inc: f.inc, out: f.out, u: usual[i] }; });
   const sel = env.sel !== null && env.sel < rows.length ? env.sel : rows.length - 1;
   const r = rows[sel], m = (/** @type {number} */ v) => esc(money(v, { cur: env.cur }));
   // le net de la sous-période aussi (2026-11-28, avec l'utilisateur : la Vue d'ensemble d'hier le donnait)
@@ -353,7 +361,8 @@ function mainBody(env) {
   const type = env.fl.type || 'expense';
   const html = `${sectionHTML({ cls: 'rp-first', body: `${line('Solde au début', esc(money(bal(addDays(span.start, -1)), { cur })))}${line('Solde à la fin', esc(money(bal(span.end), { cur })))}` })}
     ${sectionHTML({ title: 'Revenu net', body: `<div data-net><div class="big s${t.net < 0 ? ' neg' : ''} rp-big">${splitAmount(Math.abs(t.net), { cur, neg: t.net < 0 })}</div>
-      ${bar('Entrées', t.inc, 'gain', money(t.inc, { cur, sign: t.inc > 0 }))}${bar('Sorties', t.out, 'loss', money(-t.out, { cur }))}${net}</div>` })}
+      ${bar('Entrées', t.inc, 'gain', money(t.inc, { cur, sign: t.inc > 0 }))}${bar('Sorties', t.out, 'loss', money(-t.out, { cur }))}${asideHTML(env)}${net}</div>` })}
+    ${savingsHTML(env)}
     ${movedHTML(env)}
     ${sectionHTML({ title: 'Par catégorie', body: `<div class="rp-seg">${seg([['expense', 'Sorties'], ['income', 'Entrées'], ['transfer', 'Virements']], type, 'rp-type')}</div>
       <div data-type>${type === 'transfer' ? transfersHTML(env) : shareHTML(env, type)}</div>` })}
@@ -363,6 +372,8 @@ function mainBody(env) {
     wire(el) {
       wireDonut(env, el);
       wireBars(env, el, { pair: true });
+      const sv = $('[data-savings]', el);
+      if (sv) sv.onclick = () => { buzz(6); openSavingsSheet(env); };
       wireSeg($('.rp-type', el), v => {
         env.fl.type = v === 'expense' ? null : v;
         history.replaceState(history.state, '', reportHref(env.route, env.fl));
@@ -370,6 +381,64 @@ function mainBody(env) {
       });
     },
   };
+}
+/**
+ * Mis de côté, repris (2026-11-30, avec l'utilisateur) : ce qui est parti vers un portefeuille hors du total ou en est revenu ;
+ * avec elles, solde au début + revenu net = solde à la fin. Rien quand tout est dans le total.
+ * @param {any} env
+ */
+function asideHTML(env) {
+  const a = aside(env.list, env.span, env.sc), cur = env.cur;
+  if (!a.out && !a.back) return '';
+  const l = (/** @type {string} */ label, /** @type {string} */ v) => `<div class="rp-line"><span>${label}</span><b>${v}</b></div>`;
+  return `<div class="rp-lines rp-aside">${a.out ? l('Mis de côté', esc(money(-a.out, { cur }))) : ''}${a.back ? l('Repris', esc(money(a.back, { cur, sign: true }))) : ''}</div>`;
+}
+/** L'épargne de la période regardée : ses portefeuilles d'épargne, ce qui s'y est passé (savingsMoves). @param {any} env */
+function savingsOf(env) {
+  if (env.fl.acc) return null;
+  // les épargnes du total seulement : une épargne hors du total se tait (inTotalIds) ; ce qui y part est « Mis de côté »
+  const wallets = new Set(savingsAccounts().filter(a => a.currency === env.cur && !a.excluded).map(a => a.id));
+  if (!wallets.size) return null;
+  const s = savingsMoves(env.list, env.span, env.sc, wallets, reservedEntries());
+  return s.into || s.from || s.paid.length ? { ...s, wallets } : null;
+}
+/** @param {string} s */
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+/** Le nom d'une dépense prévue payée : sa note, sinon sa catégorie. @param {any} t */
+const paidName = t => t.note || category(t.categoryId || '')?.name || RES.One;
+/**
+ * Une ligne « Épargne » (2026-11-30, avec l'utilisateur : peu de texte, le détail au toucher) : ce qui y est allé, et les
+ * dépenses prévues payées avec une réserve. Rien s'il ne s'y est rien passé.
+ * @param {any} env
+ */
+function savingsHTML(env) {
+  const s = savingsOf(env);
+  if (!s) return '';
+  const net = s.into - s.from, parts = [];
+  if (net) parts.push(money(net, { cur: env.cur, sign: true }));
+  if (s.paid.length) parts.push(s.paid.length === 1 ? `${paidName(s.paid[0])} ${RES.adj('payé')}` : `${RES.count(s.paid.length)} ${RES.adj('payés', 'payées')}`);
+  // une section à elle seule : le même écart au-dessus et en dessous (2026-11-30, avec l'utilisateur : collée aux barres, un
+  // grand vide dessous)
+  return `<div class="section"><div class="group plain-list rp-sav">${rowHTML({ pill: `<span class="pill acc">${icon('piggy-bank')}</span>`, title: 'Épargne', sub: esc(parts.join(' · ')), attrs: 'data-savings', end: `<span class="end">${icon('caret-right')}</span>` })}</div></div>`;
+}
+/** Le détail de l'épargne sur la période : versé, repris, les dépenses prévues payées, ce qui est de côté à la fin. @param {any} env */
+function openSavingsSheet(env) {
+  const s = savingsOf(env);
+  if (!s) return;
+  const { cur, span } = env, m = (/** @type {number} */ v) => esc(money(v, { cur }));
+  const end = span.end < today() ? span.end : today(), b = balances(end);
+  const kept = [...s.wallets].reduce((n, id) => n + (b[id] || 0), 0);
+  // la part des réserves : seulement pour aujourd'hui (elle se calcule depuis le solde du jour)
+  const now = span.end >= today() ? [...s.wallets].map(id => savingsReport(id)) : [];
+  const held = now.reduce((n, r) => n + r.held, 0), free = now.reduce((n, r) => n + r.free, 0);
+  const li = (/** @type {string} */ a, /** @type {string} */ v) => `<li><span>${a}</span><span>${v}</span></li>`;
+  openSheet(`<div class="acc-sheet hb-sheet"><h2 class="sheet-title">Épargne</h2>
+    ${s.into ? `<p class="hb-line">Versé : <b>${m(s.into)}</b></p>` : ''}
+    ${s.from ? `<p class="hb-line">Repris : <b>${m(s.from)}</b></p>` : ''}
+    ${s.paid.length ? `<p class="hb-line">${cap(RES.many)} payées :</p><ul class="hb-list">${s.paid.map((/** @type {any} */ t) => li(esc(paidName(t)), m(t.amount))).join('')}</ul>` : ''}
+    <p class="hb-line">De côté ${span.end < today() ? 'à la fin' : 'aujourd’hui'} : <b>${m(kept)}</b></p>
+    ${now.length && held > 0 && free > 0 ? `<ul class="hb-list">${li(`pour ${RES.yourMany}`, m(held))}${li('libres', m(free))}</ul>` : now.length && held > 0 ? `<p class="hb-line">Tout pour ${RES.yourMany}.</p>` : ''}
+  </div>`, { label: 'Épargne' });
 }
 /**
  * Ce qui a bougé (2026-11-28, avec l'utilisateur ; seuils : MOVED dans domain/report.js), en phrases simples, une par
@@ -387,7 +456,7 @@ function movedHTML(env) {
   const rows = [];
   if (w.start) {
     for (const g of gaps({ list, span, prev: previousSpans(w, 3, ms), sc, today: today(), first: env.first, cats })) {
-      rows.push(rowHTML({ pill: pillOf(g.id), title: `${name(g.id)} : <b class="${g.diff > 0 ? 'loss' : 'gain'}">${m(g.diff)} de ${g.diff > 0 ? 'plus' : 'moins'}</b> que d’habitude`, titleCls: 'wrap',
+      rows.push(rowHTML({ pill: pillOf(g.id), title: `${name(g.id)} : <b class="${g.diff > 0 ? 'loss' : 'gain'}">${m(g.diff)} de ${g.diff > 0 ? 'plus' : 'moins'}</b> que d’habitude${habitInfoHTML(g, g.day, cur)}`, titleCls: 'wrap',
         attrs: `data-go="${esc(catHref(env, g.id))}" data-moved="gap"`, end: `<span class="end">${icon('caret-right')}</span>` }));
     }
   }
@@ -420,6 +489,41 @@ function transfersHTML(env) {
     title: `${nm(r.from)}<span class="rp-arrow">${icon('arrow-right')}</span>${nm(r.to)}`, sub: `${r.count} fois`,
     end: `<span class="end"><span class="amt">${esc(money(r.amount, { cur: env.cur }))}</span>${icon('caret-right')}</span>` })).join('')}</div>`;
 }
+/**
+ * Plus souvent, plus cher (2026-11-30, avec l'utilisateur : « par opération, en moyenne » ne disait rien seul, et
+ * 15 000 + 1 000 donnaient « 8 000 » que rien ne ressemble) : une phrase qui dit pourquoi le total a bougé. Le titre en
+ * gras (« Plus souvent », « Plus cher chaque fois », « Plus souvent et moins cher », « Comme d'habitude »), puis les
+ * chiffres : « 22 fois au lieu de 15 ⓘ, toujours autour de 900 F ». « Autour de » seulement quand les montants se
+ * ressemblent (typicalAmount) ; sans période d'avant, les chiffres seuls. Couleur du titre : orange quand c'est du
+ * mauvais côté (plus de sorties, moins d'entrées), rouge si le nombre dépasse toutes les périodes d'avant, vert du bon côté.
+ * @param {any} env @param {'expense'|'income'} type @param {string} cat
+ */
+function oftenHTML(env, type, cat) {
+  const { cur } = env;
+  const o = oftenPrice({ list: env.list, span: env.span, prev: env.w.start ? previousSpans(env.w, 3, env.ms) : [], sc: { ...env.sc, cat, skip: reservedEntries() }, type, today: today(), first: env.first });
+  // rien ce mois-ci ni d'habitude (ses seules opérations étaient prévues) : rien à dire
+  if (!o || (!o.count && !o.usualCount)) return '';
+  const m = (/** @type {number} */ v) => esc(money(v, { cur }));
+  const info = o.usualCount !== null ? habitInfoHTML({ now: o.count, usual: o.usualCount, values: o.values }, o.day, cur, { times: true }) : '';
+  const times = o.often && o.often !== 'same' ? `${o.count} fois au lieu de ${o.usualCount}${info}` : o.often === 'same' ? `${o.count} fois comme d’habitude${info}` : `${o.count} fois`;
+  const price = o.price === null ? '' : o.pricey && o.pricey !== 'same' ? `autour de ${m(o.price)} au lieu de ${m(/** @type {number} */ (o.usualPrice))}`
+    : o.pricey === 'same' ? `toujours autour de ${m(o.price)}` : `autour de ${m(o.price)}`;
+  const oftenW = o.often === 'more' ? 'plus souvent' : o.often === 'less' ? 'moins souvent' : '';
+  const priceW = o.pricey === 'more' ? 'plus cher' : o.pricey === 'less' ? 'moins cher' : '';
+  let title = '', rest = '';
+  if (oftenW && priceW) { title = `${oftenW} et ${priceW}`; rest = `${times}, ${price}`; }
+  else if (oftenW) { title = oftenW; rest = price ? `${times}, ${price}` : times; }
+  else if (priceW) { title = `${priceW} chaque fois`; rest = `${price}, ${times}`; }
+  else if (o.often === 'same') { title = 'comme d’habitude'; rest = `${o.count} fois${info}${o.price !== null ? `, autour de ${m(o.price)}` : ''}`; }
+  else rest = price ? `${times}, ${price}` : times;
+  // le bon et le mauvais côté : plus de sorties (souvent ou cher) est mauvais, plus d'entrées est bon
+  const sign = (/** @type {string|null} */ d) => (d === 'more' ? 1 : d === 'less' ? -1 : 0) * (type === 'income' ? -1 : 1);
+  const s = [sign(o.often), sign(o.pricey)], bad = s.some(v => v > 0), good = s.some(v => v < 0);
+  const top = o.often && o.often !== 'same' && (o.often === 'more' ? o.count > Math.max(...o.values.map(v => v.value)) : o.count < Math.min(...o.values.map(v => v.value)));
+  const cls = bad && !good ? (top && sign(o.often) > 0 ? 'loss' : 'warn') : good && !bad ? 'gain' : '';
+  return `<p class="rp-often">${title ? `<b class="${cls}">${esc(title.charAt(0).toUpperCase() + title.slice(1))}</b> : ` : ''}${rest}</p>`;
+}
+const OPS_OPEN = 5; // jusque-là, les opérations d'une catégorie se montrent sans « Voir les… »
 /** Sorties ou entrées par catégorie : le grand anneau (ses parts se touchent), les petites parts en liste, la moyenne par jour, comparé à d'habitude. @param {any} env @param {'expense'|'income'} type */
 function shareHTML(env, type) {
   const { parts, total } = partsOf(env, type);
@@ -457,7 +561,6 @@ function categoryBody(env) {
   const x = inside(env.list, env.span, env.sc, cat, type);
   // des étapes sans phrases (2026-11-29, avec l'utilisateur : les dessins et les chiffres suffisent, comme le Rapport)
   const step = (/** @type {string} */ title, /** @type {string} */ show) => `<section class="rp-step"><span class="eyebrow">${title}</span>${show}</section>`;
-  const line = (/** @type {string} */ label, /** @type {string} */ v) => `<div class="rp-line"><span>${label}</span><b>${v}</b></div>`;
   // Combien : le total, et à ce stade face à d'habitude
   let html = step('Combien', `<div class="big s rp-big rp-cattotal">${splitAmount(x.total, { cur })}</div>${compareHTML(env, type, cat)}`);
   // Quand : les barres
@@ -470,21 +573,24 @@ function categoryBody(env) {
       html += step('Sur quoi', `<div class="rp-subs">${x.subs.map(r => { const sc = category(r.id); return `<div class="rp-sub" style="--c:var(--${sc?.color || c.color || 'c0'})"><span class="rp-subl"><span class="t">${esc(r.id === cat ? `${c.name}, sans précision` : sc?.name || '?')}</span><b>${esc(money(r.amount, { cur }))}</b></span>
         <span class="bar"><i style="width:${Math.max(2, (r.amount / top.amount) * 100).toFixed(1)}%"></i></span></div>`; }).join('')}</div>`);
     }
-    // Combien de fois : le nombre, et combien chaque fois en moyenne
-    html += step('Combien de fois', `<div class="rp-lines">${line('Opérations', String(x.count))}${x.count > 1 ? line('Par opération, en moyenne', esc(money(Math.round(x.total / x.count), { cur }))) : ''}</div>`);
-    // ses opérations s'ouvrent et se ferment sur place (2026-11-29, avec l'utilisateur : mieux qu'une page de plus), à lire
-    // seulement : la fin du parcours
     const ops = env.list.filter((/** @type {any} */ t) => t.type === type && !t.void && !t.planned && t.date >= env.span.start && t.date <= env.span.end
       && txCur(t) === cur && topOf(t.categoryId) === cat && (!env.fl.acc || t.accountId === env.fl.acc))
       .sort((/** @type {any} */ a, /** @type {any} */ b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-    html += `<div class="rp-opsx"><div class="group plain-list rp-ops">${rowHTML({ title: `Voir les ${ops.length} opérations`, attrs: 'data-ops aria-expanded="false"', end: `<span class="end">${icon('caret-down')}</span>` })}</div>
-      <div class="group plain-list rp-opslist" data-opslist hidden>${ops.map((/** @type {any} */ t) => txRow(t, { date: true })).join('')}</div></div>`;
+    // Combien de fois : pourquoi le total a bougé, plus souvent ou plus cher (oftenHTML)
+    const often = oftenHTML(env, type, cat);
+    if (often) html += step('Combien de fois', often);
+    // ses opérations, à lire seulement : la fin du parcours. Jusqu'à 5, tout de suite (2026-11-30, avec l'utilisateur :
+    // « Voir / Masquer » pour si peu, un toucher de trop) ; au-delà, elles s'ouvrent et se ferment sur place (2026-11-29)
+    const few = ops.length <= OPS_OPEN;
+    html += `<div class="rp-opsx">${few ? '' : `<div class="group plain-list rp-ops">${rowHTML({ title: `Voir les ${ops.length} opérations`, attrs: 'data-ops aria-expanded="false"', end: `<span class="end">${icon('caret-down')}</span>` })}</div>`}
+      <div class="group plain-list rp-opslist" data-opslist ${few ? '' : 'hidden'}>${ops.map((/** @type {any} */ t) => txRow(t, { date: true })).join('')}</div></div>`;
     html += foreignNote(env);
     return {
       html,
       wire(el) {
         wireBars(env, el, { cat, type });
-        const b = /** @type {HTMLElement} */ ($('[data-ops]', el)), box = /** @type {HTMLElement} */ ($('[data-opslist]', el));
+        const b = /** @type {HTMLElement|null} */ ($('[data-ops]', el)), box = /** @type {HTMLElement} */ ($('[data-opslist]', el));
+        if (!b) return;
         b.onclick = () => {
           const open = box.hidden;
           box.hidden = !open;

@@ -13,7 +13,7 @@ export const TABLES = {
   settings: ['key', 'value'],
   entry_history: ['id', 'seq', 'entry_id', 'at', 'action', 'before', 'after'],
   reserves: ['id', 'wallet_id', 'name', 'amount', 'used', 'currency', 'start_on', 'due_on', 'mode', 'repeats', 'pinned', 'closed_on', 'created_at', 'from_id', 'uses', 'category_id', 'held', 'every', 'interval', 'by_day'],
-  schedules: ['id', 'kind', 'amount', 'currency', 'wallet_id', 'to_wallet_id', 'category_id', 'note', 'start_on', 'every', 'end_on', 'times', 'reserve_id', 'stopped_on', 'skips', 'from_id', 'begins_on', 'created_at', 'interval', 'days', 'amounts', 'by_day'],
+  schedules: ['id', 'kind', 'amount', 'currency', 'wallet_id', 'to_wallet_id', 'category_id', 'note', 'start_on', 'every', 'end_on', 'times', 'reserve_id', 'stopped_on', 'skips', 'from_id', 'begins_on', 'created_at', 'interval', 'days', 'amounts', 'by_day', 'dates'],
 };
 /**
  * Type de chaque colonne, comme SQLite la stocke : 'text' / 'int' (NOT NULL), suffixe « ? » si NULL est permis,
@@ -46,7 +46,7 @@ export const COLUMN_TYPES = {
     id: 'text', kind: ['expense', 'income', 'transfer'], amount: 'int', currency: 'text', wallet_id: 'text', to_wallet_id: 'text?', category_id: 'text?',
     note: 'text', start_on: 'text', every: ['day', 'week', 'month', 'quarter', 'half', 'year', null], end_on: 'text?', times: 'int?', reserve_id: 'text?',
     stopped_on: 'text?', skips: 'text?', from_id: 'text?', begins_on: 'text?', created_at: 'text', interval: 'int?', days: 'text?', amounts: 'text?',
-    by_day: ['weekday', 'lastweekday', 'lastday', null],
+    by_day: ['weekday', 'lastweekday', 'lastday', null], dates: 'text?',
   },
 };
 /**
@@ -70,7 +70,7 @@ export function badColumn(table, r) {
  * l'empreinte d'un ancien journal (qui ne les connaît pas) reste exactement la même.
  * @type {Partial<Record<Table, string[]>>}
  */
-export const LATE_COLUMNS = { accounts: ['parent_id', 'checked_at', 'off_total', 'savings', 'spend_ok', 'goal_amount', 'goal_on', 'emergency', 'alloc'], entries: ['schedule_id', 'due_on'], budgets: ['start_on', 'end_on', 'repeats', 'from_id'], reserves: ['from_id', 'uses', 'category_id', 'held', 'every', 'interval', 'by_day'], schedules: ['interval', 'days', 'amounts', 'by_day'] };
+export const LATE_COLUMNS = { accounts: ['parent_id', 'checked_at', 'off_total', 'savings', 'spend_ok', 'goal_amount', 'goal_on', 'emergency', 'alloc'], entries: ['schedule_id', 'due_on'], budgets: ['start_on', 'end_on', 'repeats', 'from_id'], reserves: ['from_id', 'uses', 'category_id', 'held', 'every', 'interval', 'by_day'], schedules: ['interval', 'days', 'amounts', 'by_day', 'dates'] };
 /** Projections ajoutées après coup (006 : réserves ; 010 : opérations programmées) : absentes de l'empreinte d'état quand elles sont vides. @type {Table[]} */
 export const LATE_TABLES = ['reserves', 'schedules'];
 /** Ordre d'écriture (parents avant enfants) ; l'effacement se fait dans l'ordre inverse. @type {Table[]} */

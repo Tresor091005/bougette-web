@@ -15,7 +15,7 @@ import { budgetsOf, overlaps, meet, lengthOf, currentWindow } from './budgets.js
 import { isMonthStart, byOptions } from './month-start.js';
 import {
   scheduleById, isDateOf, isPending, reserveFor, adjustedOn, rootOf, EVERY, MAX_INTERVAL, datesOf, addDays, doneOf, handledDates, dateAfter, schedulesOf, indexAt, nthDate,
-  chainOf, ownCount, continueAt, confirmRange, nextOpenDate, settledIn, nextPending, stopErases
+  chainOf, ownCount, continueAt, confirmRange, nextOpenDate, settledIn, nextPending, stopErases, movedOn, moveBounds, staleMoves,
 } from './dues.js';
 
 /** @typedef {import('./projection.js').State} State */
@@ -927,12 +927,15 @@ const DECIDERS = {
     };
     if (!r.every) {
       if (handled.length) fail(`${DUE.This} est déjà réglé${DUE.e} : modifie l’opération dans le Journal.`, 'done');
-      // une seule fois : son montant ou sa date changés dans la règle remplacent un montant changé pour elle
+      // une seule fois : son montant ou sa date changés dans la règle remplacent un montant changé pour elle ; sa date
+      // changée dans la règle remplace aussi celle choisie pour elle (2026-11-30, avec l'utilisateur)
       /** @type {NewEvent[]} */
       const out = inPlace();
       const ch = out[0]?.payload.changes || {};
-      const adj = adjustedOn(s, r, r.start);
-      if (adj != null && ('amount' in ch || 'start' in ch)) out.push({ type: 'schedule.adjusted', payload: { id: rootOf(s, id), on: r.start, amount: null } });
+      const adj = adjustedOn(s, r, r.start), moved = movedOn(s, r, r.start);
+      if ((adj != null && ('amount' in ch || 'start' in ch)) || (moved && 'start' in ch)) {
+        out.push({ type: 'schedule.adjusted', payload: { id: rootOf(s, id), on: r.start, amount: null, ...(moved && 'start' in ch ? { date: null } : {}) } });
+      }
       return withStaleAdjusts(s, id, out, ctx);
     }
     const past = datesOf(r, r.start, addDays(ctx.today, -1)).length > 0;
@@ -976,7 +979,8 @@ const DECIDERS = {
     const r = scheduleById(s, id) || fail(M.noDue, 'not_found');
     if (r.stopped) return [];
     if (stopErases(s, id, ctx.today)) return chainOf(s, id).reverse().map(x => ({ type: 'schedule.deleted', payload: { id: x.id } }));
-    const next = nextPending(s, r, ctx.today);
+    // une fois déplacée (2026-11-30) se lit à sa date choisie : en retard, elle reste à régler ; à venir, elle s'arrête
+    const next = nextPending(s, r, ctx.today, chainOf(s, id)[0]?.dates);
     return next ? [{ type: 'schedule.stopped', payload: { id, on: next.date } }] : [];
   },
 
@@ -1005,18 +1009,40 @@ const DECIDERS = {
   // solde n'est regardé : c'est une prévision ; Confirmer, lui, peut être refusé. Le montant changé compte partout pour
   // cette date (Disponible, à payer, ce que Confirmer préremplit) ; il est gardé sur la première règle de l'échéance
   // (adjustsOf), et survit donc à une modification qui garde la date et la devise (withStaleAdjusts).
-  'due.adjust'(s, { id, on, amount = null }) {
+  // « Modifier cette fois » (2026-11-30, avec l'utilisateur : « le loyer du 5 sera payé le 10 ») : aussi une autre date
+  // pour cette fois (date ; null : celle de la règle ; absente : inchangée), strictement entre la fois d'avant et la
+  // suivante (à leurs dates) — elles ne se croisent jamais. on reste la date de la règle (son identité). Sans date dans la
+  // commande, un montant absent remet celui de la règle (comme avant) ; avec une date, il ne change pas.
+  'due.adjust'(s, cmd) {
+    const { id, on } = cmd;
     const r = scheduleById(s, id) || fail(M.noDue, 'not_found');
     if (!validDate(on) || !isDateOf(r, on)) fail(M.notDateOf, 'date');
     if (!isPending(s, r, on)) fail(M.settled, 'done');
-    if (amount != null) {
-      if (Number.isSafeInteger(amount) && amount > MAX_AMOUNT) fail(M.tooBig, 'amount');
-      if (!isPositiveAmount(amount)) fail(M.amount, 'amount');
-    }
+    const withDate = 'date' in cmd && cmd.date !== undefined;
+    const amount = cmd.amount ?? null;
     const cur = adjustedOn(s, r, on);
-    const want = amount == null || amount === r.amount ? null : amount;
-    if (want === cur) return [];
-    return [{ type: 'schedule.adjusted', payload: { id: rootOf(s, id), on, amount: want } }];
+    let want = cur;
+    if ('amount' in cmd && cmd.amount !== undefined || !withDate) {
+      if (amount != null) {
+        if (Number.isSafeInteger(amount) && amount > MAX_AMOUNT) fail(M.tooBig, 'amount');
+        if (!isPositiveAmount(amount)) fail(M.amount, 'amount');
+      }
+      want = amount == null || amount === r.amount ? null : amount;
+    }
+    const curDate = movedOn(s, r, on);
+    let wantDate = curDate;
+    if (withDate) {
+      const d = cmd.date;
+      if (d != null && !validDate(d)) fail('Choisis une date valide.', 'date');
+      wantDate = d == null || d === on ? null : d;
+      if (wantDate) {
+        const { prev, next } = moveBounds(s, id, on);
+        if (prev && wantDate <= prev) fail(`Choisis une date après le ${shortDate(prev)} : la fois d’avant tombe ce jour-là.`, 'date');
+        if (next && wantDate >= next) fail(`Choisis une date avant le ${shortDate(next)} : la fois suivante tombe ce jour-là.`, 'date');
+      }
+    }
+    if (want === cur && wantDate === curDate) return [];
+    return [{ type: 'schedule.adjusted', payload: { id: rootOf(s, id), on, amount: want, ...(wantDate !== curDate ? { date: wantDate } : {}) } }];
   },
 
   // Rétablir une date passée par erreur
@@ -1048,18 +1074,21 @@ const DECIDERS = {
     const r = scheduleById(s, id) || fail(M.noDue, 'not_found');
     if (!validDate(on) || !isDateOf(r, on)) fail(M.notDateOf, 'date');
     if (!isPending(s, r, on)) fail(M.settled, 'done');
-    // une à la fois (D18, revu le 2026-11-12) : d'avance, seulement la prochaine ; les retards, dans n'importe quel ordre
-    if (on > ctx.today) {
+    // une à la fois (D18, revu le 2026-11-12) : d'avance, seulement la prochaine ; les retards, dans n'importe quel ordre.
+    // Une fois déplacée (2026-11-30) est d'avance ou en retard selon sa date choisie
+    const at = movedOn(s, r, on) ?? on;
+    if (at > ctx.today) {
       const next = nextOpenDate(s, r.id, ctx.today);
-      if (next !== on) fail(`Une à la fois : confirme d’abord celle du ${shortDate(/** @type {string} */ (next))}.`, 'order');
+      if (next !== on) fail(`Une à la fois : confirme d’abord celle du ${shortDate(next ? movedOn(s, r, next) ?? next : at)}.`, 'order');
     }
     fixedFields(tx, r.kind, r.category);
     sameCurrency(s, tx.accountId, r.wallet, r.currency);
     if (s.accounts.get(r.wallet)?.currency !== r.currency && !tx.amount) fail('Ce portefeuille a changé de devise : indique le montant.', 'currency');
     const range = confirmRange(s, ctx.today, { schedule: r.id, entry: null, date: on });
     /** @type {Record<string, any>} */
+    // la date proposée : celle choisie pour cette fois quand elle a été déplacée (2026-11-30)
     const base = { type: r.kind, amount: adjustedOn(s, r, on) ?? r.amount, accountId: r.wallet, toAccountId: r.to, categoryId: r.category, note: r.note,
-      date: clampDate(on < ctx.today ? on : ctx.today, range) };
+      date: clampDate(at < ctx.today ? at : ctx.today, range) };
     confirmDate(tx.date ?? base.date, range);
     const res = r.reserve ? reserveFor(s, r) : null;
     if (r.kind === 'expense' && r.reserve) {
@@ -1278,22 +1307,31 @@ function budgetForm(s, b, ctx, cur) {
  * dont la devise change (12 000 F ne deviennent pas 120,00 €). Les événements de la modification sont rejoués sur une
  * copie de l'état ; ces fois reprennent le montant de la règle (« schedule.adjusted », amount null, dans la même
  * commande). Une fois réglée ou passée qui reste garde le sien.
+ * De même pour une fois déplacée (2026-11-30, avec l'utilisateur) : sa date disparue, ou sa date choisie qui croiserait
+ * une fois voisine dans la nouvelle règle (staleMoves), elle reprend la date de la règle (date null).
  * @param {State} s @param {string} id @param {NewEvent[]} events @param {Ctx} ctx @returns {NewEvent[]}
  */
 function withStaleAdjusts(s, id, events, ctx) {
   const root = rootOf(s, id);
-  if (!events.length || !Object.keys(scheduleById(s, root)?.amounts || {}).length) return events;
+  const r0 = scheduleById(s, root);
+  if (!events.length || (!Object.keys(r0?.amounts || {}).length && !Object.keys(r0?.dates || {}).length)) return events;
   const t = cloneState(s);
   events.forEach((ev, i) => apply(t, { seq: s.head.seq + i + 1, id: '', type: ev.type, v: 1, at: s.head.at || ctx.today, device: '', data: ev.payload }));
   const before = chainOf(s, root), after = chainOf(t, root);
   const done = doneOf(t);
+  const amounts = scheduleById(t, root)?.amounts || {};
+  const moves = new Set(staleMoves(t, root));
   /** @type {NewEvent[]} */
   const out = [...events];
-  for (const d of Object.keys(scheduleById(t, root)?.amounts || {}).sort()) {
-    const was = before.find(r => isDateOf(r, d));
-    const now = after.find(r => isDateOf(r, d));
-    if (now && was && (now.currency === was.currency || !isPending(t, now, d, done))) continue;
-    out.push({ type: 'schedule.adjusted', payload: { id: root, on: d, amount: null } });
+  for (const d of [...new Set([...Object.keys(amounts), ...moves])].sort()) {
+    let stale = false;
+    if (amounts[d] != null) {
+      const was = before.find(r => isDateOf(r, d));
+      const now = after.find(r => isDateOf(r, d));
+      stale = !(now && was && (now.currency === was.currency || !isPending(t, now, d, done)));
+    }
+    if (!stale && !moves.has(d)) continue;
+    out.push({ type: 'schedule.adjusted', payload: { id: root, on: d, amount: stale ? null : amounts[d] ?? null, ...(moves.has(d) ? { date: null } : {}) } });
   }
   return out;
 }

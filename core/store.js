@@ -28,7 +28,7 @@ let PREFIX = SPACE.prefix;
 export const openSpaceId = () => spaceId;
 // Le verrouillage (D16) protège l'app entière : ses préférences sont communes à tous les espaces, comme le style, les mises
 // à jour et la page Développeur ouverte (« dev », 2026-11-21).
-const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev']);
+const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo']);
 function read(key, fallback, prefix = PREFIX) {
   try {
     const v = localStorage.getItem(prefix + key);
@@ -228,6 +228,14 @@ export function balances(upTo = null) {
 }
 // Portefeuilles actifs comptés dans le total (pas ceux « hors du total », D11).
 export const countedAccounts = () => accounts().filter(a => !a.excluded);
+// Hors du total, la règle (2026-11-30, avec l'utilisateur) : un portefeuille hors du total se tait partout où l'on regarde
+// tous les portefeuilles (accueil, Journal sur « Tous », rapport…) ; il n'apparaît que quand on le choisit lui. Ce qui passe
+// entre lui et l'argent du total reste visible (c'est de l'argent du total qui part ou revient). Toute vue « tous les
+// portefeuilles » passe par ces deux fonctions.
+/** Les portefeuilles du total. */
+export const inTotalIds = () => new Set(countedAccounts().map(a => a.id));
+/** Une opération se voit-elle sur « tous les portefeuilles » ? (elle touche au moins un portefeuille du total) @param {{ accountId?: string|null, toAccountId?: string|null }} t @param {Set<string>} [ids] */
+export const seenInAll = (t, ids = inTotalIds()) => (!!t.accountId && ids.has(t.accountId)) || (!!t.toAccountId && ids.has(t.toAccountId));
 // Total des portefeuilles actifs comptés d'une devise (par défaut la monnaie principale).
 export function totalBalance(upTo = null, cur = settings().currency) {
   const b = balances(upTo);
@@ -386,8 +394,10 @@ export const dueHead = id => D.headOf(S(), id);
 export const dueRoot = id => D.rootOf(S(), id);
 /** « En N fois » d'une échéance, compté sur toutes ses règles (null sans nombre de fois). @param {string} id */
 export const dueTimes = id => D.timesOf(S(), id);
-/** Les dates permises pour confirmer une fois (D18). @param {{ schedule: string|null, entry: string|null, date: string }} d */
+/** Les dates permises pour confirmer une fois (D18). @param {{ schedule: string|null, entry: string|null, date: string, on?: string }} d */
 export const dueRange = d => D.confirmRange(S(), today(), d);
+/** Les bornes (exclues) d'une autre date pour une fois : la fois d'avant et la suivante, à leurs dates (2026-11-30). @param {{ schedule: string|null, on: string }} d */
+export const dueMoveBounds = d => (d.schedule ? D.moveBounds(S(), d.schedule, d.on) : { prev: null, next: null });
 /** Une fois de cette échéance est-elle déjà réglée (son type ne change plus) ? @param {string} id */
 export const dueSettled = id => D.settledIn(S(), id);
 /** Arrêter l'effacerait-il (rien de réglé, aucun retard) ? @param {string} id */
@@ -465,24 +475,26 @@ export function addToDue(id, data, { onError: own = null } = {}) {
   if (!r) return Promise.resolve(null);
   return runOwn([{ type: 'due.update', id, changes: D.mergeChanges(r, [{ amount: data.amount, reserve: data.reserve ?? null }]) }], own);
 }
-/** Confirmer une échéance (tx : ce qu'on a changé avant). @param {{ schedule: string|null, entry: string|null, date: string }} d @param {Record<string, any>} [tx] */
-export const confirmDue = (d, tx = {}, { onError: own = null } = {}) => runOwn([{ type: 'due.confirm', id: d.schedule, on: d.date, entry: d.entry, tx }], own);
-/** Passer une échéance (une ancienne opération prévue est annulée). @param {{ schedule: string|null, entry: string|null, date: string }} d */
-export const skipDue = d => run([{ type: 'due.skip', id: d.schedule, on: d.date, entry: d.entry }]);
+// une fois se nomme par la date de sa règle (on), même déplacée (2026-11-30) ; date est celle où elle tombe
+/** Confirmer une échéance (tx : ce qu'on a changé avant). @param {{ schedule: string|null, entry: string|null, date: string, on?: string }} d @param {Record<string, any>} [tx] */
+export const confirmDue = (d, tx = {}, { onError: own = null } = {}) => runOwn([{ type: 'due.confirm', id: d.schedule, on: d.on ?? d.date, entry: d.entry, tx }], own);
+/** Passer une échéance (une ancienne opération prévue est annulée). @param {{ schedule: string|null, entry: string|null, date: string, on?: string }} d */
+export const skipDue = d => run([{ type: 'due.skip', id: d.schedule, on: d.on ?? d.date, entry: d.entry }]);
 /**
  * Confirmer la semaine (D18 revu le 2026-11-18) : plusieurs fois d'une échéance d'un seul enregistrement ; chacune
  * confirmée (tx : son montant changé) ou passée. Tout ou rien.
  * @param {{ d: any, ok: boolean, tx?: Record<string, any> }[]} list @param {{ onError?: any }} [o]
  */
 export const settleDues = (list, { onError: own = null } = {}) => runOwn(list.map(({ d, ok, tx = {} }) => (ok
-  ? { type: 'due.confirm', id: d.schedule, on: d.date, entry: d.entry, tx }
-  : { type: 'due.skip', id: d.schedule, on: d.date, entry: d.entry })), own);
+  ? { type: 'due.confirm', id: d.schedule, on: d.on ?? d.date, entry: d.entry, tx }
+  : { type: 'due.skip', id: d.schedule, on: d.on ?? d.date, entry: d.entry })), own);
 export const unskipDue = (id, on) => run([{ type: 'due.unskip', id, on }]);
 /**
- * Un autre montant pour une seule fois encore à régler, ou celui de la règle (amount null) ; aucun solde n'est regardé
- * (2026-11-24). @param {{ schedule: string|null, date: string }} d @param {number|null} amount
+ * « Modifier cette fois » (2026-11-24, la date le 2026-11-30) : un autre montant et une autre date pour une seule fois encore
+ * à régler, ou ceux de la règle (null) ; aucun solde n'est regardé. @param {{ schedule: string|null, on: string }} d
+ * @param {number|null} amount @param {string|null} date
  */
-export const adjustDue = (d, amount, { onError: own = null } = {}) => runOwn([{ type: 'due.adjust', id: d.schedule, on: d.date, amount }], own);
+export const adjustDue = (d, amount, date, { onError: own = null } = {}) => runOwn([{ type: 'due.adjust', id: d.schedule, on: d.on, amount, date }], own);
 // --- épargne et réserves (D17) : tout ce qui est mis de côté pour une réserve est une lecture ---
 export const savingsAccounts = () => accounts().filter(a => a.savings);
 export const emergencyAccount = () => accounts().find(a => a.emergency) || null;
@@ -569,6 +581,12 @@ export function pref(key, value) {
   if (value === undefined) return read('pref:' + key, null, prefix);
   write('pref:' + key, value, prefix);
 }
+
+// Le ⓘ à côté de « d'habitude » (2026-11-30, avec l'utilisateur : Moi › Affichage, « Expliquer “d'habitude” ») : allumé par
+// défaut, un réglage du téléphone commun aux espaces ; éteint, aucun ⓘ nulle part (la phrase reste).
+export const habitInfo = () => pref('habitInfo') !== false;
+/** @param {boolean} on */
+export const setHabitInfo = on => pref('habitInfo', on ? null : false);
 
 // Style de l'app (D1, 2026-11-17) : « carnet » (par défaut) ou « proto » ; un réglage du téléphone, commun aux espaces.
 export const uiStyle = () => (pref('style') === 'proto' ? 'proto' : 'carnet');

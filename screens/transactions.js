@@ -15,6 +15,7 @@
 import {
   settings, moves, account, accounts, category, byDateDesc, txCur, topOf, categoryLabel, allCategories,
   balances, totalBalance, otherTotals, reserveById, dueItems,
+  inTotalIds, seenInAll,
 } from '../core/store.js';
 import { RES } from '../domain/words.js';
 import { dueRowsHTML, wireDues } from './dues-ui.js';
@@ -85,9 +86,12 @@ function filtered(fl, w, searching) {
   const showVoided = settings().showVoided;
   // une réserve : les opérations qui l'ont utilisée (celles supprimées depuis comprises, montrées comme les autres annulées)
   const used = fl.res ? new Set(reserveById(fl.res)?.uses || []) : null;
+  // sur « Tous » : les portefeuilles hors du total se taisent (seenInAll, store.js) ; choisis, ils montrent tout
+  const ids = inTotalIds();
   return moves().filter(t => {
     if (t.void && !showVoided) return false;
     if (fl.acc && t.accountId !== fl.acc && t.toAccountId !== fl.acc) return false;
+    if (!fl.acc && !used && !seenInAll(t, ids)) return false;
     // une catégorie montre aussi ses sous-catégories, sauf « seule » (ce que compte son budget)
     if (fl.cat && t.categoryId !== fl.cat && (fl.exact || topOf(t.categoryId) !== fl.cat)) return false;
     if (fl.type && t.type !== fl.type) return false;
@@ -113,7 +117,8 @@ function filtered(fl, w, searching) {
  * @param {any} fl
  */
 function duesFor(fl) {
-  return dueItems().filter(d => (!fl.acc || d.wallet === fl.acc || d.to === fl.acc)
+  const ids = inTotalIds();
+  return dueItems().filter(d => (fl.acc ? d.wallet === fl.acc || d.to === fl.acc : seenInAll({ accountId: d.wallet, toAccountId: d.to }, ids))
     && (!fl.cat || d.category === fl.cat || (!fl.exact && !!d.category && topOf(d.category) === fl.cat))
     && (!fl.type || d.kind === fl.type) && !fl.res);
 }

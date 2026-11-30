@@ -19,6 +19,7 @@ import { chip, buzz, fitText, menuSheet, afterSheets, fabHTML, $, $$ } from '../
 import { openBudgetSheet } from './budget-sheet.js';
 import { opsHref } from './transactions.js';
 import { budgetMonth, currentWindow, habitsLeft } from '../domain/budgets.js';
+import { habitSay, habitInfoHTML } from './habit.js';
 import { topbarHTML, wireBack, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState } from './parts.js';
 
 /** @param {string} id */
@@ -30,8 +31,8 @@ const period = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `du ${Number(a.slice
  * Une ligne de budget (Plan, « Budgets ») : à droite le reste ou le dépassement, la barre, dessous jusqu'à quand seulement
  * (2026-11-13, avec l'utilisateur : le montant prévu et le déjà dépensé sont dans sa page). Avec un repère (pace, 2026-11-27,
  * avec l'utilisateur) : un trait fin sur la barre à ce qui était dépensé d'habitude à ce stade (borné à la barre), et
- * dessous le verdict puis la période — « comme d'habitude · jusqu'au 30 nov », « X de plus que d'habitude à ce stade » (rouge,
- * seul : il est long), « sous ton rythme · jusqu'au 30 nov » (vert).
+ * dessous le verdict puis la période — « comme d'habitude ⓘ · jusqu'au 30 nov » ; un écart se dit seul, car il est long, avec son
+ * ton et son « mais » (habitSay : « X de plus que d'habitude à ce stade ⓘ, mais moins qu'en octobre à la même date »).
  * @param {any} s @param {{ name?: string, extra?: string, pace?: any }} [o]
  */
 function budgetBar(s, { name = '', extra = '', pace = null } = {}) {
@@ -40,9 +41,9 @@ function budgetBar(s, { name = '', extra = '', pace = null } = {}) {
   const when = w.start > today() ? `à partir du ${shortDate(w.start)}` : `jusqu’au ${shortDate(w.end)}`;
   const pct = Math.min(100, (s.spent / b.amount) * 100);
   const tick = pace ? `<b class="tick" style="left:${Math.min(100, Math.max(0, (pace.usual / b.amount) * 100))}%"></b>` : '';
-  const say = !pace ? '' : pace.verdict === 'above' ? `<span class="loss">${money(approx(pace.diff, cur), { cur })} de plus que d’habitude à ce stade</span>`
-    : pace.verdict === 'below' ? '<span class="gain">sous ton rythme</span>' : 'comme d’habitude';
-  const line = pace && pace.verdict === 'above' ? say : `${say ? `${say} · ` : ''}<span class="nw">${when}</span>`;
+  // la phrase de d'habitude, la même partout (habit.js, 2026-11-30, avec l'utilisateur) : longue dès qu'elle dit un écart, seule alors
+  const say = habitSay(pace, { cur, day: today(), stage: true });
+  const line = pace && pace.tone !== 'same' ? say : `${say ? `${say} · ` : ''}<span class="nw">${when}</span>`;
   return `<span class="main"><span class="l1"><span class="t">${name}</span><span class="v">${right}</span></span>
     <span class="bar${s.over ? ' over' : ''}${pace ? ' pace' : ''}"><i style="width:${pct}%"></i>${tick}</span>
     <span class="l2"><span class="s">${line}${extra}</span></span></span>`;
@@ -100,7 +101,7 @@ export function watchRowHTML(w) {
   return `<div class="row mrow b-cat b-none" style="--c:var(--${c?.color || 'c0'})">
     <button type="button" class="mrow-go" data-cat-go="${w.id}" aria-label="${esc(categoryLabel(w.id))} : plus que d’habitude">${chip(c)}
     <span class="main"><span class="l1"><span class="t">${esc(nameOf(w.id))}</span><span class="v">${money(w.spent, { cur })} <small>ce mois</small></span></span>
-    <span class="l2"><span class="s"><span class="loss">${money(approx(w.pace.diff, cur), { cur })} de plus que d’habitude à ce stade</span></span></span></span></button></div>`;
+    <span class="l2"><span class="s">${habitSay(w.pace, { cur, day: today(), stage: true })}</span></span></span></button></div>`;
 }
 
 /** Une ligne de planRows. @param {any} l */
@@ -163,7 +164,9 @@ export const allScreen = {
     const done = finishedGroups();
     const intro = V.rows.length ? { label: 'Reste dans tes budgets', big: money(r.inBudgets, { cur }), sub: ahead ? `${money(ahead, { cur })} iront sans doute dans tes habitudes` : '' }
       : ahead ? { label: 'Iront sans doute dans tes habitudes', big: money(ahead, { cur }) } : null;
-    const legend = V.rows.some(x => x.pace) ? sectionHTML({ body: '<p class="b-legend"><i class="b-k"></i>d’habitude, à ce stade de la période</p>' }) : '';
+    // la légende a son ⓘ aussi (2026-11-30, avec l'utilisateur) : il parle de la première ligne qui a un repère
+    const first = V.rows.find((/** @type {any} */ x) => x.pace)?.pace;
+    const legend = first ? sectionHTML({ body: `<p class="b-legend"><i class="b-k"></i>d’habitude, à ce stade de la période${habitInfoHTML(first, today(), cur)}</p>` }) : '';
     const report = sectionHTML({ body: '<button type="button" class="link b-report" data-report>Voir le rapport du mois</button>' });
     const body = V.rows.length || V.watch.length ? `${legend}
       ${V.rows.length ? sectionHTML({ title: 'Tes budgets', body: `<div class="group" data-lines>${V.rows.map(catRowHTML).join('')}</div>` }) : ''}

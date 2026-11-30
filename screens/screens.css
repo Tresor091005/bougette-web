@@ -855,6 +855,24 @@
 .b-cat.b-none .v { font-weight: 500; }
 .b-cat.b-none .v .zero { opacity: .6; }
 .b-all .big { font-size: 32px; } /* hors échelle : chiffre */
+/* « d'habitude » (2026-11-30, avec l'utilisateur) : la phrase et son ton (rouge, orange des avertissements, vert), le petit ⓘ collé au mot
+   (un rond de 14 px ; sa zone tactile de 44 px déborde, sans pousser le texte ; remonté de .15em par position relative,
+   2026-11-30, il tombait un peu bas : sans changer la hauteur de la ligne) */
+.hb-say.loss { color: var(--loss); }
+.hb-say.warn { color: var(--c3); }
+.hb-say.gain { color: var(--gain); }
+.hb-i { display: inline-flex; vertical-align: -2px; position: relative; top: -.15em; padding: 15px; margin: -15px -15px -15px -11px; cursor: pointer; color: inherit; } /* hors échelle : 14 + 2 × 15 = la zone tactile de 44 px, reprise en marges négatives : le texte ne bouge pas */
+.hb-i i { display: grid; place-items: center; width: 14px; height: 14px; border: 1.25px solid currentColor; border-radius: 50%; font: 600 9px/1 var(--sans); font-style: normal; opacity: .7; } /* hors échelle : le « i » entouré */
+.hb-i:focus-visible i { opacity: 1; outline: 2px solid var(--ink-2); outline-offset: 1px; }
+.hb-sheet .hb-line { margin: 0 0 var(--sp-6); font-size: var(--fs-body); color: var(--ink-2); line-height: 1.45; } /* hors échelle : interligne */
+.hb-sheet .hb-line b { color: var(--ink); font-weight: 600; }
+.hb-sheet .hb-line:last-child { margin-bottom: 0; }
+.hb-sheet .hb-note { margin-top: var(--sp-6); } /* la note du rythme : le même texte que les lignes au-dessus, pas une aide de champ plus petite et décalée (2026-11-30, avec l'utilisateur) */
+.hb-sheet .hb-list { list-style: none; margin: calc(-1 * var(--sp-4)) 0 var(--sp-6); padding: 0; font-size: var(--fs-body); color: var(--ink-2); line-height: 1.45; } /* hors échelle : interligne */
+.hb-sheet .hb-list li { display: flex; justify-content: space-between; gap: var(--sp-4); }
+.hb-sheet .hb-list li::before { content: '–'; margin-right: var(--sp-3); }
+.hb-sheet .hb-list li span:first-child { flex: 1; }
+.hb-sheet .hb-list li span:last-child { color: var(--ink); font-variant-numeric: tabular-nums; }
 /* page Budgets (2026-11-27, avec l'utilisateur) : la légende du trait « d'habitude, à ce stade », ce trait sur la barre d'un budget, le lien du rapport */
 .b-legend { display: flex; align-items: center; gap: var(--sp-3); margin: 0; font-size: var(--fs-meta); color: var(--ink-2); }
 .b-k { flex: none; width: 2px; height: 10px; border-radius: 1px; background: var(--ink); } /* hors échelle : le trait de la légende, comme sur la barre */
@@ -923,6 +941,7 @@
 .b-marge b { color: var(--ink); font-weight: 600; font-size: var(--fs-body); }
 .b-marge b.loss { color: var(--loss); }
 .b-marge b.gain { color: var(--gain); }
+.b-marge b.warn { color: var(--c3); }
 .b-marge .of { margin-left: auto; }
 /* Échéances (D18) : Confirmer teinté dans la page d'une échéance */
 .dv-acts .due-ok { background: var(--accent-soft); color: var(--accent-text); }
@@ -1245,7 +1264,13 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .rp-bars { display: flex; align-items: flex-start; width: 100%; margin-top: var(--sp-6); }
 .rp-bars svg { display: block; height: auto; }
 .rp-axis-y { flex: 0 0 auto; }
-.rp-scroll { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+/* plus souvent, plus cher (2026-11-30, avec l'utilisateur) : une phrase, son titre en gras à la couleur du ton */
+.rp-often { margin: 0; font-size: var(--fs-body); color: var(--ink-2); line-height: 1.45; } /* hors échelle : interligne */
+.rp-often b { color: var(--ink); font-weight: 600; }
+.rp-often b.warn { color: var(--c3); }
+.rp-often b.loss { color: var(--loss); }
+.rp-often b.gain { color: var(--gain); }
+.rp-scroll { flex: 1 1 0; min-width: 0; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; touch-action: pan-y; } /* le glisser horizontal est à l'app : défiler, puis au bord changer de période (2026-11-30) */
 .rp-scroll::-webkit-scrollbar { display: none; }
 .rp-scroll.more-l { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px); mask-image: linear-gradient(to right, transparent, #000 32px); } /* hors échelle : largeur du bord fondu */
 .rp-scroll.more-r { -webkit-mask-image: linear-gradient(to left, transparent, #000 32px); mask-image: linear-gradient(to left, transparent, #000 32px); } /* hors échelle : largeur du bord fondu */

@@ -16,12 +16,13 @@ import { byMonth } from './month-start.js';
  * « Arrêter » (plus de dates à partir de ce jour) ; skips : dates passées ; reserve : la réserve qui paie (dépense) ou que
  * remplit (virement) ; from : la règle d'avant, coupée par une modification ; begins : ses dates ne comptent qu'à partir
  * de ce jour (une règle qui en continue une autre garde le jour d'ancrage et le compte des fois de la première date) ;
- * amounts : les fois au montant changé (date → montant), tenues par la première règle de l'échéance (adjustsOf) ; by : la
+ * amounts : les fois au montant changé (date → montant), tenues par la première règle de l'échéance (adjustsOf) ; dates :
+ * les fois déplacées (date de la règle → date choisie, 2026-11-30, avec l'utilisateur), tenues de même (movesOf) ; by : la
  * lecture d'une règle par mois (By ; null : le même quantième).
  * @typedef {{ id: string, kind: 'expense'|'income'|'transfer', amount: number, currency: string, wallet: string, to: string|null,
  *   category: string|null, note: string, start: string, every: Every|null, interval: number, end: string|null, times: number|null,
  *   reserve: string|null, stopped: string|null, skips: string[], from: string|null, begins: string|null, days: number[],
- *   amounts: Record<string, number>, by: By|null }} Schedule
+ *   amounts: Record<string, number>, dates: Record<string, string>, by: By|null }} Schedule
  */
 /**
  * La lecture d'une règle par mois d'un seul jour, tirée de sa première date (month-start.js) : 'weekday' « le 2e lundi »,
@@ -41,9 +42,12 @@ import { byMonth } from './month-start.js';
  * par une réserve qui est close sans suite (la prochaine fois se paie depuis un portefeuille courant, choisi en confirmant).
  * amount : ce qu'elle compte (le montant changé pour cette fois, sinon celui de la règle) ; ruleAmount : celui de la
  * règle ; adjusted : son montant a été changé pour cette fois seulement (2026-11-24).
- * @typedef {{ key: string, schedule: string|null, entry: string|null, date: string, kind: 'expense'|'income'|'transfer',
+ * date : le jour où elle tombe (la date choisie pour cette fois quand elle a été déplacée : tri, retard, avenir, mois) ; on :
+ * la date de la règle, son identité (la clé, ce que reçoivent Confirmer, Passer, Modifier cette fois) ; moved : sa date a été
+ * changée pour cette fois seulement (2026-11-30, avec l'utilisateur). Une ancienne opération prévue : on = date.
+ * @typedef {{ key: string, schedule: string|null, entry: string|null, date: string, on: string, kind: 'expense'|'income'|'transfer',
  *   amount: number, currency: string, wallet: string, to: string|null, category: string|null, note: string,
- *   reserve: string|null, needsWallet: boolean, late: boolean, paused: boolean, ruleAmount: number, adjusted: boolean }} Due
+ *   reserve: string|null, needsWallet: boolean, late: boolean, paused: boolean, ruleAmount: number, adjusted: boolean, moved: boolean }} Due
  */
 
 /** Unités en mois (le jour et la semaine à part ; 'quarter' et 'half' : les anciens rythmes). */
@@ -123,7 +127,7 @@ export function scheduleOf(r) {
     interval: r.every ? (old || 1) * (r.interval ?? 1) : 1, end: r.end_on ?? null,
     times: r.times ?? null, reserve: r.reserve_id ?? null, stopped: r.stopped_on ?? null, skips: r.skips ? JSON.parse(r.skips) : [],
     from: r.from_id ?? null, begins: r.begins_on ?? null, days: r.days ? JSON.parse(r.days) : [], amounts: r.amounts ? JSON.parse(r.amounts) : {},
-    by: r.by_day ?? null,
+    dates: r.dates ? JSON.parse(r.dates) : {}, by: r.by_day ?? null,
   };
 }
 /** Toutes les règles, par première date. @param {State} s @returns {Schedule[]} */
@@ -156,6 +160,81 @@ export function adjustedOn(s, r, d) {
   const root = chainOf(s, r.id)[0];
   const n = root ? root.amounts[d] : undefined;
   return n == null ? null : n;
+}
+
+/**
+ * Les fois déplacées (« Modifier cette fois », 2026-11-30, avec l'utilisateur : « le loyer du 5 sera payé le 10 ») : la
+ * date de la règle reste l'identité de la fois (clé, due_on, skips, amounts) ; la date choisie est celle où on la voit
+ * (tri, retard, avenir, mois). Gardées comme les montants sur la première règle de l'échéance ; une fois déplacée reste
+ * strictement entre la fois d'avant et la suivante (elles ne se croisent jamais : leur ordre est celui des dates des règles).
+ * @param {State} s @returns {Map<string, Record<string, string>>} règle → { date de la règle: date choisie } (absente : aucune)
+ */
+export function movesOf(s) {
+  /** @type {Map<string, Record<string, string>>} */
+  const out = new Map();
+  for (const row of s.schedules.values()) {
+    let root = row;
+    const seen = new Set([row.id]);
+    while (root.from_id && s.schedules.has(root.from_id) && !seen.has(root.from_id)) { root = /** @type {Row} */ (s.schedules.get(root.from_id)); seen.add(root.id); }
+    if (root.dates) out.set(row.id, JSON.parse(root.dates));
+  }
+  return out;
+}
+/** La date choisie d'une fois déplacée, ou null (celle de la règle). @param {State} s @param {Schedule} r @param {string} d */
+export function movedOn(s, r, d) {
+  const root = chainOf(s, r.id)[0];
+  return (root && root.dates[d]) || null;
+}
+/**
+ * Les dates d'une règle dont la fois tombe entre deux dates comprises (à sa date choisie quand elle a été déplacée), dans
+ * l'ordre : celles de la période qui n'en sont pas sorties, et celles d'ailleurs qui y ont été déplacées.
+ * @param {Schedule} r @param {Record<string, string>} mv (movesOf) @param {string} from @param {string} to @returns {string[]}
+ */
+function datesAt(r, mv, from, to) {
+  const inside = (/** @type {string} */ d) => { const a = mv[d] ?? d; return a >= from && a <= to; };
+  const out = datesOf(r, from, to).map(x => x.date).filter(inside);
+  for (const d of Object.keys(mv)) if ((d < from || d > to) && inside(d) && isDateOf(r, d)) out.push(d);
+  return out.sort();
+}
+/**
+ * La fois d'avant et la suivante d'une fois (par la date de la règle), à leurs dates (choisies quand elles ont été
+ * déplacées) : les bornes d'un déplacement (strictement entre elles). null : il n'y en a pas.
+ * @param {Schedule[]} chain @param {Record<string, string>} mv @param {string} on
+ * @returns {{ prev: string|null, next: string|null }}
+ */
+function around(chain, mv, on) {
+  let prev = null, next = null;
+  for (const x of chainDates(chain)) {
+    if (x.date < on) prev = mv[x.date] ?? x.date;
+    else if (x.date > on) { next = mv[x.date] ?? x.date; break; }
+  }
+  return { prev, next };
+}
+/** Les bornes d'un déplacement d'une fois (exclues) : la fois d'avant et la suivante, à leurs dates. @param {State} s @param {string} id @param {string} on */
+export function moveBounds(s, id, on) {
+  const chain = chainOf(s, id);
+  return chain.length ? around(chain, chain[0].dates, on) : { prev: null, next: null };
+}
+/**
+ * Les déplacements qui ne valent plus après une modification de la règle (2026-11-30) : celui d'une date qui n'existe plus
+ * dans l'échéance, et ceux qui croiseraient une fois voisine (retirés un à un jusqu'à ce que l'ordre tienne).
+ * @param {State} s @param {string} id @returns {string[]} les dates de la règle
+ */
+export function staleMoves(s, id) {
+  const chain = chainOf(s, id);
+  if (!chain.length) return [];
+  /** @type {Record<string, string>} */
+  const mv = { ...chain[0].dates };
+  const out = [];
+  for (const d of Object.keys(mv)) if (!chain.some(r => isDateOf(r, d))) { out.push(d); delete mv[d]; }
+  for (let again = true; again;) {
+    again = false;
+    for (const d of Object.keys(mv).sort()) {
+      const { prev, next } = around(chain, mv, d);
+      if ((prev && prev >= mv[d]) || (next && next <= mv[d])) { out.push(d); delete mv[d]; again = true; break; }
+    }
+  }
+  return out.sort();
 }
 
 /** Dates confirmées : « règle@date » → l'opération (non annulée) qui la confirme. @param {State} s */
@@ -202,20 +281,22 @@ export function reserveFor(s, r) {
  */
 export function duesOf(s, today, until, wallet = null) {
   const done = doneOf(s);
-  const adj = adjustsOf(s);
+  const adj = adjustsOf(s), moves = movesOf(s);
   /** @type {Due[]} */
   const out = [];
   for (const r of schedulesOf(s)) {
     if (wallet && r.wallet !== wallet && r.to !== wallet) continue;
     const paused = pausedOf(s, r);
     const res = r.reserve ? reserveFor(s, r) : null;
-    const m = adj.get(r.id) || {};
-    for (const { date } of datesOf(r, r.start, until)) {
-      if (!isPending(s, r, date, done)) continue;
+    const m = adj.get(r.id) || {}, mv = moves.get(r.id) || {};
+    // une fois déplacée compte à sa date choisie (2026-11-30) : entrée dans la période ou sortie d'elle
+    for (const on of datesAt(r, mv, '0000-01-01', until)) {
+      if (!isPending(s, r, on, done)) continue;
+      const date = mv[on] ?? on;
       out.push({
-        key: `${r.id}@${date}`, schedule: r.id, entry: null, date, kind: r.kind, amount: m[date] ?? r.amount, currency: r.currency, wallet: r.wallet,
+        key: `${r.id}@${on}`, schedule: r.id, entry: null, date, on, kind: r.kind, amount: m[on] ?? r.amount, currency: r.currency, wallet: r.wallet,
         to: r.to, category: r.category, note: r.note, reserve: res ? res.id : null, needsWallet: !!r.reserve && !res && r.kind === 'expense',
-        late: date < today, paused, ruleAmount: r.amount, adjusted: m[date] != null,
+        late: date < today, paused, ruleAmount: r.amount, adjusted: m[on] != null, moved: mv[on] != null,
       });
     }
   }
@@ -240,9 +321,9 @@ function plannedDues(s, today, until) {
     const cur = s.accounts.get(mv.accountId)?.currency || '';
     const paused = pausedOf(s, { kind: e.kind, wallet: mv.accountId, to: mv.toAccountId ?? null, category: mv.categoryId ?? null });
     out.push({
-      key: `entry:${e.id}`, schedule: null, entry: e.id, date: e.occurred_on, kind: /** @type {any} */ (e.kind), amount: mv.amount, currency: cur,
+      key: `entry:${e.id}`, schedule: null, entry: e.id, date: e.occurred_on, on: e.occurred_on, kind: /** @type {any} */ (e.kind), amount: mv.amount, currency: cur,
       wallet: mv.accountId, to: mv.toAccountId ?? null, category: mv.categoryId ?? null, note: e.note || '', reserve: null, needsWallet: false,
-      late: e.occurred_on < today, paused, ruleAmount: mv.amount, adjusted: false,
+      late: e.occurred_on < today, paused, ruleAmount: mv.amount, adjusted: false, moved: false,
     });
   }
   return out;
@@ -275,9 +356,10 @@ export function drawsCurrent(s, d) {
 export function dueCategories(s, from, to) {
   /** @type {Set<string>} */
   const out = new Set();
+  const moves = movesOf(s);
   for (const r of schedulesOf(s)) {
     if (r.kind !== 'expense' || !r.category || pausedOf(s, r)) continue;
-    if (datesOf(r, from, to).length) out.add(r.category);
+    if (datesAt(r, moves.get(r.id) || {}, from, to).length) out.add(r.category);
   }
   for (const e of s.entries.values()) {
     if (e.status !== 'planned' || e.kind !== 'expense' || e.occurred_on < from || e.occurred_on > to) continue;
@@ -288,16 +370,17 @@ export function dueCategories(s, from, to) {
 }
 
 /**
- * La première date d'une règle à partir d'un jour qui est encore à régler, avec son rang, ou null (règle finie).
- * @param {State} s @param {Schedule} r @param {string} from
+ * La première date d'une règle à partir d'un jour qui est encore à régler, avec son rang, ou null (règle finie). mv : les
+ * fois déplacées (movesOf) — « à partir d'un jour » se lit alors à leur date choisie ; date reste celle de la règle.
+ * @param {State} s @param {Schedule} r @param {string} from @param {Record<string, string>|null} [mv]
  */
-export function nextPending(s, r, from) {
+export function nextPending(s, r, from, mv = null) {
   const done = doneOf(s);
   for (let k = 0; k < 100000; k++) {
     if (r.times != null && k >= r.times) return null;
     const date = nthDate(r, k);
     if (date === null || (r.end && date > r.end) || (r.stopped && date >= r.stopped)) return null;
-    if (date >= from && (!r.begins || date >= r.begins) && isPending(s, r, date, done)) return { date, k };
+    if ((mv?.[date] ?? date) >= from && (!r.begins || date >= r.begins) && isPending(s, r, date, done)) return { date, k };
   }
   return null;
 }
@@ -433,15 +516,18 @@ export function continueAt(anchor, from, every, interval, oldEvery, by = false) 
 
 /**
  * Une date d'une règle telle que l'écran la montre.
- * @param {State} s @param {Schedule} r @param {string} date @param {string} today @param {Map<string, string>} done
- * @param {{ paused: boolean, res: { id: string }|null, amounts: Record<string, number> }} c (amounts : les montants changés, adjustsOf)
+ * @param {State} s @param {Schedule} r @param {string} on (la date de la règle) @param {string} today @param {Map<string, string>} done
+ * @param {{ paused: boolean, res: { id: string }|null, amounts: Record<string, number>, dates: Record<string, string> }} c (amounts : les
+ *   montants changés, adjustsOf ; dates : les fois déplacées, movesOf)
  * @param {number|null} rank @param {number|null} times
  * @returns {DueView}
  */
-function viewOf(s, r, date, today, done, c, rank, times) {
-  const eid = done.get(`${r.id}@${date}`) || null;
-  const skipped = r.skips.includes(date);
-  const a = c.amounts[date];
+function viewOf(s, r, on, today, done, c, rank, times) {
+  const eid = done.get(`${r.id}@${on}`) || null;
+  const skipped = r.skips.includes(on);
+  const a = c.amounts[on];
+  // une fois déplacée se lit à sa date choisie (2026-11-30) ; on, la date de la règle, reste son identité
+  const date = c.dates[on] ?? on;
   const planned = a ?? r.amount;
   let amount = planned, currency = r.currency, paidOn = null;
   if (eid) {
@@ -451,15 +537,15 @@ function viewOf(s, r, date, today, done, c, rank, times) {
     paidOn = e?.occurred_on || null;
   }
   return {
-    key: `${r.id}@${date}`, schedule: r.id, entry: eid, date, kind: r.kind, amount, currency, planned, plannedCur: r.currency, wallet: r.wallet, to: r.to,
+    key: `${r.id}@${on}`, schedule: r.id, entry: eid, date, on, kind: r.kind, amount, currency, planned, plannedCur: r.currency, wallet: r.wallet, to: r.to,
     category: r.category, note: r.note, reserve: c.res ? c.res.id : null, needsWallet: !!r.reserve && !c.res && r.kind === 'expense',
     late: !eid && !skipped && date < today, paused: c.paused,
     state: eid ? 'done' : skipped ? 'skipped' : date < today ? 'late' : date === today ? 'today' : 'soon', rank, times, paidOn,
-    ruleAmount: r.amount, adjusted: a != null,
+    ruleAmount: r.amount, adjusted: a != null, moved: c.dates[on] != null,
   };
 }
-/** @param {State} s @param {Schedule} r @param {Map<string, Record<string, number>>} adj */
-const contextOf = (s, r, adj) => ({ paused: pausedOf(s, r), res: r.reserve ? reserveFor(s, r) : null, amounts: adj.get(r.id) || {} });
+/** @param {State} s @param {Schedule} r @param {Map<string, Record<string, number>>} adj @param {Map<string, Record<string, string>>} moves */
+const contextOf = (s, r, adj, moves) => ({ paused: pausedOf(s, r), res: r.reserve ? reserveFor(s, r) : null, amounts: adj.get(r.id) || {}, dates: moves.get(r.id) || {} });
 
 /**
  * Les échéances à régler, une ligne chacune (D18, revu le 2026-11-11) : une opération programmée (ses règles
@@ -472,22 +558,24 @@ export function dueItems(s, today) {
   const done = doneOf(s);
   const all = schedulesOf(s);
   const continued = new Set(all.map(r => r.from).filter(Boolean));
-  const adj = adjustsOf(s);
+  const adj = adjustsOf(s), moves = movesOf(s);
   /** @type {DueItem[]} */
   const out = [];
   for (const head of all) {
     if (continued.has(head.id)) continue;
     const chain = chainOf(s, head.id);
+    const mv = chain[0].dates;
     let first = null, late = 0;
     for (const x of chainDates(chain)) {
       if (!isPending(s, x.r, x.date, done)) continue;
       if (!first) first = x;
-      if (x.date < today) late++;
+      // en retard à sa date choisie (une fois déplacée ne l'est pas avant elle) ; elles ne se croisent pas : l'ordre tient
+      if ((mv[x.date] ?? x.date) < today) late++;
       else break;
     }
     if (!first) continue;
     const total = chainTotal(chain);
-    out.push({ ...viewOf(s, first.r, first.date, today, done, contextOf(s, first.r, adj), total != null ? first.i : null, total), head: head.id, lateCount: late });
+    out.push({ ...viewOf(s, first.r, first.date, today, done, contextOf(s, first.r, adj, moves), total != null ? first.i : null, total), head: head.id, lateCount: late });
   }
   for (const d of plannedDues(s, today, '9999-12-31')) {
     out.push({ ...d, state: d.date < today ? 'late' : d.date === today ? 'today' : 'soon', rank: null, times: null, paidOn: null, planned: d.amount, plannedCur: d.currency, head: null, lateCount: d.date < today ? 1 : 0 });
@@ -499,31 +587,35 @@ export function dueItems(s, today) {
  * Les dates permises pour confirmer une fois (D18, revu le 2026-11-12) : au plus tard aujourd'hui, et pas avant la date
  * de la fois d'avant de son échéance (la chronologie tient ; une fois d'avant encore à venir, payée d'avance, borne à
  * aujourd'hui) ; la première, pas avant le jour où l'échéance a été créée. Une ancienne opération prévue : pas avant le
- * jour où elle a été notée. Un retard se date donc du jour où il était dû.
- * @param {State} s @param {string} today @param {{ schedule: string|null, entry: string|null, date: string }} d
+ * jour où elle a été notée. Un retard se date donc du jour où il était dû. Une fois déplacée (2026-11-30) : la fois
+ * d'avant à sa date choisie, et la sienne pour la première.
+ * @param {State} s @param {string} today @param {{ schedule: string|null, entry: string|null, date: string, on?: string }} d (on : la
+ *   date de la règle d'une fois lue dans duesOf / dueItems ; sinon date l'est)
  * @returns {{ min: string|null, max: string }}
  */
 export function confirmRange(s, today, d) {
   const cap = (/** @type {string|null} */ x) => (x && x > today ? today : x || null);
+  const on = d.on ?? d.date;
+  const chain = d.schedule ? chainOf(s, d.schedule) : [];
+  const mv = chain.length ? chain[0].dates : {};
+  const at = mv[on] ?? on;
   // le jour de création (une date UTC) ne passe jamais après la fois elle-même : elle se date toujours de son jour
-  const created = (/** @type {any} */ at) => { const c = at ? String(at).slice(0, 10) : null; return c && c < d.date ? c : d.date; };
+  const created = (/** @type {any} */ c0) => { const c = c0 ? String(c0).slice(0, 10) : null; return c && c < at ? c : at; };
   if (!d.schedule) return { min: cap(created(d.entry ? s.entries.get(d.entry)?.created_at : null)), max: today };
-  const chain = chainOf(s, d.schedule);
   if (!chain.length) return { min: null, max: today };
-  let prev = null;
-  for (const x of chainDates(chain)) {
-    if (x.date >= d.date) break;
-    prev = x.date;
-  }
+  const { prev } = around(chain, mv, on);
   return { min: cap(prev || created(s.schedules.get(chain[0].id)?.created_at)), max: today };
 }
 /**
  * La prochaine fois d'une échéance : la première encore à régler à partir d'aujourd'hui (la seule qui se confirme
- * d'avance ; les retards, dans n'importe quel ordre), ou null. @param {State} s @param {string} id @param {string} today
+ * d'avance ; les retards, dans n'importe quel ordre), ou null. Une fois déplacée compte à sa date choisie ; la date
+ * rendue est celle de la règle (son identité). @param {State} s @param {string} id @param {string} today
  */
 export function nextOpenDate(s, id, today) {
   const done = doneOf(s);
-  for (const x of chainDates(chainOf(s, id))) if (x.date >= today && isPending(s, x.r, x.date, done)) return x.date;
+  const chain = chainOf(s, id);
+  const mv = chain.length ? chain[0].dates : {};
+  for (const x of chainDates(chain)) if ((mv[x.date] ?? x.date) >= today && isPending(s, x.r, x.date, done)) return x.date;
   return null;
 }
 /** Une fois de cette échéance est-elle déjà réglée (confirmée ou passée) ? Son type ne change plus. @param {State} s @param {string} id */
@@ -540,7 +632,9 @@ export function settledIn(s, id) {
 export function stopErases(s, id, today) {
   if (settledIn(s, id)) return false;
   const done = doneOf(s);
-  return !chainOf(s, id).some(r => datesOf(r, r.start, addDays(today, -1)).some(o => isPending(s, r, o.date, done)));
+  const chain = chainOf(s, id);
+  const mv = chain.length ? chain[0].dates : {};
+  return !chain.some(r => datesAt(r, mv, '0000-01-01', addDays(today, -1)).some(d => isPending(s, r, d, done)));
 }
 
 /**
@@ -555,13 +649,14 @@ export function occurrencesOf(s, today, id, { past = 24, ahead = 6 } = {}) {
   if (!chain.length) return [];
   const done = doneOf(s);
   const total = chainTotal(chain);
-  const adj = adjustsOf(s);
-  const ctx = new Map(chain.map(r => [r.id, contextOf(s, r, adj)]));
+  const adj = adjustsOf(s), moves = movesOf(s);
+  const ctx = new Map(chain.map(r => [r.id, contextOf(s, r, adj, moves)]));
+  const mv = chain[0].dates;
   /** @type {DueView[]} */
   const out = [];
   let after = 0;
   for (const x of chainDates(chain)) {
-    if (x.date > today && ++after > ahead) break;
+    if ((mv[x.date] ?? x.date) > today && ++after > ahead) break;
     out.push(viewOf(s, x.r, x.date, today, done, /** @type {any} */ (ctx.get(x.r.id)), total != null ? x.i : null, total));
   }
   const cut = out.filter(v => v.date < today).length - past;
@@ -586,16 +681,18 @@ export function endedDues(s, today) {
   const done = doneOf(s);
   const all = schedulesOf(s);
   const continued = new Set(all.map(r => r.from).filter(Boolean));
-  const none = { paused: false, res: null, amounts: {} };
+  const none = { paused: false, res: null, amounts: {}, dates: {} };
   /** @type {EndedDue[]} */
   const out = [];
   for (const head of all) {
     if (continued.has(head.id)) continue;
     if (head.every && head.times == null && !head.end && !head.stopped) continue;
     let open = false, last = null, paidCount = 0, paid = 0, skipped = 0, mixed = false;
-    for (const x of chainDates(chainOf(s, head.id))) {
+    const chain = chainOf(s, head.id);
+    for (const x of chainDates(chain)) {
       if (isPending(s, x.r, x.date, done)) { open = true; break; }
-      last = x.date;
+      // sa dernière date : celle choisie quand la fois a été déplacée (2026-11-30)
+      last = chain[0].dates[x.date] ?? x.date;
       if (x.r.skips.includes(x.date)) { skipped++; continue; }
       const v = viewOf(s, x.r, x.date, today, done, none, null, null);
       paidCount++;
@@ -679,11 +776,13 @@ export function twinsOf(s, id, today) {
   // en cours : une date encore à régler à partir d'aujourd'hui, et aucune avant une date déjà réglée d'avance (Modifier
   // coupe après la dernière réglée, Arrêter à la première à régler : entre les deux, un montant se perdrait)
   // ni une fois à régler au montant changé (regroupée, elle ne prendrait pas la somme : un montant se perdrait)
-  const adj = adjustsOf(s);
+  // ni une fois à régler déplacée (2026-11-30 : regroupée, elle perdrait sa date)
+  const adj = adjustsOf(s), moves = movesOf(s);
   const live = (/** @type {Schedule|null} */ r) => {
     if (!r || r.stopped || pausedOf(s, r)) return false;
-    const m = adj.get(r.id);
+    const m = adj.get(r.id), mv = moves.get(r.id);
     if (m && Object.keys(m).some(d => d >= today && isDateOf(r, d) && isPending(s, r, d, done))) return false;
+    if (mv && Object.keys(mv).some(d => isDateOf(r, d) && isPending(s, r, d, done))) return false;
     const next = nextPending(s, r, today);
     const ahead = handledDates(s, r, done).filter(d => d >= today).pop();
     return !!next && (!ahead || next.date > ahead);

@@ -2,14 +2,14 @@
 // dans « Protofinance ») : une grille de tuiles, un chiffre par tuile (« 26 / 30 nov ») ; chaque style y garde ses
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
-import { settings, accounts, countedAccounts, balances, transactions, budgetReport, txCur, category, reservedEntries } from '../core/store.js';
+import { settings, accounts, countedAccounts, inTotalIds, balances, transactions, budgetReport, txCur, category, reservedEntries } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf, approx } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { runway, daysBetween, habitPace } from '../domain/pace.js';
 import { axisFor } from '../domain/report.js';
-import { PACE_SAME } from '../domain/budgets.js';
+import { habitSay, habitLinesHTML } from './habit.js';
 import { unread } from '../core/inbox.js';
 import { openInboxSheet } from './backup.js';
 import { openEntry } from './entry.js';
@@ -71,14 +71,15 @@ function habitCurve(h, cls, { big = false, start = '', end = '', today: now = ''
   })() : ''}`;
 }
 
-/** Le détail du rythme : les deux chiffres, la courbe en grand, d'où vient « d'habitude ». @param {ReturnType<typeof habitPace>} h @param {string} day @param {string} cur @param {{ start: string, end: string, today: string }} dates */
-function openHabitSheet(h, day, cur, dates) {
+/** Le détail du rythme : les deux chiffres, la courbe en grand, d'où vient « d'habitude ». @param {ReturnType<typeof habitPace>} h @param {string} day @param {string} cur @param {{ start: string, end: string, today: string }} dates @param {string} dayIso le jour comparé (AAAA-MM-JJ ; d'où vient d'habitude : les mêmes lignes que le ⓘ, habit.js, 2026-11-30, avec l'utilisateur) */
+function openHabitSheet(h, day, cur, dates, dayIso) {
   openSheet(`<div class="acc-sheet hb-sheet">
     <h2 class="sheet-title">Ce mois-ci face à d’habitude</h2>
     <div class="hb-nums"><div><span class="hb-l"><i class="hb-k now"></i>Ce mois-ci, au ${esc(day)}</span><b>${esc(money(h.now, { cur }))}</b></div>
       <div><span class="hb-l"><i class="hb-k usual"></i>D’habitude, au ${esc(day)}</span><b>${h.months ? esc(money(h.usual, { cur })) : '—'}</b></div></div>
     ${habitCurve(h, 'hb-curve', { big: true, ...dates })}
-    <p class="field-note">${h.months ? `D’habitude : ${h.months > 2 ? `le milieu de tes ${h.months} derniers mois` : h.months > 1 ? 'le plus bas de tes 2 derniers mois' : 'ton dernier mois'}, au même jour, sans ${RES.theMany}. ` : 'Pas encore de mois complet pour comparer : reviens le mois prochain. '}Toutes tes dépenses notées, ${DUE.theMany} comprises, sans les opérations à venir.</p>
+    <div class="hb-from">${habitLinesHTML(h, dayIso, cur)}</div>
+    <p class="hb-line hb-note">Les dépenses de tes portefeuilles comptés dans le total, ${DUE.theMany} comprises, sans les opérations à venir.</p>
   </div>`, { label: 'Rythme' });
 }
 
@@ -88,7 +89,11 @@ export function render(app, { go }) {
   const t = today();
   const p = period(t, st.monthStart);
   const all = transactions();
-  const moves = all.filter(x => txCur(x) === main);
+  // le même argent que le total (2026-11-30, avec l'utilisateur) : les dépenses d'un portefeuille hors du total ne comptent
+  // ni dans « Ton argent tient », ni dans les dépenses du mois, ni dans le rythme (comme le rapport ; les budgets aussi les
+  // laissent de côté, avec l'épargne : spendsOf, budgets.js)
+  const inTotal = inTotalIds();
+  const moves = all.filter(x => txCur(x) === main && (x.type !== 'expense' || inTotal.has(x.accountId)));
   const report = budgetReport();
   const run = runway({ base: report.total - report.toPay, moves, today: t, period: p, step: stepOf(main) });
   const day = (/** @type {string} */ d) => String(Number(d.slice(8)));
@@ -117,12 +122,14 @@ export function render(app, { go }) {
   // de dépenser) : dépensé depuis le début de la période, face à d'habitude au même jour (la médiane des 3 d'avant, typical)
   const habit = habitPace({ moves, today: t, current: p, previous: [1, 2, 3].map(k => period(t, st.monthStart, -k)), skip: reservedEntries() });
   // l'écart en francs (2026-11-29, avec l'utilisateur : en début de mois un % s'affole — +200 % pour 2 000 F), arrondi ;
-  // comme d'habitude à 10 % près (PACE_SAME), comme ailleurs
+  // comme d'habitude à 10 % près (PACE_SAME, habitTone), comme ailleurs ; la phrase est celle de partout (habit.js, 2026-11-30,
+  // avec l'utilisateur), sans ⓘ : toucher la tuile ouvre déjà sa fiche
   const gap = approx(habit.now - habit.usual, main);
-  const same = habit.pct != null && Math.abs(habit.now - habit.usual) <= habit.usual * PACE_SAME;
+  const same = habit.pct != null && habit.tone === 'same';
   const habitV = habit.pct == null ? '—' : same ? '=' : `${gap > 0 ? '+' : '−'}${amt(Math.abs(gap))}`;
-  const habitS = habit.pct == null ? (habit.months ? 'Rien d’habitude à cette date' : 'Pas encore d’habitude')
-    : same ? 'comme d’habitude' : `${gap > 0 ? 'de plus' : 'de moins'} que d’habitude`;
+  const habitS = habit.pct == null ? esc(habit.months ? 'Rien d’habitude à cette date' : 'Pas encore d’habitude')
+    : habitSay(habit, { cur: main, day: t, info: false, bare: true });
+  const habitCls = habit.pct == null || same ? '' : gap > 0 ? (habit.tone === 'strong' ? ' loss' : ' warn') : (habit.tone === 'strong' ? ' gain' : '');
 
   // échéances à payer d'ici la fin du mois
   const dues = report.dues;
@@ -159,10 +166,10 @@ export function render(app, { go }) {
 
       <button type="button" class="pf-t habit" data-habit><span class="pf-l">Rythme<i>:</i></span>
         ${habitCurve(habit, 'pf-curve')
-          ? `<b class="pf-v xs${habit.pct != null && !same && gap > 0 ? ' warn' : ''}">${habitV}</b>${habitCurve(habit, 'pf-curve')}`
+          ? `<b class="pf-v xs${habitCls}">${habitV}</b>${habitCurve(habit, 'pf-curve')}`
           // rien à tracer encore : le chiffre en bas, comme À payer à côté (2026-11-24, avec l'utilisateur)
           : `<span class="pf-row"><b class="pf-v">${habitV}</b></span>`}
-        <span class="pf-s pf-say">${esc(habitS)}</span></button>
+        <span class="pf-s pf-say">${habitS}</span></button>
 
       <button type="button" class="pf-t" data-go="#/mois/echeances"><span class="pf-l">À payer<i>:</i></span>
         <span class="pf-row"><b class="pf-v">${dues.length}</b><span class="pf-d">/ ${amt(report.toPay)} F</span></span>
@@ -182,7 +189,7 @@ export function render(app, { go }) {
 
   $$('[data-go]', app).forEach(b => (b.onclick = () => { buzz(6); go(b.dataset.go); }));
   $('[data-new]', app).onclick = () => { buzz(8); openEntry(); };
-  $('[data-habit]', app).onclick = () => { buzz(6); openHabitSheet(habit, day(t), main, { start: shortDate(p.start), end: shortDate(p.end), today: 'aujourd’hui' }); };
+  $('[data-habit]', app).onclick = () => { buzz(6); openHabitSheet(habit, day(t), main, { start: shortDate(p.start), end: shortDate(p.end), today: 'aujourd’hui' }, t); };
   $('[data-inbox]', app).onclick = () => { buzz(6); openInboxSheet(); };
   // la tête de l'espace (D19, 2026-11-21) : un toucher ouvre la liste des espaces
   $('[data-spaces]', app).onclick = () => { buzz(6); openSpacesSheet({ go: h => { location.hash = h; } }); };

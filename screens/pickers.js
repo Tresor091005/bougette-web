@@ -162,9 +162,10 @@ export function pickCurrency({ current, title = 'Devise' } = {}) {
 const fmtCalMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 const fmtMonthShort = new Intl.DateTimeFormat('fr-FR', { month: 'short' });
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
-/** @param {{ current?: any, title?: string, future?: boolean, min?: string|null, none?: string, quick?: { label: string, date: string }[] }} [o] */
-// future : les jours à venir se choisissent (fin d'un budget) ; min : rien avant cette date (grisé et éteint)
-export function pickDate({ current, title = 'Date', future = false, min = null, none = '', quick } = {}) {
+/** @param {{ current?: any, title?: string, future?: boolean, min?: string|null, max?: string|null, none?: string, quick?: { label: string, date: string }[] }} [o] */
+// future : les jours à venir se choisissent (fin d'un budget) ; min : rien avant cette date (grisé et éteint) ; max : rien
+// après (2026-11-30, « Modifier cette fois » : une fois reste avant la suivante)
+export function pickDate({ current, title = 'Date', future = false, min = null, max = null, none = '', quick } = {}) {
   return new Promise(resolve => {
     /** @type {string|null} */
     let picked = null;
@@ -208,7 +209,7 @@ export function pickDate({ current, title = 'Date', future = false, min = null, 
       for (let d = 1; d <= days; d++) {
         const iso = `${view}-${String(d).padStart(2, '0')}`;
         // grisés et éteints : les jours à venir pour une opération, les jours avant `min` (fin d'un budget)
-        const off = (iso > t0 && !future) || (!!min && iso < min);
+        const off = (iso > t0 && !future) || (!!min && iso < min) || (!!max && iso > max);
         html += `<button type="button" class="cd${iso === current ? ' on' : ''}${iso === t0 ? ' now' : ''}${off ? ' later' : ''}" data-d="${iso}"${off ? ' disabled' : ''}>${d}</button>`;
       }
       grid.innerHTML = html;

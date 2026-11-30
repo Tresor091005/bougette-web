@@ -84,6 +84,7 @@ html.locked .pf-rise :is(.pf-top, .pf-t) { animation-play-state: paused; }
    courbe (ce mois-ci par-dessus d'habitude), et ce qu'il dit ; le détail au toucher */
 .pf-t.habit { min-height: 140px; }
 .pf-t.habit .pf-v.warn { color: var(--c3); } /* plus que d'habitude : l'orange des avertissements */
+.pf-t.habit .pf-v.gain { color: var(--gain); }
 /* l'écart en francs, plus petit qu'un chiffre de tuile et calé à droite (2026-11-29, avec l'utilisateur : imposant) */
 .pf-t.habit .pf-v.xs { align-self: flex-end; font-size: 22px; } /* hors échelle : chiffre */
 .pf-curve { width: 100%; height: auto; display: block; margin: auto 0 var(--sp-2); padding-top: var(--sp-3); overflow: visible; }

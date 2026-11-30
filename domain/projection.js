@@ -478,15 +478,24 @@ const HANDLERS = {
   // un autre montant pour une seule fois (2026-11-24) : gardé sur la règle nommée (la première de l'échéance), par date ;
   // amount null : la fois reprend le montant de la règle. Les contrôles de la fois (à régler, de cette échéance) sont ceux
   // de la commande (une modification efface ceux d'une date qui disparaît ou d'une devise qui change).
+  // « Modifier cette fois » (2026-11-30, avec l'utilisateur) : date, une autre date pour cette fois (null : celle de la
+  // règle) ; absente (les événements d'avant), la date ne change pas.
   'schedule.adjusted': (s, { data }) => {
     const r = scheduleOrThrow(s, data.id);
     if (!DAY.test(data.on)) throw new ProjectionError(`Date ${DUE.ofThe} ${data.id} illisible`);
     if (data.amount != null && (!Number.isSafeInteger(data.amount) || data.amount <= 0)) throw new ProjectionError(`Montant d’une fois ${DUE.ofThe} ${data.id} illisible`);
+    if (data.date != null && (!DAY.test(data.date) || data.date === data.on)) throw new ProjectionError(`Date choisie d’une fois ${DUE.ofThe} ${data.id} illisible`);
     /** @type {Record<string, number>} */
     const m = r.amounts ? JSON.parse(r.amounts) : {};
     if (data.amount == null) delete m[data.on];
     else m[data.on] = data.amount;
-    putSchedule(s, { ...r, amounts: Object.keys(m).length ? canonical(m) : null });
+    /** @type {Record<string, string>} */
+    const d = r.dates ? JSON.parse(r.dates) : {};
+    if ('date' in data) {
+      if (data.date == null) delete d[data.on];
+      else d[data.on] = data.date;
+    }
+    putSchedule(s, { ...r, amounts: Object.keys(m).length ? canonical(m) : null, dates: Object.keys(d).length ? canonical(d) : null });
   },
   // la règle seulement : ses opérations confirmées restent (elles gardent le lien vers une règle disparue)
   'schedule.deleted': (s, { data }) => { scheduleOrThrow(s, data.id); del(s, 'schedules', data.id); },
@@ -568,6 +577,12 @@ function putSchedule(s, r) {
     try { m = JSON.parse(r.amounts); } catch (e) { m = null; }
     if (!m || typeof m !== 'object' || Array.isArray(m) || !Object.keys(m).length
       || Object.entries(m).some(([d, n]) => !DAY.test(d) || !Number.isSafeInteger(n) || /** @type {number} */ (n) <= 0)) throw new ProjectionError(`Montants des fois ${DUE.ofThe} ${r.id} illisibles`);
+  }
+  if (r.dates != null) {
+    let m;
+    try { m = JSON.parse(r.dates); } catch (e) { m = null; }
+    if (!m || typeof m !== 'object' || Array.isArray(m) || !Object.keys(m).length
+      || Object.entries(m).some(([d, x]) => !DAY.test(d) || typeof x !== 'string' || !DAY.test(x) || x === d)) throw new ProjectionError(`Dates des fois ${DUE.ofThe} ${r.id} illisibles`);
   }
   // rythme libre : « tous les N » (2 ou plus ; chaque = NULL), seulement pour une règle qui répète
   if (r.interval != null && (!Number.isSafeInteger(r.interval) || r.interval < 2 || r.every == null)) throw new ProjectionError(`Rythme ${DUE.ofThe} ${r.id} illisible`);

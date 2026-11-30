@@ -83,7 +83,7 @@ export function wireDues(root, items, ctx) {
     if (!d) return;
     buzz(6);
     if (!d.schedule && d.entry) return openOperation(d.entry);
-    if (d.schedule) ctx.go(dueHref(d.head || d.schedule, d.date));
+    if (d.schedule) ctx.go(dueHref(d.head || d.schedule, d.on));
   }));
   $$('[data-due-done]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go(dueHref(b.dataset.dueDone || '')); }));
   $$('[data-all-dues]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go('#/mois/echeances'); }));

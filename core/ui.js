@@ -89,7 +89,7 @@ export function openSheet(html, { cls = '', onClose = null, label = '', beforeCl
       const g = beforeClose ? beforeClose(reason) : true;
       if (g === true) return api.close({ fromHistory });
       // la feuille reste : Retour a déjà retiré son entrée d'historique, on la remet (le prochain Retour la retrouve)
-      if (fromHistory) history.pushState({ sheet: stack.indexOf(api) + 1 }, '');
+      if (fromHistory) history.pushState({ k: history.state && history.state.k, sheet: stack.indexOf(api) + 1 }, '');
       sheet.style.transform = '';
       if (g === 'ask') {
         buzz(10);
@@ -101,7 +101,7 @@ export function openSheet(html, { cls = '', onClose = null, label = '', beforeCl
     },
   };
   stack.push(api);
-  history.pushState({ sheet: stack.length }, '');
+  history.pushState({ k: history.state && history.state.k, sheet: stack.length }, ''); // k : la page dessous (son défilement, app.js)
   document.documentElement.classList.add('has-sheet');
   $('.scrim', layer).addEventListener('click', () => api.dismiss('scrim'));
   const xb = $('[data-sheet-x]', layer);

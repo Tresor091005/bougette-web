@@ -8,10 +8,12 @@ export { typical };
 import { period, shiftWindow, parse, shortDate } from './format.js';
 
 /** @typedef {{ start: string, end: string }} Span  dates « AAAA-MM-JJ », bornes comprises */
-/** @typedef {{ cur: string, curOf: (t: any) => string, acc?: string|null, cat?: string|null, top?: (id: string) => string, skip?: Set<string> }} Scope
+/** @typedef {{ cur: string, curOf: (t: any) => string, acc?: string|null, cat?: string|null, top?: (id: string) => string, skip?: Set<string>, only?: Set<string>|null }} Scope
  * cur : la devise comptée (les autres ne s'additionnent pas) ; curOf : la devise d'une opération ; acc : un portefeuille ;
  * cat : une catégorie principale (avec ses sous-catégories) ; top : la catégorie principale d'une catégorie ; skip : des
- * opérations à laisser de côté (les dépenses prévues, pour comparer à d'habitude). */
+ * opérations à laisser de côté (les dépenses prévues, pour comparer à d'habitude). only (2026-11-30, avec l'utilisateur) : les
+ * portefeuilles comptés dans le total, sans portefeuille choisi : le rapport regarde le même argent que l'accueil ; les entrées
+ * et sorties des autres n'y comptent pas, ce qui passe vers eux est « mis de côté » (aside). */
 
 /** Nombre de jours d'une période. @param {Span} s */
 export const spanDays = s => daysBetween(s.start, s.end) + 1;
@@ -19,6 +21,7 @@ export const spanDays = s => daysBetween(s.start, s.end) + 1;
 /** Une opération compte-t-elle ? Ni annulée, ni prévue, dans la devise, et dans le portefeuille s'il y en a un. @param {any} t @param {Scope} sc */
 export function counted(t, sc) {
   if (t.void || t.planned || sc.curOf(t) !== sc.cur || sc.skip?.has(t.id)) return false;
+  if (!sc.acc && sc.only && t.type !== 'transfer' && !sc.only.has(t.accountId)) return false;
   return !sc.acc || t.accountId === sc.acc || t.toAccountId === sc.acc;
 }
 const inSpan = (/** @type {any} */ t, /** @type {Span} */ s) => t.date >= s.start && t.date <= s.end;
@@ -42,6 +45,42 @@ export function flows(list, span, sc) {
     }
   }
   return { inc, out, net: inc - out, moved };
+}
+
+/**
+ * Mis de côté et repris (2026-11-30, avec l'utilisateur : avec une épargne hors du total, le solde baissait sans que rien ne
+ * le dise) : les virements entre l'argent regardé (only) et les portefeuilles hors du total. Ainsi : solde au début + net
+ * − out + back = solde à la fin. Rien sans only ou avec un portefeuille choisi.
+ * @param {any[]} list @param {Span} span @param {Scope} sc
+ */
+export function aside(list, span, sc) {
+  let out = 0, back = 0;
+  if (!sc.only || sc.acc) return { out, back };
+  for (const t of list) {
+    if (t.type !== 'transfer' || !inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur) continue;
+    const a = sc.only.has(t.accountId), b = sc.only.has(t.toAccountId);
+    if (a && !b) out += t.amount; else if (!a && b) back += t.amount;
+  }
+  return { out, back };
+}
+
+/**
+ * L'épargne sur une période (2026-11-30, avec l'utilisateur) : ce qui y est versé et ce qui en est repris (virements entre
+ * un portefeuille d'épargne et un autre), et les dépenses prévues payées avec une réserve (uses : leurs opérations), dans
+ * la devise regardée.
+ * @param {any[]} list @param {Span} span @param {Scope} sc @param {Set<string>} wallets @param {Set<string>} uses
+ */
+export function savingsMoves(list, span, sc, wallets, uses) {
+  let into = 0, from = 0;
+  const paid = [];
+  for (const t of list) {
+    if (!inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur) continue;
+    if (t.type === 'transfer') {
+      const a = wallets.has(t.accountId), b = wallets.has(t.toAccountId);
+      if (b && !a) into += t.amount; else if (a && !b) from += t.amount;
+    } else if (t.type === 'expense' && uses.has(t.id)) paid.push(t);
+  }
+  return { into, from, paid };
 }
 
 /**
@@ -185,7 +224,9 @@ export function typicalCurve(curves, length) {
  * aujourd'hui, la courbe d'habitude sur toute la période, et le total d'habitude. Seules comptent les périodes
  * d'avant qui touchent l'historique (finissent après la première opération) ; rien à comparer, ou un seul jour : null.
  * @param {{ list: any[], span: Span, prev: Span[], sc: Scope, type: 'expense'|'income', today: string, first: string }} o
- * @returns {{ n: number, now: number[], usual: number[], usualTotal: number, upto: number }|null}
+ * values (2026-11-30, avec l'utilisateur : le ton et le ⓘ) : la valeur de chaque période d'avant retenue au dernier jour
+ * regardé (upto), la plus récente d'abord, avec ses dates.
+ * @returns {{ n: number, now: number[], usual: number[], usualTotal: number, upto: number, values: { start: string, end: string, days: number, value: number }[] }|null}
  */
 export function compare({ list, span, prev, sc, type, today, first }) {
   const used = prev.filter(p => p.end >= first);
@@ -194,7 +235,53 @@ export function compare({ list, span, prev, sc, type, today, first }) {
   const upto = today < span.start ? 0 : Math.min(n, daysBetween(span.start, today) + 1);
   const now = cumulate(dailySums(list, span, sc, type), upto);
   const curves = used.map(p => cumulate(dailySums(list, p, sc, type)));
-  return { n: used.length, now, usual: typicalCurve(curves, n), usualTotal: typical(curves.map(c => (c.length ? c[c.length - 1] : 0))), upto };
+  return { n: used.length, now, usual: typicalCurve(curves, n), usualTotal: typical(curves.map(c => (c.length ? c[c.length - 1] : 0))), upto,
+    values: used.map((p, k) => ({ start: p.start, end: p.end, days: spanDays(p), value: upto ? (curves[k][Math.min(upto - 1, curves[k].length - 1)] || 0) : 0 })) };
+}
+
+// Plus souvent, plus cher : les seuils (2026-11-30, avec l'utilisateur). near, share : un montant typique n'existe que si au
+// moins 3 opérations sur 4 sont à 50 % près du montant du milieu ; same : à 10 % près, rien n'a changé ; gap : au moins 2
+// fois d'écart pour dire « plus souvent ».
+export const OFTEN = { near: 0.5, share: 0.75, same: 0.1, gap: 2 };
+
+/**
+ * Le montant autour duquel tournent des opérations : celui du milieu (de deux, entre les deux), seulement quand au moins
+ * 3 sur 4 en sont proches (à 50 % près) ; null sinon (15 000 et 1 000 ne tournent autour de rien). @param {number[]} amts
+ */
+export function typicalAmount(amts) {
+  if (!amts.length) return null;
+  const v = [...amts].sort((a, b) => a - b), n = v.length;
+  const mid = n % 2 ? v[(n - 1) / 2] : Math.round((v[n / 2 - 1] + v[n / 2]) / 2);
+  return amts.filter(a => Math.abs(a - mid) <= mid * OFTEN.near).length >= OFTEN.share * n ? mid : null;
+}
+
+/**
+ * Plus souvent ou plus cher (2026-11-30, avec l'utilisateur : « par opération, en moyenne » ne disait rien seul ; ce qui
+ * compte, c'est pourquoi le total a bougé). count : le nombre d'opérations de la période jusqu'à aujourd'hui ; usualCount :
+ * d'habitude au même jour (typical des périodes d'avant, comme compare), null sans période d'avant ; price, usualPrice : le
+ * montant autour duquel elles tournent (typicalAmount), cette période et les périodes d'avant entières (le prix ne dépend
+ * pas du jour). often, pricey : 'more' | 'less' | 'same', null quand on ne peut pas comparer. values, day : le nombre de
+ * chaque période d'avant à ce jour, et ce jour (le ⓘ).
+ * @param {{ list: any[], span: Span, prev: Span[], sc: Scope, type: 'expense'|'income', today: string, first: string }} o
+ */
+export function oftenPrice({ list, span, prev, sc, type, today, first }) {
+  const n = spanDays(span);
+  const upto = today < span.start ? 0 : Math.min(n, daysBetween(span.start, today) + 1);
+  if (!upto) return null;
+  /** les montants des opérations d'une période, ses `k` premiers jours @param {Span} p @param {number} k */
+  const amounts = (p, k) => list.filter(t => t.type === type && inSpan(t, p) && counted(t, sc) && (!sc.cat || topOfCat(sc, t.categoryId) === sc.cat)
+    && daysBetween(p.start, t.date) < k).map(t => Math.abs(t.amount));
+  const now = amounts(span, upto);
+  const used = prev.filter(p => p.end >= first);
+  const atDay = used.map(p => amounts(p, upto)), whole = used.map(p => amounts(p, Infinity));
+  const count = now.length, usualCount = used.length ? typical(atDay.map(a => a.length)) : null;
+  const price = typicalAmount(now), usualPrice = used.length ? typicalAmount(whole.flat()) : null;
+  const often = usualCount === null ? null
+    : Math.abs(count - usualCount) >= OFTEN.gap && Math.abs(count - usualCount) > usualCount * OFTEN.same ? (count > usualCount ? 'more' : 'less') : 'same';
+  const pricey = price === null || usualPrice === null ? null
+    : Math.abs(price - usualPrice) > usualPrice * OFTEN.same ? (price > usualPrice ? 'more' : 'less') : 'same';
+  return { count, usualCount, price, usualPrice, often, pricey, day: shiftDay(span.start, upto - 1),
+    values: used.map((p, k) => ({ start: p.start, end: p.end, days: spanDays(p), value: atDay[k].length })) };
 }
 
 /**
@@ -224,7 +311,8 @@ export const MOVED = { gap: 0.25, trend: 0.2, share: 0.05, income: 0.1, follow: 
  * (médiane des périodes d'avant) — d'au moins 25 % et d'au moins 5 % des sorties d'habitude à ce stade (pas pour 600 F
  * de café). Les hausses d'abord, puis les baisses, chacune de la plus grosse à la plus petite ; 3 au plus.
  * @param {{ list: any[], span: Span, prev: Span[], sc: Scope, today: string, first: string, cats: string[] }} o
- * @returns {{ id: string, now: number, usual: number, diff: number }[]}
+ * values, day : les périodes d'avant à ce jour, et ce jour (le ⓘ).
+ * @returns {{ id: string, now: number, usual: number, diff: number, values: { start: string, end: string, days: number, value: number }[], day: string }[]}
  */
 export function gaps({ list, span, prev, sc, today, first, cats }) {
   const all = compare({ list, span, prev, sc, type: 'expense', today, first });
@@ -235,7 +323,7 @@ export function gaps({ list, span, prev, sc, today, first, cats }) {
     const c = compare({ list, span, prev, sc: { ...sc, cat }, type: 'expense', today, first });
     if (!c) continue;
     const now = c.now[c.upto - 1] || 0, usual = c.usual[c.upto - 1] || 0, diff = now - usual;
-    if (Math.abs(diff) >= Math.max(floor, 1) && Math.abs(diff) >= usual * MOVED.gap) out.push({ id: cat, now, usual, diff });
+    if (Math.abs(diff) >= Math.max(floor, 1) && Math.abs(diff) >= usual * MOVED.gap) out.push({ id: cat, now, usual, diff, values: c.values, day: shiftDay(span.start, c.upto - 1) });
   }
   const up = out.filter(x => x.diff > 0).sort((a, b) => b.diff - a.diff), down = out.filter(x => x.diff < 0).sort((a, b) => a.diff - b.diff);
   return [...up, ...down].slice(0, MOVED.max);

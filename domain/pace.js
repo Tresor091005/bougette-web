@@ -69,6 +69,26 @@ export function typical(values) {
   return n % 2 ? v[(n - 1) / 2] : Math.round((v[n / 2 - 1] + v[n / 2]) / 2);
 }
 
+/** Marge de « comme d'habitude » : un écart de 10 % de l'habitude au plus (budgets.js la ré-exporte). */
+export const PACE_SAME = 0.1;
+
+/**
+ * Le ton du verdict face à d'habitude, et le « mais » (2026-11-30, avec l'utilisateur : « 150 000 F de plus que d'habitude »
+ * ne dit pas pareil quand c'est plus que jamais ou moins que le mois dernier). values : la valeur de chaque période d'avant
+ * au même jour, la plus récente d'abord. tone : 'same' (à 10 % près de usual) ; au-dessus : 'soft' si now ≤ la plus haute des
+ * périodes d'avant, sinon 'strong' ; en dessous : 'soft' si now ≥ la plus basse, sinon 'strong'. but : la période d'avant la
+ * plus récente quand elle contredit le verdict — 'less' (au-dessus de d'habitude mais en dessous d'elle), 'more' (en dessous
+ * de d'habitude mais au-dessus d'elle) ; null sinon, et jamais quand 'same'. Sans période d'avant : 'same', pas de « mais ».
+ * @param {{ now: number, usual: number, values: { start: string, end: string, days?: number, value: number }[] }} o
+ * @returns {{ tone: 'same'|'soft'|'strong', but: 'less'|'more'|null }}
+ */
+export function habitTone({ now, usual, values }) {
+  if (!values.length || Math.abs(now - usual) <= usual * PACE_SAME) return { tone: 'same', but: null };
+  const vs = values.map(v => v.value), recent = vs[0];
+  if (now > usual) return { tone: now <= Math.max(...vs) ? 'soft' : 'strong', but: recent > now ? 'less' : null };
+  return { tone: now >= Math.min(...vs) ? 'soft' : 'strong', but: recent < now ? 'more' : null };
+}
+
 /**
  * Ce mois face à d'habitude (2026-11-23, avec l'utilisateur : l'anneau « F / jour » se lisait comme ce qu'on a le droit
  * de dépenser ; comme Money Lover, on compare plutôt ce qui est dépensé depuis le début de la période à ce qui l'était
@@ -79,10 +99,12 @@ export function typical(values) {
  * now, usual : dépensé ce mois-ci jusqu'à aujourd'hui, et d'habitude au même jour ; pct : l'écart en % (null sans
  * habitude ou d'habitude rien) ; months : combien de périodes font l'habitude ; curveNow (jusqu'à aujourd'hui) et
  * curveUsual (toute la période) : le cumul jour après jour, pour la courbe.
+ * values, tone, but (2026-11-30, avec l'utilisateur) : la valeur de chaque période d'avant utilisée, à ce jour, la plus récente
+ * d'abord, avec ses dates (de quoi dire d'où vient d'habitude) ; le ton et le « mais » qui en découlent (habitTone).
  * since (2026-11-27, avec l'utilisateur : les budgets) : la première dépense du journal entier, quand `moves` ne
  * porte que celles d'une catégorie — une période d'avant est couverte par le journal, pas par la catégorie seule.
  * @param {{ moves: Move[], today: string, current: Period, previous: Period[], since?: string, skip?: Set<string>|null }} o
- * @returns {{ now: number, usual: number, pct: number|null, months: number, day: number, curveNow: number[], curveUsual: number[] }}
+ * @returns {{ now: number, usual: number, pct: number|null, months: number, day: number, curveNow: number[], curveUsual: number[], values: { start: string, end: string, days: number, value: number }[], tone: 'same'|'soft'|'strong', but: 'less'|'more'|null }}
  */
 export function habitPace({ moves, today, current, previous, since, skip = null }) {
   const spends = moves.filter(m => m.type === 'expense' && !m.planned && m.date <= today && !(m.id && skip?.has(m.id)));
@@ -97,8 +119,10 @@ export function habitPace({ moves, today, current, previous, since, skip = null 
   const day = Math.max(0, Math.min(current.days - 1, daysBetween(current.start, today)));
   const nowAll = cumul(current, today);
   const curveNow = nowAll.slice(0, day + 1);
-  const used = previous.filter(p => first <= p.start).map(p => cumul(p, p.end));
+  const usedP = previous.filter(p => first <= p.start);
+  const used = usedP.map(p => cumul(p, p.end));
   const curveUsual = Array.from({ length: current.days }, (_, i) => typical(used.map(c => c[Math.min(i, c.length - 1)])));
   const now = curveNow[day] || 0, usual = curveUsual[day] || 0;
-  return { now, usual, pct: used.length && usual > 0 ? Math.round((now / usual - 1) * 100) : null, months: used.length, day, curveNow, curveUsual };
+  const values = usedP.map((p, k) => ({ start: p.start, end: p.end, days: p.days, value: used[k][Math.min(day, used[k].length - 1)] || 0 }));
+  return { now, usual, pct: used.length && usual > 0 ? Math.round((now / usual - 1) * 100) : null, months: used.length, day, curveNow, curveUsual, values, ...habitTone({ now, usual, values }) };
 }
