@@ -858,6 +858,8 @@
 /* « d'habitude » (2026-11-30, avec l'utilisateur) : la phrase et son ton (rouge, orange des avertissements, vert), le petit ⓘ collé au mot
    (un rond de 14 px ; sa zone tactile de 44 px déborde, sans pousser le texte ; remonté de .15em par position relative,
    2026-11-30, il tombait un peu bas : sans changer la hauteur de la ligne) */
+.b-wait { margin: var(--sp-2) 0 var(--sp-6); font-size: var(--fs-2nd); color: var(--ink-2); line-height: 1.4; } /* hors échelle : interligne — en attendant une rentrée (2026-12-01) */
+.b-wait.warn { color: var(--c3); }
 .hb-say.loss { color: var(--loss); }
 .hb-say.warn { color: var(--c3); }
 .hb-say.gain { color: var(--gain); }
@@ -878,7 +880,6 @@
 .b-k { flex: none; width: 2px; height: 10px; border-radius: 1px; background: var(--ink); } /* hors échelle : le trait de la légende, comme sur la barre */
 .bar.pace { position: relative; overflow: visible; }
 .bar.pace .tick { position: absolute; top: -3px; width: 2px; height: 12px; margin-left: -1px; border-radius: 1px; background: var(--ink); } /* hors échelle : dépasse la barre de 6 px */
-.b-report { margin: 0; }
 .bc-title { display: flex; align-items: center; gap: var(--sp-5); min-width: 0; }
 .bc .topbar .left { min-width: 0; flex: 1; }
 .bc-title .bc-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -943,6 +944,7 @@
 .b-marge b.gain { color: var(--gain); }
 .b-marge b.warn { color: var(--c3); }
 .b-marge .of { margin-left: auto; }
+.b-marge b:last-child { margin-left: auto; } /* sans « sur X » : le montant à droite, aligné sur ceux des lignes au-dessus (2026-12-01, avec l'utilisateur) */
 /* Échéances (D18) : Confirmer teinté dans la page d'une échéance */
 .dv-acts .due-ok { background: var(--accent-soft); color: var(--accent-text); }
 .dv-acts .due-pass { background: var(--field); color: var(--ink-2); }
@@ -1100,6 +1102,16 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .rise .dock-wrap { animation: riseIn .56s var(--spring) .1s both; }
 @keyframes riseIn { from { transform: translateY(40px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .splash, .splash.grow, .splash .splash-in { transition: none; } .rise .screen > *, .rise .dock-wrap { animation: none; } }
+/* premier lancement : les trois écrans après Bienvenue (2026-12-01, avec l'utilisateur) : un titre, ses champs, le bouton en bas */
+.ob-step .ob-body { flex: 1; padding-top: var(--sp-5); }
+.ob-title { font: 600 var(--fs-title)/1.2 var(--sans); margin: var(--sp-7) 0 var(--sp-9); }
+.ob-step .seg { margin-bottom: var(--sp-8); }
+.ob-help { color: var(--ink-2); font-size: var(--fs-2nd); line-height: 1.4; margin: var(--sp-5) var(--sp-2) 0; }
+.ob-err { min-height: var(--sp-9); margin: var(--sp-5) var(--sp-2) 0; font-size: var(--fs-2nd); }
+.ob-step .ob-foot { display: flex; flex-direction: column; align-items: center; gap: var(--sp-8); }
+.ob-step .ob-foot .btn { width: 100%; }
+.ob-step .ob-alone { margin: 0; }
+.ob-ready .row { align-items: flex-start; }
 /* premier lancement, Google d'abord (2026-11-23) : « Commencer sans compte » en lien sous le bouton */
 .ob-welcome .ob-alone { margin: 0; }
 
@@ -1191,6 +1203,9 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .budget-sheet .e-meta .bs-to { flex: none; display: inline-flex; align-items: center; }
 .budget-sheet .e-meta :is(.mp, .sc)[aria-disabled="true"] { pointer-events: none; }
 .bs-del { align-self: center; margin: 0; color: var(--ink-2); }
+/* le rythme (2026-12-01, avec l'utilisateur) : trois gélules ; les dates seulement pour « Personnalisé » ; figé par la principale ou les sous-catégories, les autres s'effacent */
+.budget-sheet .e-meta[hidden], .budget-sheet .bs-help[hidden] { display: none; }
+.bs-per .mp[aria-disabled="true"]:not(.on) { opacity: .35; }
 
 /* Plan, la carte d'une épargne (2026-11-25, avec l'utilisateur) : le bloc d'un budget, ses dépenses prévues en liste simple */
 .sav-card + .sav-card { margin-top: var(--sp-5); }

@@ -6,12 +6,13 @@ import { canonical } from './canonical.js';
 import { DUE, RES } from './words.js';
 import { txLines, balanceLines, MOVE_KINDS, linesToMove } from './ledger.js';
 import { linesOf, isWallet, cloneState, apply } from './projection.js';
+import { shiftDay } from './pace.js';
 import { settingsOf, draftOf, walletBalances, moveCount, entriesOn, currencyLockCount } from './queries.js';
 import { checkChange, blocksNegative } from './rules.js';
 import { isPositiveAmount, MAX_AMOUNT } from './money.js';
 import { isCatalogIcon, migratedIcon, FALLBACK_ICON } from './catalog.js';
 import { reservesOf, allocationOf } from './reserves.js';
-import { budgetsOf, overlaps, meet, lengthOf, currentWindow } from './budgets.js';
+import { budgetsOf, meet, currentWindow, budgetMonth, periodOfDates, periodAmount, sameRhythm, rhythmWords, cutStart, cutEnd, withCut, switchDay, resumable } from './budgets.js';
 import { isMonthStart, byOptions } from './month-start.js';
 import {
   scheduleById, isDateOf, isPending, reserveFor, adjustedOn, rootOf, EVERY, MAX_INTERVAL, datesOf, addDays, doneOf, handledDates, dateAfter, schedulesOf, indexAt, nthDate,
@@ -44,6 +45,7 @@ const M = {
   noEntry: 'Cette opération n’existe pas.',
   noReserve: `${RES.This} n’existe pas.`,
   noBudget: 'Ce budget n’existe pas.',
+  period: 'Choisis un rythme : chaque mois, chaque semaine ou personnalisé.',
   noDue: `${DUE.This} n’existe pas.`,
   tooBig: 'Ce montant est trop grand.',
   amount: 'Indique un montant.',
@@ -707,39 +709,117 @@ const DECIDERS = {
     return [{ type: 'entry.restored', payload: { id } }];
   },
 
-  // Budgets (D11 revu) : une catégorie de dépenses, un montant (monnaie principale), un début et une fin comprises, qui
-  // peut se répéter. La fin est aujourd'hui ou plus tard ; un seul budget en cours par catégorie à la fois (répétitions
-  // comprises). Il compte les opérations de sa catégorie ; une principale, aussi celles de ses sous-catégories (D13,
-  // revu le 2026-11-11).
+  // Budgets (D11 revu) : une catégorie de dépenses, un montant (monnaie principale) et un rythme (2026-12-01, avec
+  // l'utilisateur) : period 'month' (chaque mois, par défaut : il commence sur le mois en cours), 'week' (chaque semaine, à
+  // partir de start, aujourd'hui par défaut) ou 'custom' (personnalisé : start, aujourd'hui par défaut, et end). Sans
+  // period, il se lit de start, end et repeat comme un budget d'avant (periodOfDates). Un seul budget à la fois par
+  // catégorie. Il compte les opérations de sa catégorie ; une principale, aussi celles de ses sous-catégories (D13, revu le
+  // 2026-11-11), et une sous-catégorie a la même base que sa principale (budgetForm).
+  // replace (2026-12-01, avec l'utilisateur : « Remplacer l'actuel ») : l'actuel est coupé la veille (aucun jour vécu :
+  // supprimé), le nouveau commence aujourd'hui ; ce qui est passé reste à l'ancien.
   'budget.create'(s, c, ctx) {
     const id = c.id || ctx.newId();
     if (s.budgets.has(id)) fail(M.idTaken);
-    const b = budgetForm(s, { category: c.category, amount: c.amount, start: c.start ?? ctx.today, end: c.end, repeat: !!c.repeat }, ctx, null);
+    if (c.replace != null) {
+      const old = budgetsOf(s).find(b => b.id === c.replace) || fail(M.noBudget, 'not_found');
+      if (old.category !== c.category) fail('On ne remplace que le budget de la même catégorie.', 'category');
+      const head = cutEvents(old, ctx.today);
+      const period = c.period ?? 'month';
+      const nb = budgetForm(afterEvents(s, head, ctx), { category: c.category, amount: c.amount, period, start: ctx.today, end: c.end, repeat: period !== 'custom',
+        cut: period === 'month' && budgetMonth(ctx.today, settingsOf(s).monthStart).start !== ctx.today ? 'start' : null }, ctx, null);
+      return [...head, createdEvent(id, nb, settingsOf(s).currency, c.from ?? old.id)];
+    }
+    const start = c.start ?? ctx.today;
+    const period = c.period !== undefined ? c.period
+      : c.end === undefined ? 'month' : periodOfDates({ start, end: c.end, repeat: !!c.repeat });
+    // chaque mois : il commence au début de son premier mois de l'app (le mois en cours par défaut)
+    const first = period === 'month' && validDate(start) ? budgetMonth(start, settingsOf(s).monthStart).start : start;
+    const b = budgetForm(s, { category: c.category, amount: c.amount, period, start: first, end: c.end, repeat: period !== 'custom' }, ctx, null);
     // from : le budget terminé qu'on reconduit (D11)
     if (c.from != null && !s.budgets.has(c.from)) fail(M.noBudget, 'from');
-    return [{ type: 'budget.created', payload: { id, category: b.category, amount: b.amount, currency: settingsOf(s).currency, start: b.start, end: b.end, repeat: b.repeat, ...(c.from ? { from: c.from } : {}) } }];
+    return [createdEvent(id, b, settingsOf(s).currency, c.from ?? null)];
   },
 
-  // changes : amount, end, repeat (ce qui n'y est pas reste). La catégorie et le début ne changent pas (2026-11-13) :
-  // pour une autre catégorie ou un autre début, un autre budget ; changes peut les redonner tels quels. Un ancien budget
-  // mensuel prend les dates de sa période en cours.
+  // changes : amount, period, end (personnalisé), start (un autre rythme sur place seulement) ; ce qui n'y est pas reste.
+  // La catégorie ne change pas, ni le début sans changer de rythme (2026-11-13) : changes peut les redonner tels quels.
+  // Le montant (2026-12-01, avec l'utilisateur) vaut tout de suite, période en cours comprise ; le carnet (since) garde le
+  // jour du changement : l'historique juge chaque période sur le montant en vigueur à son début (choix A). Personnalisé,
+  // ou pas encore commencé : il change en entier.
+  // Un autre rythme (2026-12-01, avec l'utilisateur : le passé ne se perd plus) : un NOUVEAU budget (from = l'ancien), dans
+  // le même lot — chaque mois ou chaque semaine s'arrête à la fin de sa période en cours, le nouveau commence le
+  // lendemain ; un personnalisé est coupé la veille (aucun jour vécu : supprimé), le nouveau commence aujourd'hui
+  // (switchDay). Sur place seulement s'il n'a pas commencé, ou pour un ancien budget sans rythme (30 jours…), qui doit en
+  // recevoir un. repeat false : l'arrêter (budget.stop).
   'budget.update'(s, { id, changes = {} }, ctx) {
     const cur = budgetsOf(s).find(b => b.id === id) || fail(M.noBudget, 'not_found');
-    // un budget qui se répète repart de sa période en cours (même durée : rien ne change pour la suite)
-    const w = (cur.repeat && currentWindow(cur, ctx.today)) || cur;
     if ('category' in changes && changes.category !== cur.category) fail('La catégorie d’un budget ne change pas : crée un autre budget.', 'category');
-    if ('start' in changes && changes.start !== w.start && changes.start !== cur.start) fail('Le début d’un budget ne change pas : crée un autre budget.', 'start');
-    const next = { category: cur.category, amount: cur.amount, start: w.start, end: w.end, repeat: cur.repeat };
-    for (const k of /** @type {const} */ (['amount', 'end', 'repeat'])) if (k in changes) /** @type {any} */ (next)[k] = changes[k];
-    const b = budgetForm(s, { ...next, repeat: !!next.repeat }, ctx, cur);
-    if (!cur.legacy && b.category === cur.category && b.amount === cur.amount && b.start === cur.start && b.end === cur.end && b.repeat === cur.repeat) return [];
-    return [{ type: 'budget.updated', payload: { id, category: b.category, amount: b.amount, currency: cur.currency, start: b.start, end: b.end, repeat: b.repeat } }];
+    const w = currentWindow(cur, ctx.today) || { start: cur.start, end: cur.end };
+    const period = changes.period ?? cur.period;
+    if (!period) fail(M.period, 'period');
+    const moved = period !== cur.period;
+    if (!moved && 'start' in changes && changes.start !== cur.start && changes.start !== w.start && changes.start !== cur.startOn) fail('Le début d’un budget ne change pas : crée un autre budget.', 'start');
+    if (!moved && cur.repeat && changes.repeat === false && !('amount' in changes && changes.amount !== cur.amount)) return DECIDERS['budget.stop'](s, /** @type {any} */ ({ id }), ctx);
+    const ms = settingsOf(s).monthStart;
+    const amount = 'amount' in changes ? changes.amount : cur.amount;
+    const day = moved ? switchDay(cur, ctx.today) : null;
+    if (day) {
+      const head = cur.period === 'custom' ? cutEvents(cur, ctx.today)
+        : [{ type: 'budget.updated', payload: budgetPayload(cur, { start: cur.startOn || cur.start, end: w.end, repeat: false, cut: cur.period === 'month' ? withCut(cur.cut, 'end') : null }) }];
+      if (period === 'custom' && validDate(changes.end) && changes.end < day) fail(`La fin ne peut pas venir avant le début, le ${shortDate(day)}.`, 'date');
+      const nb = budgetForm(afterEvents(s, head, ctx), { category: cur.category, amount, period, start: day, end: period === 'custom' ? changes.end : undefined, repeat: period !== 'custom',
+        cut: period === 'month' && budgetMonth(day, ms).start !== day ? 'start' : null }, ctx, cur);
+      return [...head, createdEvent(ctx.newId(), nb, cur.currency, cur.id)];
+    }
+    // sur place : pas encore commencé, il garde son début (un mois : le début de son mois)
+    const later = cur.start > ctx.today ? cur.startOn || cur.start : null;
+    const start = !moved ? cur.startOn || cur.start
+      : period === 'month' ? budgetMonth(later ?? ctx.today, ms).start
+        : period === 'week' ? changes.start ?? later ?? ctx.today : changes.start ?? later ?? w.start;
+    const repeat = period !== 'custom' && (moved || cur.repeat);
+    // la fin : personnalisé, la sienne ; un budget qui se répète la suit de ses périodes (arrêté : la fin de la dernière)
+    if (period !== 'custom' && 'end' in changes && ![w.end, cur.end, cur.endOn].includes(changes.end)) fail('Un budget qui se répète suit ses périodes : arrête-le plutôt.', 'end');
+    const end = period === 'custom' ? ('end' in changes ? changes.end : moved ? undefined : cur.end) : repeat ? undefined : cur.endOn || cur.end;
+    const b = budgetForm(s, { category: cur.category, amount, period, start, end, repeat, cut: moved ? null : cur.cut ?? null }, ctx, cur);
+    if (!cur.legacy && !moved && b.amount === cur.amount && b.start === (cur.startOn || cur.start) && b.end === (cur.endOn || cur.end) && b.repeat === cur.repeat) return [];
+    // le carnet des montants : le jour du changement, s'il a déjà commencé (le jour même de son début : il change en entier)
+    const since = !moved && period !== 'custom' && b.amount !== cur.amount && ctx.today > (cur.startOn || cur.start) ? ctx.today : null;
+    return [{ type: 'budget.updated', payload: { ...budgetPayload(cur, b), currency: cur.currency, ...(since ? { since } : {}) } }];
   },
 
-  // le budget seulement, jamais ses opérations
-  'budget.delete'(s, { id }) {
+  // Arrêter un budget qui se répète (2026-12-01, avec l'utilisateur) : il finit à la fin de sa période en cours (end
+  // enregistré) ; ses périodes passées restent. Un ancien budget sans rythme (30 jours…) devient personnalisé, sur sa
+  // période en cours. Personnalisé : il finit à sa date.
+  'budget.stop'(s, { id }, ctx) {
+    const cur = budgetsOf(s).find(b => b.id === id) || fail(M.noBudget, 'not_found');
+    if (cur.period === 'custom') fail('Un budget personnalisé s’arrête à sa date de fin.', 'period');
+    if (!cur.repeat) return [];
+    const w = /** @type {{ start: string, end: string }} */ (currentWindow(cur, ctx.today));
+    if (!cur.period) return [{ type: 'budget.updated', payload: budgetPayload(cur, { amount: periodAmount(cur, w), start: w.start, end: w.end, repeat: false, period: 'custom', cut: null }) }];
+    return [{ type: 'budget.updated', payload: budgetPayload(cur, { start: cur.startOn || cur.start, end: w.end, repeat: false }) }];
+  },
+
+  // Reprendre (2026-12-01, avec l'utilisateur) : un budget « chaque mois » ou « chaque semaine » arrêté, dont la dernière
+  // période n'est pas finie, se répète de nouveau comme s'il n'avait jamais été arrêté (même id, mêmes montants) ; pas si
+  // un autre budget de sa catégorie vient après lui (un seul à la fois).
+  'budget.resume'(s, { id }, ctx) {
+    const all = budgetsOf(s);
+    const cur = all.find(b => b.id === id) || fail(M.noBudget, 'not_found');
+    if (cur.repeat) return [];
+    if (cur.period !== 'month' && cur.period !== 'week') fail('Seul un budget arrêté qui se répétait (chaque mois, chaque semaine) peut reprendre.', 'period');
+    if (cur.end < ctx.today) fail('Ce budget est fini : reconduis-le plutôt.', 'ended');
+    if (!resumable(all, cur, ctx.today)) {
+      const next = /** @type {import('./budgets.js').Budget} */ (all.find(x => x.id !== id && x.category === cur.category && meet(x, { ...cur, repeat: true }, ctx.today)));
+      fail(`${category(s, cur.category).name} a déjà un budget ${next.start > ctx.today ? `à partir du ${shortDate(next.start)}` : 'en cours'} : un seul à la fois.`, 'overlap', { id: next.id });
+    }
+    const b = budgetForm(s, { category: cur.category, amount: cur.amount, period: cur.period, start: cur.startOn || cur.start, end: undefined, repeat: true, cut: withCut(cur.cut, 'end', false) }, ctx, cur);
+    return [{ type: 'budget.updated', payload: budgetPayload(cur, b) }];
+  },
+
+  // Supprimer = un arrêt immédiat (2026-12-01, avec l'utilisateur) : le budget seulement, jamais ses opérations ; il ne
+  // compte plus nulle part à partir d'aujourd'hui (on), ses périodes finies avant ce jour restent dans l'historique.
+  'budget.delete'(s, { id }, ctx) {
     budgetsOf(s).find(b => b.id === id) || fail(M.noBudget, 'not_found');
-    return [{ type: 'budget.deleted', payload: { id } }];
+    return [{ type: 'budget.deleted', payload: { id, on: ctx.today } }];
   },
 
   // --- réserves (D17) : charges préparées à l'avance, dans un portefeuille d'épargne ---
@@ -1265,9 +1345,63 @@ function reserveFields(c, ctx, cur, s) {
 }
 
 /**
- * Budget validé (création ou modification).
+ * La charge utile d'un budget.updated : le budget tel qu'il est, avec ce qui change (o). cut seulement s'il en a.
+ * @param {import('./budgets.js').Budget} cur @param {{ amount?: number, start?: string, end?: string, repeat?: boolean, period?: any, cut?: any }} o
+ */
+function budgetPayload(cur, o) {
+  const cut = 'cut' in o ? o.cut : cur.cut ?? null;
+  return { id: cur.id, category: cur.category, amount: o.amount ?? cur.amount, currency: cur.currency, start: o.start ?? cur.startOn ?? cur.start,
+    end: o.end ?? cur.endOn ?? cur.end, repeat: o.repeat ?? cur.repeat, period: o.period ?? cur.period, ...(cut ? { cut } : {}) };
+}
+/**
+ * La charge utile d'un budget.created. @param {string} id @param {ReturnType<typeof budgetForm>} b @param {string} currency
+ * @param {string|null} from le budget d'avant (reconduit, remplacé, changé de rythme)
+ */
+const createdEvent = (id, b, currency, from) => ({ type: 'budget.created', payload: { id, category: b.category, amount: b.amount, currency, start: b.start, end: b.end,
+  repeat: b.repeat, period: b.period, ...(from ? { from } : {}), ...(b.cut ? { cut: b.cut } : {}) } });
+
+/**
+ * Couper un budget la veille (2026-12-01, avec l'utilisateur : Remplacer l'actuel, un personnalisé qui change de rythme) :
+ * il finit hier, sa dernière période plus courte (cut 'end' : elle n'a pas de verdict dans l'historique) ; aucun jour
+ * vécu (il commence aujourd'hui ou plus tard) : supprimé. Un ancien budget sans rythme devient personnalisé sur sa
+ * période d'hier. Déjà fini : rien.
+ * @param {import('./budgets.js').Budget} b @param {string} today @returns {NewEvent[]}
+ */
+function cutEvents(b, today) {
+  const y = shiftDay(today, -1);
+  const first = b.startOn || b.start;
+  if (b.start > y || first > y) return [{ type: 'budget.deleted', payload: { id: b.id, on: today } }];
+  if (!b.repeat && b.end <= y) return [];
+  if (!b.period) {
+    const w = /** @type {{ start: string, end: string }} */ (currentWindow(b, y));
+    return [{ type: 'budget.updated', payload: budgetPayload(b, { amount: periodAmount(b, w), start: w.start, end: y, repeat: false, period: 'custom', cut: 'end' }) }];
+  }
+  return [{ type: 'budget.updated', payload: budgetPayload(b, { start: first, end: y, repeat: false, cut: withCut(b.cut, 'end') }) }];
+}
+
+/**
+ * L'état après des événements décidés, sur une copie (les règles d'un budget qui suit dans le même lot se vérifient dessus).
+ * @param {State} s @param {NewEvent[]} events @param {Ctx} ctx
+ */
+function afterEvents(s, events, ctx) {
+  const t = cloneState(s);
+  events.forEach((ev, i) => apply(t, { seq: s.head.seq + i + 1, id: '', type: ev.type, v: 1, at: s.head.at || ctx.today, device: '', data: ev.payload }));
+  return t;
+}
+
+/**
+ * Budget validé (création ou modification) : ses dates telles qu'enregistrées. Chaque mois : start, un jour du premier
+ * mois (le mois de l'app qui le contient) ; end, la fin de ce premier mois s'il se répète, sinon celle de son arrêt.
+ * Chaque semaine : end, la fin de sa première semaine, ou de la dernière une fois arrêté. Personnalisé : ses dates.
+ * Règles (2026-12-01, avec l'utilisateur) : un seul budget à la fois par catégorie (à la création, un chevauchement
+ * propose « Remplacer l'actuel » ou « Commencer après » : code partial) ; une principale et ses sous-catégories ont la
+ * même base — le rythme d'une sous-catégorie est celui de sa principale, la somme de ses sous-catégories ne dépasse pas
+ * la principale, une principale prend le rythme de ses sous-catégories et vaut au moins leur somme (période en cours,
+ * montant en vigueur ; à la création comme en modifiant).
  * @param {State} s
- * @param {{ category: any, amount: any, start: any, end: any, repeat: boolean }} b
+ * cut (2026-12-01, avec l'utilisateur) : chaque mois, les bornes exactes d'un budget coupé ('start' : sa première période
+ * commence à start ; 'end' : sa dernière finit à end) ; ailleurs, gardé tel quel (une coupe passée, pour l'historique).
+ * @param {{ category: any, amount: any, period: any, start: any, end: any, repeat: boolean, cut?: import('./budgets.js').Cut }} b
  * @param {Ctx} ctx
  * @param {import('./budgets.js').Budget|null} cur budget modifié (sa catégorie archivée depuis reste permise)
  */
@@ -1278,27 +1412,70 @@ function budgetForm(s, b, ctx, cur) {
   if (c.archived_at && (!cur || cur.category !== c.id)) fail(archivedCat(c.name), 'archived');
   if (Number.isSafeInteger(b.amount) && b.amount > MAX_AMOUNT) fail(M.tooBig, 'amount');
   if (!isPositiveAmount(b.amount)) fail(M.amount, 'amount');
-  if (!validDate(b.start) || !validDate(b.end)) fail(M.badDate, 'date');
-  if (b.end < ctx.today) fail(notPast('La fin'), 'end');
-  if (b.start > b.end) fail('La fin ne peut pas venir avant le début.', 'date');
-  const other = budgetsOf(s).find(x => x.category === c.id && x.id !== cur?.id && overlaps(x, b, ctx.today));
-  if (other) fail(`${c.name} a déjà un budget de même durée sur ces dates.`, 'overlap', { id: other.id });
-  // deux budgets qui se chevauchent : le plus court ne dépasse pas le plus long (égal permis ; même devise seulement)
-  const code = cur ? cur.currency : settingsOf(s).currency, len = lengthOf(b);
-  for (const x of budgetsOf(s)) {
-    if (x.category !== c.id || x.id === cur?.id || x.currency !== code || !meet(x, b, ctx.today)) continue;
-    const xl = lengthOf(x);
-    const what = `${c.name} a ${money(x.amount, { cur: x.currency })} du ${shortDate(x.start)} au ${shortDate(x.end)}`;
-    // à cheval (2026-11-13, avec l'utilisateur) : un nouveau budget qui commence pendant un autre et va plus loin n'est pas
-    // « dedans » — c'est presque toujours remplacer l'actuel ou le faire suivre ; la feuille propose les deux (code partial)
-    const astride = !cur && !x.repeat && x.start <= b.start && b.end > x.end;
-    if (astride && ((len < xl && b.amount > x.amount) || (len > xl && b.amount < x.amount))) {
-      fail(`${c.name} a déjà ${money(x.amount, { cur: x.currency })} jusqu’au ${shortDate(x.end)}.`, 'partial', { id: x.id, end: x.end });
-    }
-    if (len < xl && b.amount > x.amount) fail(`Un budget plus court ne peut pas dépasser le plus long : ${what}.`, 'amount', { id: x.id });
-    if (len > xl && b.amount < x.amount) fail(`Un budget plus long ne peut pas être plus petit que le plus court : ${what}.`, 'amount', { id: x.id });
+  const period = b.period;
+  if (!['month', 'week', 'custom'].includes(period)) fail(M.period, 'period');
+  const ms = settingsOf(s).monthStart;
+  if (!validDate(b.start)) fail(M.badDate, 'date');
+  const repeat = period !== 'custom' && !!b.repeat;
+  /** @type {string} */
+  let end;
+  // la première période, et la fin de la dernière (lue comme le fera budgets.js)
+  let first = { start: b.start, end: b.end }, last = b.end;
+  if (period === 'custom') {
+    if (!validDate(b.end)) fail(M.badDate, 'date');
+    if (b.end < ctx.today) fail(notPast('La fin'), 'end');
+    if (b.start > b.end) fail('La fin ne peut pas venir avant le début.', 'date');
+    end = b.end;
+  } else {
+    first = period === 'month' ? (cutStart(b) ? { start: b.start, end: budgetMonth(b.start, ms).end } : budgetMonth(b.start, ms)) : { start: b.start, end: shiftDay(b.start, 6) };
+    if (!repeat && (!validDate(b.end) || b.end < b.start)) fail(M.badDate, 'date');
+    end = repeat ? first.end : b.end;
+    last = repeat ? '9999-12-31' : period === 'month' && !cutEnd(b) ? budgetMonth(b.end, ms).end : b.end;
+    if (last < ctx.today) fail(notPast('La fin'), 'end');
+    // il commence sur la période en cours, ou plus tard : pas de première période déjà finie
+    if (!cur && first.end < ctx.today) fail('Un budget commence sur la période en cours, ou plus tard.', 'start');
   }
-  return { category: c.id, amount: b.amount, start: b.start, end: b.end, repeat: b.repeat };
+  const nb = { start: first.start, end: repeat ? first.end : last, repeat, period };
+  const code = cur ? cur.currency : settingsOf(s).currency;
+  const all = budgetsOf(s).filter(x => x.id !== cur?.id);
+  // un seul budget à la fois par catégorie (deux d'avant restent jusqu'à ce qu'on en touche un)
+  const other = all.find(x => x.category === c.id && meet(x, nb, ctx.today));
+  if (other) {
+    const ow = currentWindow(other, ctx.today < other.start ? other.start : ctx.today) || { start: other.start, end: other.end };
+    const upTo = other.repeat ? ow.end : other.end;
+    const amt = money(periodAmount(other, ow), { cur: other.currency });
+    const what = other.repeat ? `${c.name} a déjà un budget de ${amt} ${rhythmWords(other)}.` : `${c.name} a déjà ${amt} jusqu’au ${shortDate(other.end)}.`;
+    if (cur) fail(`${what} Un seul budget à la fois : supprime ou arrête l’autre d’abord.`, 'overlap', { id: other.id });
+    // commencer après : le lendemain de sa période (chaque mois : le mois suivant)
+    let after = shiftDay(upTo, 1);
+    if (period === 'month' && budgetMonth(after, ms).start < after) after = shiftDay(budgetMonth(after, ms).end, 1);
+    fail(what, 'partial', { id: other.id, end: upTo, after, repeat: other.repeat });
+  }
+  // principale et sous-catégories : même base
+  const ref = nb.start > ctx.today ? nb.start : ctx.today;
+  const now = (/** @type {import('./budgets.js').Budget} */ x) => periodAmount(x, currentWindow(x, ref) || { start: x.start, end: x.end });
+  const mine = all.filter(x => x.currency === code && meet(x, nb, ctx.today));
+  const parentId = c.parent_id;
+  if (parentId) {
+    const p = mine.find(x => x.category === parentId);
+    if (p) {
+      const pname = category(s, parentId).name;
+      if (!p.period) fail(`Choisis d’abord un rythme pour le budget de ${pname}.`, 'period', { id: p.id });
+      if (!sameRhythm(p, nb)) fail(`Le budget de ${pname} est ${rhythmWords(p)} : celui de ${c.name} aussi.`, 'period', { id: p.id });
+      const used = mine.filter(x => x.category !== c.id && x.category !== parentId && s.accounts.get(x.category)?.parent_id === parentId).reduce((n, x) => n + now(x), 0);
+      const room = now(p) - used;
+      if (b.amount > room) fail(`Il reste ${money(Math.max(0, room), { cur: code })} dans ${pname} pour ses sous-catégories.`, 'amount', { room: Math.max(0, room) });
+    }
+  } else {
+    const kids = mine.filter(x => s.accounts.get(x.category)?.parent_id === c.id);
+    if (kids.length) {
+      if (kids.some(x => !sameRhythm(x, kids[0]))) fail(`Les budgets des sous-catégories de ${c.name} n’ont pas tous le même rythme : donne-leur le même d’abord.`, 'period');
+      if (!sameRhythm(kids[0], nb)) fail(`Les budgets de ses sous-catégories sont ${rhythmWords(kids[0])} : celui de ${c.name} aussi.`, 'period', { id: kids[0].id });
+      const sum = kids.reduce((n, x) => n + now(x), 0);
+      if (b.amount < sum) fail(`Au moins ${money(sum, { cur: code })} : la somme de ses sous-catégories.`, 'amount', { min: sum });
+    }
+  }
+  return { category: c.id, amount: b.amount, period, start: b.start, end, repeat, cut: b.cut ?? null };
 }
 
 /**

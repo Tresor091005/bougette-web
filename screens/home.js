@@ -2,7 +2,8 @@
 // dans « Protofinance ») : une grille de tuiles, un chiffre par tuile (« 26 / 30 nov ») ; chaque style y garde ses
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
-import { settings, accounts, countedAccounts, inTotalIds, balances, transactions, budgetReport, txCur, category, reservedEntries } from '../core/store.js';
+import { dayShort } from './due-page.js';
+import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf, approx } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
@@ -95,6 +96,10 @@ export function render(app, { go }) {
   const inTotal = inTotalIds();
   const moves = all.filter(x => txCur(x) === main && (x.type !== 'expense' || inTotal.has(x.accountId)));
   const report = budgetReport();
+  // sous zéro en attendant une rentrée du mois (2026-12-01, avec l'utilisateur) : sans couleur si l'argent tient jusque-là,
+  // orange sinon ; rouge sans rentrée attendue (month.js, waitingText)
+  const wait = waitingFor();
+  const availCls = report.available >= 0 ? '' : !wait ? ' loss' : wait.holds ? '' : ' warn';
   const run = runway({ base: report.total - report.toPay, moves, today: t, period: p, step: stepOf(main) });
   const day = (/** @type {string} */ d) => String(Number(d.slice(8)));
   const end = shortDate(p.end);
@@ -158,7 +163,7 @@ export function render(app, { go }) {
       <button type="button" class="pf-t blue" data-go="#/mois"><span class="pf-l">Ton argent tient<i>:</i></span>
         <span class="pf-row"><b class="pf-v">${hold.v}</b><span class="pf-d">${hold.d}</span></span></button>
       <button type="button" class="pf-t" data-go="#/mois"><span class="pf-l">Disponible<i>:</i></span>
-        <span class="pf-row"><b class="pf-v sm${report.available < 0 ? ' loss' : ''}">${amt(report.available)}</b><span class="pf-d">F</span></span></button>
+        <span class="pf-row"><span class="pf-col">${wait ? `<span class="pf-s">en attendant le ${esc(dayShort(wait.date))}</span>` : ''}<b class="pf-v ${amt(report.available).length > 7 ? 'md' : 'sm'}${availCls}">${amt(report.available)}</b></span><span class="pf-d pf-u">F</span></span></button>
 
       <button type="button" class="pf-t w tall" data-go="#/rapport"><span class="pf-l">Dépenses · ${esc(p.label)}<i>${perWeek.map((_, i) => `<em class="${i === nowWeek ? 'on' : ''}">S${i + 1}</em>`).join(' ')}</i></span>
         <span class="pf-row"><span class="pf-col"><span class="pf-s">${esc(shortDate(t))}</span><b class="pf-v">${amt(spent)}</b></span>
@@ -195,6 +200,4 @@ export function render(app, { go }) {
   $('[data-spaces]', app).onclick = () => { buzz(6); openSpacesSheet({ go: h => { location.hash = h; } }); };
   const nw = $('[data-new-wallet]', app);
   if (nw) nw.onclick = () => { buzz(6); openAccountSheet(null, { savings: false }); };
-  // premier jour (D10) : la bulle invite à la première dépense, une fois un portefeuille créé
-  dockTip(accounts().length && !all.some(x => x.type === 'expense' && !x.planned) ? 'Ajoute ta première dépense' : null);
 }

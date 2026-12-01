@@ -1,27 +1,39 @@
-// Feuille d'un budget (D11 revu) : créer, reconduire ou modifier. Catégorie (la liste partagée, un seul budget en cours par catégorie,
-// celui d'une principale compte aussi ses sous-catégories, celui d'une sous-catégorie elle seule, D13 revu le 2026-11-11), montant au pavé, dates : début (aujourd'hui par défaut) et fin
-// (son calendrier propose « Fin du mois » (selon le début du mois réglé), « 7 jours » et « 30 jours », dates à venir
-// permises) ; interrupteur « Se répète ». Plus de titre (2026-11-26, avec l'utilisateur : il ne voit jamais ce qui est en
-// haut d'une feuille) : la feuille commence par le grand montant, la catégorie est la première gélule dessous, comme dans la
-// saisie. Reconduire : la catégorie est celle du budget terminé (affichée, pas un bouton). Modifier (2026-11-13) : le montant, la fin (plus tard, ou plus tôt mais pas avant aujourd'hui) et « Se
-// répète » seulement — la catégorie et le début sont affichés, pas des boutons ; Supprimer (le budget seulement, jamais
-// ses opérations). Un refus du domaine (fin passée, chevauchement…) s'affiche dans la feuille. Écrit par les commandes
-// budget.create / budget.update / budget.delete (via le magasin).
-import { settings, category, budgetById, createBudget, updateBudget, deleteBudget, subsOver, savingsAccounts, savingsReport, categoryBoard } from '../core/store.js';
+// Feuille d'un budget (D11 revu) : créer, reconduire ou modifier. Catégorie (la liste partagée, un seul budget à la fois
+// par catégorie, celui d'une principale compte aussi ses sous-catégories, celui d'une sous-catégorie elle seule, D13 revu
+// le 2026-11-11), montant au pavé, et son rythme (2026-12-01, avec l'utilisateur) : trois gélules — « Chaque mois » (par
+// défaut), « Chaque semaine », « Personnalisé » (ce dernier montre le début et la fin, avec le calendrier) ; chaque mois
+// et chaque semaine commencent sur la période en cours. Une sous-catégorie dont la principale a un budget a son rythme
+// (ou une principale celui de ses sous-catégories) : les gélules sont figées, une ligne d'aide le dit (le domaine refuse
+// aussi un autre rythme, et une somme qui dépasse). Plus de titre (2026-11-26, avec l'utilisateur : il ne voit jamais ce
+// qui est en haut d'une feuille) : la feuille commence par le grand montant, la catégorie est la première gélule dessous,
+// comme dans la saisie. Reconduire : la catégorie est celle du budget terminé (affichée, pas un bouton), son rythme
+// aussi. Modifier : le montant (à partir de la période en cours : les périodes d'avant gardent le leur), le rythme, la fin
+// d'un personnalisé (plus tard, ou plus tôt mais pas avant aujourd'hui) — la catégorie et le début sont affichés, pas des
+// boutons ; un ancien budget sans rythme (30 jours…) en demande un. Un autre rythme (2026-12-01, avec l'utilisateur) fait
+// un nouveau budget à partir du lendemain de la période en cours (personnalisé : d'aujourd'hui), le bouton le dit ; le
+// passé reste à l'ancien. Arrêter et Reprendre sont dans le petit menu du budget (page de sa catégorie). Supprimer (le
+// budget seulement, jamais ses opérations ; ses périodes finies restent dans l'historique). Un refus du domaine (fin passée, chevauchement…)
+// s'affiche dans la feuille. Écrit par les commandes budget.create / budget.update / budget.stop / budget.delete (via le
+// magasin).
+import { settings, category, budgetById, createBudget, updateBudget, stopBudget, deleteBudget, subsOver, rhythmRule, savingsAccounts, savingsReport, categoryBoard } from '../core/store.js';
 import { remindLater, assigned } from '../core/assign.js';
 import { today, esc, shortDate, money, approx } from '../core/format.js';
 import { icon, catIcon } from '../core/icons.js';
-import { openSheet, keypad, exprHTML, buzz, toast, fitText, switchHTML, noticeHTML, confirmSheet, afterSheets, $, $$ } from '../core/ui.js';
-import { currentWindow, monthEnd, habitsLeft } from '../domain/budgets.js';
+import { openSheet, keypad, exprHTML, buzz, toast, fitText, noticeHTML, confirmSheet, afterSheets, $, $$ } from '../core/ui.js';
+import { currentWindow, monthEnd, budgetMonth, habitsLeft, switchDay } from '../domain/budgets.js';
 import { asideTarget, asideAmount } from '../domain/aside.js';
 import { shiftDay } from '../domain/pace.js';
 import { pickCategory, pickDate } from './pickers.js';
 import { sheetActions, sheetHead } from './parts.js';
 
+/** Les trois rythmes, dans l'ordre des gélules. */
+const PERIODS = /** @type {const} */ ([['month', 'Chaque mois'], ['week', 'Chaque semaine'], ['custom', 'Personnalisé']]);
+
 /**
  * id : budget à modifier ; sinon un nouveau, prérempli avec category / amount (suggestion tirée de l'historique), ou
- * from : un budget terminé qu'on reconduit (même catégorie, même montant, même durée à partir d'aujourd'hui ; le
- * nouveau budget lui est relié, D11). fixed : la catégorie donnée ne se change pas (depuis la page de cette catégorie).
+ * from : un budget terminé qu'on reconduit (même catégorie, même montant, même rythme ; personnalisé : même durée à
+ * partir d'aujourd'hui ; le nouveau budget lui est relié, D11). fixed : la catégorie donnée ne se change pas (depuis la
+ * page de cette catégorie).
  * @param {{ id?: string|null, category?: string|null, amount?: number, from?: string|null, fixed?: boolean }} [o]
  */
 export function openBudgetSheet({ id = null, category: catIn = null, amount: amountIn = 0, from = null, fixed = false } = {}) {
@@ -30,25 +42,31 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
   const b = id ? budgetById(id) : null;
   const prev = !b && from ? budgetById(from) : null;
   if (prev) { catIn = prev.category; amountIn = prev.amount; }
-  // un budget qui se répète s'ouvre sur sa période en cours (de même durée : la répétition continue à partir d'elle)
+  // un budget s'ouvre sur sa période en cours (son montant d'aujourd'hui)
   const w = b ? currentWindow(b, t) || { start: b.start, end: b.end } : null;
   const cur = b ? b.currency : st.currency;
+  /** @type {{ category: string|null, amount: number, period: 'month'|'week'|'custom'|null, start: string, end: string }} */
   const f = {
     category: b ? b.category : catIn, amount: b ? b.amount : amountIn || 0,
-    start: w ? w.start : t, end: w ? w.end : prev ? shiftDay(t, Math.round((Date.parse(prev.end) - Date.parse(prev.start)) / 864e5)) : monthEnd(t, st.monthStart),
-    repeat: b ? b.repeat : false,
+    period: b ? b.period ?? null : prev ? prev.period ?? 'custom' : 'month',
+    start: b ? (b.period === 'custom' ? b.start : /** @type {any} */ (w).start) : t,
+    end: b ? (b.period === 'custom' ? b.end : /** @type {any} */ (w).end)
+      : prev && prev.period === 'custom' ? shiftDay(t, Math.round((Date.parse(prev.end) - Date.parse(prev.start)) / 864e5)) : monthEnd(t, st.monthStart),
   };
   const initial = { ...f };
-  // la catégorie ne se choisit qu'à la création ; le début, pas en modification
-  const catFixed = !!(b || prev || (fixed && catIn)), startFixed = !!b;
-  // un budget n'a pas de nom : sa catégorie est la première gélule sous le montant (2026-11-26, avec l'utilisateur)
+  // la catégorie ne se choisit qu'à la création
+  const catFixed = !!(b || prev || (fixed && catIn));
+  // le rythme imposé par la principale ou les sous-catégories (2026-12-01, avec l'utilisateur)
+  /** @type {ReturnType<typeof rhythmRule>} */
+  let rule = null;
   const s = openSheet(`<div class="budget-sheet">
     <div class="e-stage"><div class="e-expr" data-expr></div></div>
     <div class="e-meta bs-catrow" data-cat-host></div>
-    <div class="e-meta">
-      <button type="button" class="mp" data-start${startFixed ? ' aria-disabled="true"' : ''}></button><span class="bs-to">${icon('arrow-right')}</span><button type="button" class="mp" data-end></button>
-      <button type="button" class="mp" data-rep role="switch" aria-checked="false">Se répète</button>
+    <div class="e-meta bs-per" role="radiogroup" aria-label="Rythme">${PERIODS.map(([v, l]) => `<button type="button" class="mp" role="radio" data-per="${v}">${l}</button>`).join('')}</div>
+    <div class="e-meta" data-dates>
+      <button type="button" class="mp" data-start></button><span class="bs-to">${icon('arrow-right')}</span><button type="button" class="mp" data-end></button>
     </div>
+    <p class="hint bs-help" data-help hidden></p>
     <div data-pad></div>
     <div data-err></div>
     ${sheetActions('<button type="button" class="btn primary go" data-save><span class="lbl" data-savel></span></button>')}
@@ -56,43 +74,83 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
   </div>`, { label: 'Budget' });
   const el = s.el;
   const exprEl = $('[data-expr]', el), save = $('[data-save]', el), errEl = $('[data-err]', el);
+  // le début : fixé en modifiant (sauf en passant à « Personnalisé »), et quand le rythme est imposé
+  // un autre rythme : le nouveau budget commence ce jour-là (null : il change sur place)
+  const switching = () => (b && f.period && f.period !== b.period ? switchDay(b, t) : null);
+  const startFixed = () => (!!b && (f.period === b.period || !!switching())) || (!!rule && !rule.mixed && !!rule.period);
+  /** Le rythme imposé de la catégorie choisie : les gélules et les dates suivent. */
+  const applyRule = () => {
+    rule = f.category ? rhythmRule(f.category, b ? b.id : null) : null;
+    if (!rule || rule.mixed || !rule.period) return;
+    f.period = rule.period;
+    if (rule.period === 'custom') { f.start = rule.start; f.end = rule.end; } else if (rule.period === 'week') f.start = rule.start;
+  };
   const paint = () => {
     const c = f.category ? category(f.category) : null;
     // la gélule de couleur de la saisie ; figée (reconduire, modifier, catégorie donnée) : la même, sans chevron ni action
     $('[data-cat-host]', el).innerHTML = c
       ? `<button type="button" class="sc on" data-cat style="--c:var(--${c.color || 'c0'})"${catFixed ? ' aria-disabled="true"' : ''}>${catIcon(c.icon)}<span>${esc(c.name)}</span>${catFixed ? '' : icon('caret-down')}</button>`
       : `<button type="button" class="sc more ask" data-cat>${icon('squares-four')}<span>Catégorie</span></button>`;
+    const frozen = !!rule && !rule.mixed && !!rule.period;
+    $$('[data-per]', el).forEach(x => {
+      const on = x.dataset.per === f.period;
+      x.classList.toggle('on', on);
+      x.setAttribute('aria-checked', String(on));
+      if (frozen && !on) x.setAttribute('aria-disabled', 'true'); else x.removeAttribute('aria-disabled');
+    });
+    const help = $('[data-help]', el);
+    const say = !rule ? '' : rule.mixed ? `Ses sous-catégories n’ont pas toutes le même rythme : donne-leur le même d’abord.`
+      : !rule.period ? `Choisis d’abord un rythme pour le budget de ${rule.name}.`
+        : rule.by === 'parent' ? `Même rythme que le budget de ${rule.name}.` : 'Même rythme que les budgets de ses sous-catégories.';
+    help.textContent = say;
+    help.hidden = !say;
+    const dates = $('[data-dates]', el);
+    dates.hidden = f.period !== 'custom';
     $('[data-start]', el).innerHTML = `<span>${f.start === t ? 'Aujourd’hui' : `Du ${esc(shortDate(f.start))}`}</span>`;
     $('[data-end]', el).innerHTML = `<span>${f.end === t ? 'Aujourd’hui' : `Au ${esc(shortDate(f.end))}`}</span>`;
-    $('[data-rep]', el).classList.toggle('on', f.repeat);
-    $('[data-rep]', el).setAttribute('aria-checked', String(f.repeat));
-    const lack = !f.category ? 'Choisis une catégorie' : !f.amount ? 'Indique un montant' : '';
-    const tail = f.amount ? ` jusqu’au ${shortDate(f.end)}` : '';
+    if (startFixed()) $('[data-start]', el).setAttribute('aria-disabled', 'true'); else $('[data-start]', el).removeAttribute('aria-disabled');
+    if (frozen) $('[data-end]', el).setAttribute('aria-disabled', 'true'); else $('[data-end]', el).removeAttribute('aria-disabled');
+    const lack = !f.category ? 'Choisis une catégorie' : !f.period ? 'Choisis un rythme' : !f.amount ? 'Indique un montant' : '';
+    // un budget arrêté finit à sa dernière période ; sinon le rythme ou la fin
+    const stopped = !!b && !b.repeat && f.period === b.period && f.period !== 'custom';
+    const from = switching();
+    const tail = !f.amount ? '' : f.period === 'custom' || stopped ? `${from && from !== t ? ` du ${shortDate(from)}` : ''} jusqu’au ${shortDate(stopped && b ? b.end : f.end)}`
+      : `${f.period === 'week' ? ' chaque semaine' : ' chaque mois'}${from && from !== t ? ` à partir du ${shortDate(from)}` : ''}`;
     $('[data-savel]', el).innerHTML = lack ? esc(lack)
       : `${icon('check')}<span class="go-t">${b ? 'Enregistrer' : 'Créer'} · ${money(f.amount, { cur })}</span><span class="go-c">${esc(tail)}</span>`;
     save.disabled = !!lack; save.classList.toggle('need', !!lack);
   };
   const clearErr = () => { errEl.innerHTML = ''; };
+  /** Les données d'un nouveau budget. */
+  const data = () => ({ category: f.category, amount: f.amount, period: f.period, ...(f.period === 'custom' ? { start: f.start, end: f.end } : f.period === 'week' ? { start: f.start } : {}) });
+  /** Ce qui change d'un budget modifié (le domaine refuse un début qui bouge sans changer de rythme). */
+  const changes = () => {
+    /** @type {Record<string, any>} */
+    const ch = { amount: f.amount };
+    if (b && f.period !== b.period) { ch.period = f.period; if (f.period !== 'month') ch.start = f.start; }
+    if (f.period === 'custom') ch.end = f.end;
+    return ch;
+  };
   /** @param {string} msg @param {string} [code] @param {any} [detail] */
   const showErr = (msg, code, detail) => {
     buzz(14);
-    // à cheval sur un budget en cours (2026-11-13) : pas un refus, un choix — le remplacer, ou commencer après lui
+    // un autre budget en même temps (un seul à la fois, 2026-12-01) : pas un refus, un choix — le remplacer, ou commencer après lui
     if (code === 'partial' && detail) {
-      const after = shiftDay(detail.end, 1);
+      const after = detail.after || shiftDay(detail.end, 1);
       errEl.innerHTML = `${noticeHTML(esc(msg), { tone: 'info' })}<div class="bs-choice">
         <button type="button" class="btn secondary" data-replace>Remplacer l’actuel</button>
         <button type="button" class="btn secondary" data-after>Commencer après, le ${esc(shortDate(after))}</button></div>`;
       $('[data-replace]', errEl).onclick = async () => {
-        // l'actuel prend le nouveau montant et la nouvelle fin : ce qui est déjà dépensé y reste compté
-        if (!(await updateBudget(detail.id, { amount: f.amount, end: f.end, repeat: f.repeat }, { onError: showErr }))) return;
-        buzz(12); s.close(); toast('Budget remplacé');
+        // l'actuel est coupé la veille (2026-12-01, avec l'utilisateur : son passé reste à lui), le nouveau commence aujourd'hui
+        if (!(await createBudget({ ...data(), ...(f.period === 'custom' ? { start: t } : {}), replace: detail.id, ...(prev ? { from: prev.id } : {}) }, { onError: showErr }))) return;
+        assigned(); buzz(12); s.close(); toast('Budget remplacé');
       };
-      const af = $('[data-after]', errEl);
-      // le même budget, décalé : il garde sa durée (60 000 F sur 80 jours reste 60 000 F sur 80 jours)
-      if (af) af.onclick = async () => {
-        const days = Math.round((Date.parse(f.end) - Date.parse(f.start)) / 864e5);
-        f.start = after; f.end = shiftDay(after, days);
-        if (!(await createBudget({ category: f.category, amount: f.amount, start: f.start, end: f.end, repeat: f.repeat }, { onError: showErr }))) { paint(); return; }
+      // le même budget, après lui : un budget qui se répète s'arrête d'abord à la fin de sa période en cours ;
+      // personnalisé, il garde sa durée (60 000 F sur 80 jours reste 60 000 F sur 80 jours)
+      $('[data-after]', errEl).onclick = async () => {
+        if (f.period === 'custom') { const days = Math.round((Date.parse(f.end) - Date.parse(f.start)) / 864e5); f.end = shiftDay(after, days); }
+        f.start = f.period === 'month' ? budgetMonth(after, st.monthStart).start : after;
+        if (!(await createBudget(prev ? { ...data(), start: after, from: prev.id } : { ...data(), start: after }, { onError: showErr, stop: detail.repeat ? detail.id : null }))) { paint(); return; }
         assigned(); buzz(12); s.close(); toast(`Budget créé, à partir du ${shortDate(after)}`);
       };
       return;
@@ -109,6 +167,7 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     },
   });
   exprEl.innerHTML = exprHTML(pad.expr(), { cur });
+  applyRule();
   paint();
 
   if (!catFixed) $('[data-cat-host]', el).onclick = async e => {
@@ -116,9 +175,25 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     if (!(/** @type {HTMLElement} */ (e.target)).closest('[data-cat]')) return;
     buzz(6);
     const id2 = await pickCategory({ type: 'expense', current: f.category, title: 'Catégorie du budget' });
-    if (id2 && id2 !== '*') { f.category = id2; clearErr(); paint(); }
+    if (id2 && id2 !== '*') { f.category = id2; applyRule(); clearErr(); paint(); }
   };
-  if (!startFixed) $('[data-start]', el).onclick = async () => {
+  $$('[data-per]', el).forEach(x => (x.onclick = () => {
+    const v = /** @type {'month'|'week'|'custom'} */ (x.dataset.per);
+    if (v === f.period || (rule && !rule.mixed && rule.period)) return;
+    buzz(8);
+    f.period = v;
+    // chaque mois et chaque semaine commencent sur la période en cours ; personnalisé : à partir d'aujourd'hui, jusqu'à la
+    // fin du mois. En modifiant, un autre rythme commence au jour que dit le domaine (switchDay) ; sur place (pas encore
+    // commencé) : de sa période en cours
+    const from = switching();
+    if (b && v === b.period) { f.start = initial.start; f.end = initial.end; } else if (v === 'custom') {
+      f.start = from || (b && w ? w.start : t);
+      if (f.end < f.start || f.end < t) f.end = monthEnd(f.start, st.monthStart);
+    } else f.start = from || (b && b.start > t ? b.start : t);
+    clearErr(); paint();
+  }));
+  $('[data-start]', el).onclick = async () => {
+    if (startFixed()) return;
     const d = await pickDate({ current: f.start, future: true, title: 'Début du budget' });
     if (!d) return;
     // la durée suit : la fin garde son écart avec le début
@@ -127,7 +202,8 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     if (f.end < d) f.end = shiftDay(d, Math.max(0, len));
     clearErr(); paint();
   };
-  const pickEnd = async () => {
+  $('[data-end]', el).onclick = async () => {
+    if (rule && !rule.mixed && rule.period) return;
     const min = f.start > today() ? f.start : today();
     // les raccourcis de la fin, dans son calendrier (2026-11-26) ; sans ceux qui tombent avant le minimum
     const quick = [['Fin du mois', monthEnd(f.start, st.monthStart)], ['7 jours', shiftDay(f.start, 6)], ['30 jours', shiftDay(f.start, 29)]]
@@ -135,38 +211,55 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     const d = await pickDate({ current: f.end, future: true, min, title: 'Fin du budget', quick });
     if (d) { f.end = d; clearErr(); paint(); }
   };
-  $('[data-end]', el).onclick = pickEnd;
-  $('[data-rep]', el).onclick = () => { f.repeat = !f.repeat; buzz(8); clearErr(); paint(); };
 
   let saving = false;
   save.onclick = async () => {
     if (saving) return;
     if (pad.hasOp()) f.amount = pad.resolve();
     if (!f.category) return showErr('Choisis une catégorie.');
+    if (!f.period) return showErr('Choisis un rythme : chaque mois, chaque semaine ou personnalisé.');
     if (!f.amount) return showErr('Indique un montant.');
-    if (b && Object.keys(f).every(k => f[k] === initial[k])) { s.close(); return; }
+    if (b && Object.keys(f).every(k => /** @type {any} */ (f)[k] === /** @type {any} */ (initial)[k])) { s.close(); return; }
     saving = true;
-    const data = { category: f.category, amount: f.amount, start: f.start, end: f.end, repeat: f.repeat };
-    // modifier : la catégorie et le début ne changent pas (le domaine le refuserait)
-    const ok = b ? await updateBudget(b.id, { amount: f.amount, end: f.end, repeat: f.repeat }, { onError: showErr })
-      : await createBudget(prev ? { ...data, from: prev.id } : data, { onError: showErr });
+    // modifier : la catégorie ne change pas, ni le début sans changer de rythme (le domaine le refuserait)
+    const ok = b ? await updateBudget(b.id, changes(), { onError: showErr })
+      : await createBudget(prev ? { ...data(), from: prev.id } : data(), { onError: showErr });
     saving = false;
     if (!ok) return;
     if (!b) assigned(); // un budget créé donne une destination à l'argent arrivé
     buzz(12);
     s.close();
-    // famille (2026-11-11) : des budgets de sous-catégories plus gros que celui de leur principale, on le dit (sans refuser)
-    const big = subsOver(f.category);
-    toast(big ? `Les budgets des sous-catégories de ${category(big.main.category)?.name || ''} (${money(big.subs, { cur: big.main.currency })}) dépassent le sien (${money(big.main.amount, { cur: big.main.currency })})`
+    // des budgets d'avant : des sous-catégories plus grosses que leur principale, on le dit (2026-12-01 : refusé pour un
+    // budget créé ou modifié)
+    const big = subsOver(/** @type {string} */ (f.category));
+    toast(big ? `Les budgets des sous-catégories de ${category(big.main.category)?.name || ''} (${money(big.subs, { cur: big.main.currency })}) dépassent le sien (${money(big.amount, { cur: big.main.currency })})`
       : b ? 'Budget enregistré' : prev ? 'Budget reconduit' : 'Budget créé');
   };
   const del = $('[data-del]', el);
   if (del) del.onclick = async () => {
     buzz(8);
-    const yes = await confirmSheet({ title: 'Supprimer ce budget ?', text: 'Ses opérations restent dans le Journal.', yes: 'Supprimer', danger: true });
+    // 2026-12-01, avec l'utilisateur : un arrêt immédiat ; ses périodes finies restent dans l'historique
+    const done = b?.period === 'month' ? 'Ses mois finis restent' : b?.period === 'week' ? 'Ses semaines finies restent' : 'Ses périodes finies restent';
+    const yes = await confirmSheet({ title: 'Supprimer ce budget ?', text: `${done} dans l’historique. Ses opérations restent dans le Journal.`, yes: 'Supprimer', danger: true });
     if (!yes) return;
-    afterSheets(async () => { if (await deleteBudget(b.id)) { s.close(); toast('Budget supprimé'); } });
+    afterSheets(async () => { if (await deleteBudget(/** @type {any} */ (b).id)) { s.close(); toast('Budget supprimé'); } });
   };
+}
+
+/**
+ * Arrêter un budget qui se répète (2026-12-01, avec l'utilisateur ; à la place de l'interrupteur « Se répète ») : il finit
+ * à la fin de sa période en cours ; ses périodes passées restent. Demandé d'abord (rien ne le fait repartir).
+ * @param {string} id @returns {Promise<boolean>}
+ */
+export async function askStopBudget(id) {
+  const b = budgetById(id);
+  if (!b || !b.repeat) return false;
+  const w = currentWindow(b, today());
+  const yes = await confirmSheet({ title: 'Arrêter ce budget ?', text: `Il finit à la fin de sa période en cours, le ${shortDate(w ? w.end : b.end)}. Ses périodes passées et ses opérations restent.`, yes: 'Arrêter' });
+  if (!yes) return false;
+  const ok = await stopBudget(id);
+  if (ok) toast('Budget arrêté');
+  return !!ok;
 }
 
 // Après une rentrée (D11 : le moment clé, quand l'argent arrive ; parcours 4, revu le 2026-11-25 avec l'utilisateur) :

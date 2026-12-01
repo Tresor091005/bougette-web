@@ -205,6 +205,10 @@ export const transactions = () => lazy('tx', Q.txList);
 // Budgets (D11 revu) : tout est une lecture, recalculée quand l'état ou le jour change. budgetReport : budgets en cours
 // (période, dépensé, reste), réservé, total des portefeuilles comptés, Disponible, dépassés.
 export const budgetReport = () => lazy('budgetReport:' + today(), s => B.budgetReport(s, today()));
+/** Disponible sous zéro en attendant une rentrée programmée du mois (null sinon : le rouge reste). */
+/** Les rentrées attendues d'ici la fin du mois (la Marge les ajoute). */
+export const incoming = () => lazy('incoming:' + today(), s => B.incomingOf(s, today(), settings().currency));
+export const waitingFor = () => lazy('waitingFor:' + today(), s => B.waitingFor(s, today(), budgetReport()));
 // Disponible = argent des portefeuilles comptés dans le total − réservé.
 export const available = () => budgetReport().available;
 // Budget par identifiant (résolu ; un ancien budget mensuel a les dates de son mois), ou undefined.
@@ -371,15 +375,29 @@ export const categoryTxCount = id => Q.moveCount(S(), id);
 export const deleteCategory = async id => !!(await run([{ type: 'category.delete', id }]));
 
 // --- écriture : budgets (D11 revu) ---
-// data : { category, amount, start, end, repeat } ; renvoie le budget créé, ou null (message affiché par le gestionnaire
+// data : { category, amount, period, start, end } ; renvoie le budget créé, ou null (message affiché par le gestionnaire
 // d'erreurs, sauf onError fourni : la feuille montre alors le refus du domaine sur place).
-export async function createBudget(data, { onError: own = null } = {}) {
+// stop : un budget qui se répète à arrêter d'abord, dans le même lot (« Commencer après », 2026-12-01) : rien n'est
+// écrit si le nouveau est refusé. data.replace (« Remplacer l'actuel », 2026-12-01) : l'actuel est coupé la veille, le
+// nouveau commence aujourd'hui (le domaine fait les deux d'un coup).
+export async function createBudget(data, { onError: own = null, stop = null } = {}) {
   const id = uid();
-  const ok = await runOwn([{ type: 'budget.create', id, ...data }], own);
+  const ok = await runOwn([...(stop ? [{ type: 'budget.stop', id: stop }] : []), { type: 'budget.create', id, ...data }], own);
   return ok ? budgetById(id) : null;
 }
 export const updateBudget = (id, changes, { onError: own = null } = {}) => runOwn([{ type: 'budget.update', id, changes }], own);
+// Supprimer (2026-12-01, avec l'utilisateur) : un arrêt immédiat ; ses périodes finies restent dans l'historique.
 export const deleteBudget = id => run([{ type: 'budget.delete', id }]);
+// Arrêter un budget qui se répète (2026-12-01, avec l'utilisateur) : il finit à la fin de sa période en cours.
+export const stopBudget = (id, { onError: own = null } = {}) => runOwn([{ type: 'budget.stop', id }], own);
+// Reprendre un budget arrêté dont la dernière période n'est pas finie (2026-12-01, avec l'utilisateur) : il se répète de
+// nouveau ; canResume : proposé seulement sans autre budget de sa catégorie après lui.
+export const resumeBudget = (id, { onError: own = null } = {}) => runOwn([{ type: 'budget.resume', id }], own);
+export const canResume = id => { const b = budgetById(id); return !!b && B.resumable(B.budgetsOf(S()), b, today()); };
+// L'historique d'une catégorie : ses périodes finies, tous budgets confondus (supprimés compris), la plus récente d'abord.
+export const budgetHistory = (catId, n = 12) => B.historyOf(S(), catId, today(), n);
+// Le rythme imposé à un budget de cette catégorie (une principale et ses sous-catégories ont la même base), ou null.
+export const rhythmRule = (catId, except = null) => B.rhythmRule(S(), catId, today(), except);
 
 // --- échéances et opérations programmées (D18) : les dates sont calculées ; rien ne s'écrit tout seul ---
 /** Les échéances à régler, une ligne chacune avec son étape en cours (écran Budget). */

@@ -21,6 +21,8 @@ export const MIGRATIONS = [
   { version: 14, file: '014_reserve_rhythm.sql' },
   { version: 15, file: '015_by_day.sql' },
   { version: 16, file: '016_schedule_dates.sql' },
+  { version: 17, file: '017_budget_periods.sql' },
+  { version: 18, file: '018_budget_history.sql' },
 ];
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 

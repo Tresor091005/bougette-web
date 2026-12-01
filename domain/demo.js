@@ -20,8 +20,6 @@
 // reconduite pour l'année suivante, son rythme gardé), l'ordinateur petit à petit, les fêtes, et un voyage à Lomé sans
 // date (en pause).
 
-import { budgetMonth } from './budgets.js';
-
 /** @typedef {import('./commands.js').Command} Command */
 
 /** @param {number} seed */
@@ -238,20 +236,23 @@ export function demoCommands(today) {
       cmds.push({ type: 'reserve.create', id: 'res-party', wallet: 'savings', name: 'Fêtes de fin d’année', amount: 30000, category: 'family-events', due: `${d.getUTCFullYear()}-12-20`, at: at(ds, 20), today: ds });
       reserves.splice(1, 0, { id: 'res-party', amount: 30000, held: 0, open: true }); // passe avant l'ordinateur
     }
-    // les budgets (D11) : posés au premier mois de salaire, ils se répètent ; chacun sur une sous-catégorie, qu'il compte seule (D13)
+    // les budgets (D11, rythmes le 2026-12-01) : posés au premier mois de salaire, chaque mois ; chacun sur une
+    // sous-catégorie, qu'il compte seule (D13), sans budget sur leurs principales (même base : rien à accorder)
     if (m === 13 && dom === 3) {
-      const w = budgetMonth(ds, 1);
       for (const [category, amount] of /** @type {[string, number][]} */ ([['transport-zem', 24000], ['phone-credit', 4000], ['food-out', 6000], ['fun-out', 10000]])) {
-        cmds.push({ type: 'budget.create', id: 'budget-' + category, category, amount, start: w.start, end: w.end, repeat: true, at: at(ds, 19), today: ds });
+        cmds.push({ type: 'budget.create', id: 'budget-' + category, category, amount, period: 'month', at: at(ds, 19), today: ds });
       }
     }
-    // un budget de fêtes, le premier décembre de salaire : terminé depuis
+    // le zem augmente avec le salaire de 120 000 F : 28 000 F à partir de ce mois-là, les mois d'avant gardent 24 000 F
+    // (l'histoire des montants, 2026-12-01)
+    if (m === 19 && dom === 4) cmds.push({ type: 'budget.update', id: 'budget-transport-zem', changes: { amount: 28000 }, at: at(ds, 19), today: ds });
+    // un budget de fêtes, personnalisé, le premier décembre de salaire : terminé depuis
     if (firstDecember && ds === `${firstDecember}-01`) {
-      cmds.push({ type: 'budget.create', id: 'budget-xmas-clothes', category: 'shop-clothes', amount: 20000, start: ds, end: `${firstDecember}-31`, repeat: false, at: at(ds, 19), today: ds });
+      cmds.push({ type: 'budget.create', id: 'budget-xmas-clothes', category: 'shop-clothes', amount: 20000, period: 'custom', start: ds, end: `${firstDecember}-31`, at: at(ds, 19), today: ds });
     }
-    // et un budget habits sur trois mois, en cours
+    // et un budget habits sur trois mois, personnalisé, en cours (un seul à la fois : celui des fêtes est fini depuis)
     if (ds === plusDays(today, -30)) {
-      cmds.push({ type: 'budget.create', id: 'budget-clothes-3m', category: 'shop-clothes', amount: 20000, start: ds, end: plusDays(ds, 90), repeat: false, at: at(ds, 19), today: ds });
+      cmds.push({ type: 'budget.create', id: 'budget-clothes-3m', category: 'shop-clothes', amount: 20000, period: 'custom', start: ds, end: plusDays(ds, 90), at: at(ds, 19), today: ds });
     }
 
     // ---------- dépenses ----------

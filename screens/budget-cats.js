@@ -3,22 +3,22 @@
 // budgets », une légende, « Tes budgets » — chaque ligne dit, sur sa barre et dessous, où l'on en est face à d'habitude, au
 // même stade de SA période (budgetView : un trait vertical à ce qui était dépensé d'habitude, puis « comme d'habitude »,
 // « X de plus que d'habitude à ce stade » ou « sous ton rythme ») —, « Hors budget, à surveiller » (les catégories sans
-// budget qui dépassent leur habitude à ce stade), un lien vers le rapport du mois, « Budgets terminés ». Famille
+// budget qui dépassent leur habitude à ce stade), « Budgets terminés » (plus de lien vers le rapport du mois, retiré le 2026-12-01 avec l'utilisateur). Famille
 // (2026-11-11, D13 revu) : une principale compte ses sous-catégories (sa barre, son dépensé) ; une sous-catégorie ne compte
-// qu'elle. Pas de crayon : toucher la ligne ouvre SA page (#/mois/categorie?c=<id>) : ses budgets en cours avec
-// leurs barres (plusieurs permis, pas deux de même durée en même temps) et ses budgets terminés. Toucher un budget en
-// cours (2026-11-13, une ligne, un geste) demande quoi en faire : le modifier (sa feuille) ou voir ses opérations (le
-// Journal sur sa catégorie et sa période en cours : pas de liste à moitié ici, le Journal a tout). Un budget ne compte que l'argent courant (revu le 2026-11-10) : les dépenses payées
+// qu'elle. Pas de crayon : toucher la ligne ouvre SA page (#/mois/categorie?c=<id>) : son budget en cours avec sa
+// barre (un seul à la fois depuis le 2026-12-01 ; deux d'avant restent) et ses budgets terminés. Toucher un budget en
+// cours (2026-11-13, une ligne, un geste) demande quoi en faire : le modifier (sa feuille), voir ses opérations (le
+// Journal sur sa catégorie et sa période en cours : pas de liste à moitié ici, le Journal a tout) ou l'arrêter. Un budget ne compte que l'argent courant (revu le 2026-11-10) : les dépenses payées
 // depuis une épargne ou un portefeuille hors du total n'y comptent pas, et une phrase le dit.
 import {
-  category, categoryLabel, allCategories, categoryBoard, budgetReport, budgetView, finishedOf, finishedGroups, finishedBudget, transactions, settings, account,
+  category, categoryLabel, allCategories, categoryBoard, budgetReport, budgetView, finishedOf, finishedGroups, finishedBudget, transactions, settings, account, canResume, resumeBudget,
 } from '../core/store.js';
 import { today, money, num, esc, shortDate, approx, approxUp } from '../core/format.js';
 import { icon } from '../core/icons.js';
-import { chip, buzz, fitText, menuSheet, afterSheets, fabHTML, $, $$ } from '../core/ui.js';
-import { openBudgetSheet } from './budget-sheet.js';
+import { chip, buzz, fitText, menuSheet, afterSheets, fabHTML, toast, $, $$ } from '../core/ui.js';
+import { openBudgetSheet, askStopBudget } from './budget-sheet.js';
 import { opsHref } from './transactions.js';
-import { budgetMonth, currentWindow, habitsLeft } from '../domain/budgets.js';
+import { budgetMonth, currentWindow, habitsLeft, rhythmWords } from '../domain/budgets.js';
 import { habitSay, habitInfoHTML } from './habit.js';
 import { topbarHTML, wireBack, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState } from './parts.js';
 
@@ -39,8 +39,9 @@ function budgetBar(s, { name = '', extra = '', pace = null } = {}) {
   const b = s.budget, cur = b.currency, w = s.window;
   const right = s.over ? `<span class="loss">${money(-s.remaining, { cur })} de trop</span>` : `<small>reste</small> ${money(s.remaining, { cur })}`;
   const when = w.start > today() ? `à partir du ${shortDate(w.start)}` : `jusqu’au ${shortDate(w.end)}`;
-  const pct = Math.min(100, (s.spent / b.amount) * 100);
-  const tick = pace ? `<b class="tick" style="left:${Math.min(100, Math.max(0, (pace.usual / b.amount) * 100))}%"></b>` : '';
+  // le montant de sa période (2026-12-01 : les montants ont une histoire)
+  const pct = Math.min(100, (s.spent / s.amount) * 100);
+  const tick = pace ? `<b class="tick" style="left:${Math.min(100, Math.max(0, (pace.usual / s.amount) * 100))}%"></b>` : '';
   // la phrase de d'habitude, la même partout (habit.js, 2026-11-30, avec l'utilisateur) : longue dès qu'elle dit un écart, seule alors
   const say = habitSay(pace, { cur, day: today(), stage: true });
   const line = pace && pace.tone !== 'same' ? say : `${say ? `${say} · ` : ''}<span class="nw">${when}</span>`;
@@ -49,14 +50,18 @@ function budgetBar(s, { name = '', extra = '', pace = null } = {}) {
     <span class="l2"><span class="s">${line}${extra}</span></span></span>`;
 }
 
+/** Son rythme, dans la ligne de sa période (2026-12-01 : « se répète » dit son rythme). @param {any} b */
+const rhythmTail = b => (!b.repeat ? '' : b.period === 'month' || b.period === 'week' ? ` · ${rhythmWords(b)}` : ' · se répète');
+
 /**
  * Un budget dans sa page (2026-11-13, avec l'utilisateur) : se lit de haut en bas, comme Disponible — en grand ce qui
- * reste à dépenser (ou le dépassement), la barre, puis une info par ligne : dépensé, encore possible, la période.
+ * reste à dépenser (ou le dépassement), la barre, puis une info par ligne : dépensé, encore possible, la période et son
+ * rythme (« chaque mois »).
  * @param {any} s
  */
 function budgetBlock(s) {
   const b = s.budget, cur = b.currency, w = s.window;
-  const pct = Math.min(100, (s.spent / b.amount) * 100);
+  const pct = Math.min(100, (s.spent / s.amount) * 100);
   const soon = w.start > today();
   return `<span class="main bp">
     <span class="bp-k">${s.over ? 'Dépassé de' : soon ? 'À dépenser' : 'Reste à dépenser'}</span>
@@ -64,7 +69,7 @@ function budgetBlock(s) {
     <span class="bar${s.over ? ' over' : ''}"><i style="width:${pct}%"></i></span>
     <span class="bp-l"><i class="bp-dot"></i>${money(s.spent, { cur })} dépensés</span>
     ${s.over ? '' : `<span class="bp-l"><i class="bp-dot rest"></i>${money(s.remaining, { cur })} encore possibles</span>`}
-    <span class="bp-l muted">${money(b.amount, { cur })} ${period(w.start, w.end)}${b.repeat ? ' · se répète' : ''}</span></span>`;
+    <span class="bp-l muted">${money(s.amount, { cur })} ${period(w.start, w.end)}${rhythmTail(b)}</span></span>`;
 }
 
 /**
@@ -128,15 +133,17 @@ export function wireDone(root, ctx) {
     buzz(6);
     const x = finishedBudget(btn.dataset.done || '');
     if (!x) return;
-    const b = x.budget, c = category(b.category);
+    const b = x.budget, c = category(b.category), w = x.window;
     const many = 'count' in btn.dataset;
+    // un budget « chaque mois » ou « chaque semaine » arrêté : sa dernière période, et le même rythme s'il repart
+    const again = b.period === 'month' || b.period === 'week' ? `Même montant, ${rhythmWords(b)}` : 'Même montant, même durée, à partir d’aujourd’hui';
     const items = [
-      { key: 'ops', icon: 'list-bullets', label: 'Voir les opérations', note: period(b.start, b.end) },
-      ...(x.reconducted || c?.archived ? [] : [{ key: 'again', icon: 'arrows-clockwise', label: 'Reconduire', note: 'Même montant, même durée, à partir d’aujourd’hui' }]),
+      { key: 'ops', icon: 'list-bullets', label: 'Voir les opérations', note: period(w.start, w.end) },
+      ...(x.reconducted || c?.archived ? [] : [{ key: 'again', icon: 'arrows-clockwise', label: 'Reconduire', note: again }]),
       ...(many ? [{ key: 'cat', icon: 'caret-right', label: Number(btn.dataset.count) > 1 ? `Ses ${btn.dataset.count} budgets terminés` : 'Voir la catégorie' }] : []),
     ];
     const k = await menuSheet({ title: esc(c?.name || categoryLabel(b.category)), items });
-    if (k === 'ops') ctx.go(opsHref({ cat: b.category, exact: !!c?.parent, from: b.start, to: b.end }));
+    if (k === 'ops') ctx.go(opsHref({ cat: b.category, exact: !!c?.parent, from: w.start, to: w.end }));
     else if (k === 'again') afterSheets(() => openBudgetSheet({ from: b.id }));
     else if (k === 'cat') ctx.go(catHref(b.category));
   }));
@@ -167,26 +174,22 @@ export const allScreen = {
     // la légende a son ⓘ aussi (2026-11-30, avec l'utilisateur) : il parle de la première ligne qui a un repère
     const first = V.rows.find((/** @type {any} */ x) => x.pace)?.pace;
     const legend = first ? sectionHTML({ body: `<p class="b-legend"><i class="b-k"></i>d’habitude, à ce stade de la période${habitInfoHTML(first, today(), cur)}</p>` }) : '';
-    const report = sectionHTML({ body: '<button type="button" class="link b-report" data-report>Voir le rapport du mois</button>' });
     const body = V.rows.length || V.watch.length ? `${legend}
       ${V.rows.length ? sectionHTML({ title: 'Tes budgets', body: `<div class="group" data-lines>${V.rows.map(catRowHTML).join('')}</div>` }) : ''}
-      ${V.watch.length ? sectionHTML({ title: 'Hors budget, à surveiller', body: `<div class="group" data-watch>${V.watch.map(watchRowHTML).join('')}</div>` }) : ''}
-      ${report}`
-      : `${emptyState('Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}${report}`;
+      ${V.watch.length ? sectionHTML({ title: 'Hors budget, à surveiller', body: `<div class="group" data-watch>${V.watch.map(watchRowHTML).join('')}</div>` }) : ''}`
+      : emptyState('Pas encore de budget', { add: ['data-new', 'Créer un budget'] });
     app.innerHTML = listPageHTML({ title: 'Budgets', intro, fab: 'Créer un budget', body,
       ended: endedHTML('Budgets terminés', done.map(g => {
-        const x = g.last, b = x.budget, c = category(g.category), cur = b.currency;
+        const x = g.last, b = x.budget, c = category(g.category), cur = b.currency, w = x.window;
         return `<div class="row mrow" style="--c:var(--${c?.color || 'c0'})">
             <button type="button" class="mrow-go" data-done="${b.id}" data-count="${g.count}" aria-label="${esc(categoryLabel(g.category))} : son dernier budget terminé">${chip(c)}
-            <span class="main"><span class="l1"><span class="t">${esc(c?.name || categoryLabel(g.category))}</span>${g.count > 1 ? '' : `<span class="v">${num(x.spent, { cur })} <small>/ ${money(b.amount, { cur })}</small></span>`}</span>
-              <span class="l2"><span class="s">${g.count > 1 ? `${g.count} terminés · jusqu’au ${shortDate(b.end)}` : period(b.start, b.end)}${x.reconducted ? ' · reconduit' : ''}</span></span></span></button>
+            <span class="main"><span class="l1"><span class="t">${esc(c?.name || categoryLabel(g.category))}</span>${g.count > 1 ? '' : `<span class="v">${num(x.spent, { cur })} <small>/ ${money(x.amount, { cur })}</small></span>`}</span>
+              <span class="l2"><span class="s">${g.count > 1 ? `${g.count} terminés · jusqu’au ${shortDate(b.end)}` : period(w.start, w.end)}${x.reconducted ? ' · reconduit' : ''}</span></span></span></button>
           </div>`;
       })) });
     wireListPage(app, ctx, () => openBudgetSheet());
     wireCatRows(app, ctx);
     wireDone(app, ctx);
-    const rep = $('[data-report]', app);
-    if (rep) rep.onclick = () => { buzz(6); ctx.go('#/rapport'); };
   },
 };
 
@@ -224,17 +227,19 @@ export const categoryScreen = {
         ${aside ? `<p class="muted b-note">${money(aside, { cur })} payés depuis l’épargne ou un portefeuille hors du total ne comptent pas dans ce budget.</p>` : ''}` })}
 
       ${endedHTML('Budgets terminés', done.map(d => {
-        const b = d.budget, bcur = b.currency;
+        const b = d.budget, bcur = b.currency, dw = d.window;
         return `<div class="row mrow">
-            <button type="button" class="mrow-go" data-done="${b.id}" aria-label="Budget du ${shortDate(b.start)} au ${shortDate(b.end)}">
-            <span class="main"><span class="l1"><span class="t">${period(b.start, b.end)}</span><span class="v">${num(d.spent, { cur: bcur })} <small>/ ${money(b.amount, { cur: bcur })}</small></span></span>
+            <button type="button" class="mrow-go" data-done="${b.id}" aria-label="Budget du ${shortDate(dw.start)} au ${shortDate(dw.end)}">
+            <span class="main"><span class="l1"><span class="t">${period(dw.start, dw.end)}</span><span class="v">${num(d.spent, { cur: bcur })} <small>/ ${money(d.amount, { cur: bcur })}</small></span></span>
               ${d.reconducted ? '<span class="l2"><span class="s">reconduit</span></span>' : ''}</span></button></div>`;
       }))}
     </div>${budgets.length ? fabHTML('Créer un budget') : ''}`;
 
     wireBack(app, () => ctx.back('#/mois'));
     $$('[data-new], [data-add]', app).forEach(b => (b.onclick = () => { buzz(6); openBudgetSheet({ category: id, amount: budgets.length ? 0 : suggest, fixed: true }); }));
-    // un budget en cours : le modifier ou voir ses opérations (sa période en cours)
+    // un budget en cours : le modifier, voir ses opérations (sa période en cours) ou, s'il se répète, l'arrêter
+    // (2026-12-01, avec l'utilisateur : à la place de l'interrupteur « Se répète » ; D0, un élément, un petit menu) ;
+    // arrêté, sa dernière période pas finie et sans autre budget après lui : Reprendre, à la place d'Arrêter
     $$('[data-bud]', app).forEach(btn => (btn.onclick = async () => {
       buzz(6);
       const b = budgets.find(y => y.budget.id === btn.dataset.bud)?.budget;
@@ -242,11 +247,15 @@ export const categoryScreen = {
       const p = currentWindow(b, t) || { start: b.start, end: b.end };
       const ops = () => ctx.go(opsHref({ cat: b.category, exact: !!category(b.category)?.parent, from: p.start, to: p.end }));
       const k = await menuSheet({ title: esc(c.name), items: [
-        { key: 'edit', icon: 'pencil-simple', label: 'Modifier', note: 'Montant, fin, répétition' },
+        { key: 'edit', icon: 'pencil-simple', label: 'Modifier', note: b.period === 'custom' ? 'Montant, fin, rythme' : 'Montant, rythme' },
         { key: 'ops', icon: 'list-bullets', label: 'Voir les opérations', note: period(p.start, p.end) },
+        ...(b.repeat ? [{ key: 'stop', icon: 'pause', label: 'Arrêter', note: `Il finit le ${shortDate(p.end)}` }]
+          : canResume(b.id) ? [{ key: 'resume', icon: 'arrows-clockwise', label: 'Reprendre', note: b.period === 'week' ? 'Il continue chaque semaine' : 'Il continue chaque mois' }] : []),
       ] });
       if (k === 'edit') afterSheets(() => openBudgetSheet({ id: b.id }));
       else if (k === 'ops') ops();
+      else if (k === 'stop') afterSheets(() => askStopBudget(b.id));
+      else if (k === 'resume' && (await resumeBudget(b.id))) toast('Budget repris');
     }));
     wireDone(app, ctx);
     fitText(app, '.mrow .v', 13);

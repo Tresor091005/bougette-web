@@ -62,6 +62,22 @@ export function monthStartLabel(rule) {
   return x ? `Le ${RANK[/** @type {'1'|'2'|'3'|'4'|'L'} */ (x[1])]} ${DAY[Number(x[2])]}` : 'Le 1er';
 }
 
+/**
+ * Le salaire de l'accueil guidé (2026-12-01, avec l'utilisateur : le même choix que Moi › Début du mois) : sa première date
+ * à partir d'aujourd'hui selon la règle du début du mois, et la lecture de l'échéance mensuelle qui la répète (by : null
+ * pour un jour fixe ; « le dernier jour ouvré » n'a pas d'équivalent d'échéance : le dernier jour du mois, au plus près).
+ * @param {number|string} rule @param {string} today @returns {{ start: string, by: By|null }}
+ */
+export function salaryOf(rule, today) {
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7)) - 1;
+  const r = isMonthStart(rule) ? rule : 1;
+  let start = startOn(y, m, r);
+  if (start < today) start = startOn(y, m + 1, r);
+  if (typeof r === 'number') return { start, by: null };
+  if (r === 'last' || r === 'work') return { start: r === 'work' ? startOn(Number(start.slice(0, 4)), Number(start.slice(5, 7)) - 1, 'last') : start, by: 'lastday' };
+  return { start, by: String(r).split(':')[1] === 'L' ? 'lastweekday' : 'weekday' };
+}
+
 // Les mêmes lectures pour une échéance par mois (2026-11-25, avec l'utilisateur : tontines, associations, église), tirées
 // de sa première date : 'weekday' le Nᵉ même jour de la semaine (le lundi 14 : « le 2e lundi » ; N de 1 à 4 : un 5ᵉ
 // n'existe pas chaque mois), 'lastweekday' le dernier (« le dernier vendredi »), 'lastday' le dernier jour du mois.

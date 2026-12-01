@@ -1,11 +1,11 @@
 // Moi › Développeur (page cachée, 2026-11-21, avec l'utilisateur) : ouvrir ou recharger l'espace Démo, relancer l'accueil
-// guidé, pour les essais ; revenir à une date (et annuler ce retour) ; mettre un exemple de chaque message dans la cloche, pour en revoir le dessin. Elle s'ouvre en touchant sept fois la version dans Moi (pied de page, ou feuille Mises à jour) ;
+// guidé (dans un nouvel espace), pour les essais ; revenir à une date (et annuler ce retour) ; mettre un exemple de chaque message dans la cloche, pour en revoir le dessin. Elle s'ouvre en touchant sept fois la version dans Moi (pied de page, ou feuille Mises à jour) ;
 // une fois ouverte ainsi, elle reste accessible sur ce téléphone (préférence « dev ») et sa ligne apparaît dans Moi.
 import { pref } from '../core/store.js';
 import { askIdentity } from './lock.js';
-import { isDemo, demoSpace, chooseSpace, reopen, DEMO } from '../core/spaces.js';
+import { isDemo, demoSpace, chooseSpace, reopen, addSpace, spaces, DEMO } from '../core/spaces.js';
 import { toast, confirmSheet, $ } from '../core/ui.js';
-import { loadDemo, replayOnboarding } from '../core/devtools.js';
+import { loadDemo } from '../core/devtools.js';
 import { fillSamples, clearSamples } from '../core/inbox-samples.js';
 import { mountGoBack } from './backup.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML } from './parts.js';
@@ -43,7 +43,7 @@ export function render(app, { back, go }) {
 
     ${sectionHTML({ title: 'Essais', body: `<div class="group">
       ${rowHTML({ attrs: 'data-demo', title: isDemo() ? 'Recharger la démo' : 'Ouvrir l’espace Démo', sub: isDemo() ? '90 jours d’exemple, dans l’espace Démo seulement' : '90 jours d’exemple, à part de tes données' })}
-      ${rowHTML({ attrs: 'data-onb', title: 'Relancer l’accueil guidé', sub: 'Sans effacer les données' })}
+      ${rowHTML({ attrs: 'data-onb', title: 'Relancer l’accueil guidé', sub: 'Dans un nouvel espace, à archiver après' })}
       ${rowHTML({ attrs: 'data-samples', title: 'Tous les messages dans la cloche', sub: 'Un exemple de chacun, pour revoir leur dessin' })}
       ${rowHTML({ attrs: 'data-clear-samples', title: 'Retirer les exemples de la cloche', sub: 'Les vrais messages restent' })}
     </div>` })}
@@ -69,5 +69,13 @@ export function render(app, { back, go }) {
   };
   $('[data-samples]', app).onclick = () => { toast(`${fillSamples()} messages dans la cloche`); };
   $('[data-clear-samples]', app).onclick = () => { clearSamples(); toast('Exemples retirés'); };
-  $('[data-onb]', app).onclick = async () => { if (!(await askIdentity('Relancer l’accueil guidé'))) return; await replayOnboarding(); go('#/bienvenue', { replace: true }); };
+  // L'accueil guidé crée un portefeuille, une rentrée programmée et change le début du mois : il se rejoue dans un NOUVEL
+  // espace (un espace neuf n'est pas encore passé par l'accueil), jamais dans les données ouvertes (2026-12-01, avec l'utilisateur).
+  $('[data-onb]', app).onclick = async () => {
+    if (!(await askIdentity('Relancer l’accueil guidé'))) return;
+    const used = new Set(spaces().map(x => x.name.toLowerCase()));
+    let name = 'Accueil guidé', n = 2;
+    while (used.has(name.toLowerCase())) name = `Accueil guidé ${n++}`;
+    try { const sp = addSpace(name); chooseSpace(sp.id); reopen(); } catch (e) { toast(/** @type {Error} */ (e).message); }
+  };
 }

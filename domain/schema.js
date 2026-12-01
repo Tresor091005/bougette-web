@@ -9,7 +9,7 @@ export const TABLES = {
   accounts: ['id', 'kind', 'subtype', 'name', 'currency', 'identifier', 'icon', 'emoji', 'color', 'sort', 'allow_negative', 'archived_at', 'deleted_at', 'created_at', 'parent_id', 'checked_at', 'off_total', 'savings', 'spend_ok', 'goal_amount', 'goal_on', 'emergency', 'alloc'],
   entries: ['id', 'kind', 'occurred_on', 'status', 'note', 'created_at', 'updated_at', 'voided_at', 'void_reason', 'status_before_void', 'schedule_id', 'due_on'],
   postings: ['id', 'entry_id', 'account_id', 'amount', 'currency'],
-  budgets: ['id', 'account_id', 'amount', 'currency', 'valid_from', 'start_on', 'end_on', 'repeats', 'from_id'],
+  budgets: ['id', 'account_id', 'amount', 'currency', 'valid_from', 'start_on', 'end_on', 'repeats', 'from_id', 'period', 'amounts', 'cut', 'deleted_on'],
   settings: ['key', 'value'],
   entry_history: ['id', 'seq', 'entry_id', 'at', 'action', 'before', 'after'],
   reserves: ['id', 'wallet_id', 'name', 'amount', 'used', 'currency', 'start_on', 'due_on', 'mode', 'repeats', 'pinned', 'closed_on', 'created_at', 'from_id', 'uses', 'category_id', 'held', 'every', 'interval', 'by_day'],
@@ -34,7 +34,8 @@ export const COLUMN_TYPES = {
     schedule_id: 'text?', due_on: 'text?',
   },
   postings: { id: 'text', entry_id: 'text', account_id: 'text', amount: 'int', currency: 'text' },
-  budgets: { id: 'text', account_id: 'text?', amount: 'int', currency: 'text', valid_from: 'text', start_on: 'text?', end_on: 'text?', repeats: 'int?', from_id: 'text?' },
+  budgets: { id: 'text', account_id: 'text?', amount: 'int', currency: 'text', valid_from: 'text', start_on: 'text?', end_on: 'text?', repeats: 'int?', from_id: 'text?', period: ['month', 'week', 'custom', null], amounts: 'text?',
+    cut: ['start', 'end', 'both', null], deleted_on: 'text?' },
   settings: { key: 'text', value: 'text' },
   entry_history: { id: 'text', seq: 'int', entry_id: 'text', at: 'text', action: 'text', before: 'text?', after: 'text?' },
   reserves: {
@@ -70,7 +71,7 @@ export function badColumn(table, r) {
  * l'empreinte d'un ancien journal (qui ne les connaît pas) reste exactement la même.
  * @type {Partial<Record<Table, string[]>>}
  */
-export const LATE_COLUMNS = { accounts: ['parent_id', 'checked_at', 'off_total', 'savings', 'spend_ok', 'goal_amount', 'goal_on', 'emergency', 'alloc'], entries: ['schedule_id', 'due_on'], budgets: ['start_on', 'end_on', 'repeats', 'from_id'], reserves: ['from_id', 'uses', 'category_id', 'held', 'every', 'interval', 'by_day'], schedules: ['interval', 'days', 'amounts', 'by_day', 'dates'] };
+export const LATE_COLUMNS = { accounts: ['parent_id', 'checked_at', 'off_total', 'savings', 'spend_ok', 'goal_amount', 'goal_on', 'emergency', 'alloc'], entries: ['schedule_id', 'due_on'], budgets: ['start_on', 'end_on', 'repeats', 'from_id', 'period', 'amounts', 'cut', 'deleted_on'], reserves: ['from_id', 'uses', 'category_id', 'held', 'every', 'interval', 'by_day'], schedules: ['interval', 'days', 'amounts', 'by_day', 'dates'] };
 /** Projections ajoutées après coup (006 : réserves ; 010 : opérations programmées) : absentes de l'empreinte d'état quand elles sont vides. @type {Table[]} */
 export const LATE_TABLES = ['reserves', 'schedules'];
 /** Ordre d'écriture (parents avant enfants) ; l'effacement se fait dans l'ordre inverse. @type {Table[]} */

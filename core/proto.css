@@ -45,7 +45,9 @@ html[data-style="proto"] .pf-l em.on { font-weight: 400; }
 .pf-v.sm { font-size: 30px; } /* hors échelle : chiffre */
 html .pf-grid .pf-t .pf-v.md { font-family: var(--sans); font-weight: 500 !important; font-size: 22px; line-height: 1.1; letter-spacing: -.01em; } /* hors échelle : chiffre */
 .pf-v.loss { color: var(--loss); }
+.pf-v.warn { color: var(--c3); }
 .pf-d { margin-left: auto; font-size: var(--fs-meta); color: var(--ink-2); white-space: nowrap; }
+.pf-d.pf-u { margin-left: calc(-1 * var(--sp-2)); } /* l'unité collée au chiffre, pas renvoyée au bord comme une note (2026-12-01, avec l'utilisateur) */
 .pf-t.blue .pf-d { color: inherit; opacity: .8; }
 .pf-t.stone .pf-d { color: inherit; opacity: .7; }
 .pf-s { font-size: var(--fs-meta); color: var(--ink-2); }

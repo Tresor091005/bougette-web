@@ -1,25 +1,44 @@
-// Budgets par répartition (D11 revu) : un budget = une catégorie de dépenses, un montant, une date de début et une date
-// de fin (comprises), qui peut se répéter. Tout est une lecture : la période en cours, ce qui y a été dépensé, le reste,
-// ce qui est réservé et « Disponible » se recalculent à chaque fois depuis le journal ; rien n'est stocké à part.
+// Budgets par répartition (D11 revu) : un budget = une catégorie de dépenses, un montant, et un rythme (2026-12-01, avec
+// l'utilisateur) : chaque mois (ses périodes sont les mois de l'app, selon le début du mois ACTUEL : changer le début du
+// mois redécoupe tout, passé compris), chaque semaine (7 jours à partir de son début) ou personnalisé (un début et une fin,
+// une seule fois). Un seul budget à la fois par catégorie. Changer le montant vaut à partir de la période en cours ; les
+// périodes d'avant gardent le leur (amountAt). Le journal n'efface jamais rien (2026-12-01, avec l'utilisateur) : un
+// budget supprimé reste, marqué supprimé ; l'historique d'une catégorie, ce sont ses périodes finies, tous budgets
+// confondus, chacune avec le budget et le montant en vigueur à ses dates (historyOf). Tout est une lecture : la période en cours, ce qui y a été dépensé, le
+// reste, ce qui est réservé et « Disponible » se recalculent à chaque fois depuis le journal ; rien n'est stocké à part.
 // Fonctions pures : aucune dépendance au DOM, au stockage ni à l'horloge (« aujourd'hui » est toujours passé).
 // Famille (tranché le 2026-11-11, D13 revu) : un budget sur une catégorie principale compte la principale et toutes
 // ses sous-catégories ; un budget sur une sous-catégorie ne compte qu'elle. Les deux peuvent coexister : le budget de la
 // sous-catégorie est une part de celui de la principale (une dépense au Marché fait avancer Marché et Alimentation).
 import { shiftDay, daysBetween, habitPace, typical, PACE_SAME } from './pace.js';
 import { reservesOf } from './reserves.js';
-import { upStepOf } from './format.js';
+import { upStepOf, stepOf, shortDate } from './format.js';
 import { monthSpan } from './month-start.js';
 import { settingsOf, walletBalances } from './queries.js';
 import { UNTRACKED } from './defaults.js';
-import { duesOf, drawsCurrent, dueCategories, isCurrent } from './dues.js';
+import { duesOf, drawsCurrent, dueCategories, isCurrent, addMonthsClamped } from './dues.js';
 
 /** @typedef {import('./projection.js').State} State */
 /** @typedef {import('./projection.js').Row} Row */
 /**
- * Budget résolu. legacy : ancien budget mensuel (`budget.set`), lu comme un budget qui se répète chaque mois, à partir
- * du mois de budget (selon le début du mois réglé) où il a été fixé.
- * @typedef {{ id: string, category: string, amount: number, currency: string, start: string, end: string, repeat: boolean, legacy: boolean, from?: string|null }} Budget
+ * Rythme d'un budget (2026-12-01, avec l'utilisateur) ; null : un ancien budget qui se répète sur une autre durée (30 jours…),
+ * lu comme avant (currentWindow) jusqu'à ce qu'on le modifie ou l'arrête.
+ * @typedef {'month'|'week'|'custom'|null} Period
  */
+/**
+ * Budget résolu. legacy : ancien budget mensuel (`budget.set`), lu comme un budget qui se répète chaque mois, à partir
+ * du mois de budget (selon le début du mois réglé) où il a été fixé. repeat : il se répète encore (un budget « chaque
+ * mois » ou « chaque semaine » arrêté ne se répète plus : end est la fin de sa dernière période). Chaque mois : start et
+ * end sont relus selon le début du mois réglé (monthStart) ; startOn, endOn : ses dates telles qu'enregistrées.
+ * amounts : les montants d'avant ({ date : montant en vigueur avant cette date }), ou null.
+ * cut (2026-12-01, avec l'utilisateur) : chaque mois coupé en cours de période (Remplacer l'actuel, changer de rythme) —
+ * 'start' : sa première période commence à startOn ; 'end' : sa dernière finit à endOn ; 'both' ; null : ses dates se
+ * relisent en mois de l'app. deletedOn : le jour où il a été supprimé (seul l'historique le lit), ou null.
+ * @typedef {{ id: string, category: string, amount: number, currency: string, start: string, end: string, repeat: boolean, legacy: boolean, from?: string|null,
+ *   period?: Period, amounts?: Record<string, number>|null, monthStart?: number|string, startOn?: string|null, endOn?: string|null,
+ *   cut?: Cut, deletedOn?: string|null }} Budget
+ */
+/** @typedef {'start'|'end'|'both'|null} Cut */
 /** @typedef {{ start: string, end: string }} Span  dates « AAAA-MM-JJ », bornes comprises */
 /**
  * Dépense payée : catégorie exacte, sa catégorie principale (top : elle-même si c'est une principale ; absente, la
@@ -27,11 +46,13 @@ import { duesOf, drawsCurrent, dueCategories, isCurrent } from './dues.js';
  * @typedef {{ id: string, categoryId: string, top?: string, amount: number, date: string, cur: string }} Spend
  */
 /**
- * État d'un budget à une date : sa période en cours, dépensé, reste (négatif = dépassement).
- * @typedef {{ budget: Budget, window: Span, spent: number, remaining: number, over: boolean }} BudgetStatus
+ * État d'un budget à une date : sa période en cours, son montant pour elle (amountAt), dépensé, reste (négatif =
+ * dépassement).
+ * @typedef {{ budget: Budget, window: Span, amount: number, spent: number, remaining: number, over: boolean }} BudgetStatus
  */
 
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 /** @param {number} y @param {number} m mois 0…11 (peut déborder) @param {number} d */
 function ymd(y, m, d) {
   const t = new Date(Date.UTC(y, m, d));
@@ -71,14 +92,64 @@ export function isMonthly(start, end) {
 }
 
 /**
- * Période en cours d'un budget à une date, ou null s'il est fini (fin passée, sans répétition). Avant son début, c'est
- * sa première période. Qui se répète : la période suivante commence le lendemain de la fin, de même durée (un mois s'il
- * couvre exactement un mois, sinon le même nombre de jours) ; calculée à la lecture, sans rien enregistrer.
+ * Le rythme d'un budget d'avant, lu de ses dates (2026-12-01, avec l'utilisateur) : qui se répète sur exactement un mois,
+ * chaque mois ; sur 7 jours, chaque semaine ; qui ne se répète pas, personnalisé ; qui se répète sur une autre durée
+ * (30 jours…), null — il se lit comme avant jusqu'à ce qu'on le modifie ou l'arrête.
  * @param {{ start: string, end: string, repeat: boolean }} b
+ * @returns {Period}
+ */
+export function periodOfDates(b) {
+  if (!b.repeat) return 'custom';
+  if (!DAY.test(b.start) || !DAY.test(b.end)) return null;
+  return isMonthly(b.start, b.end) ? 'month' : daysBetween(b.start, b.end) === 6 ? 'week' : null;
+}
+
+/** Son début est-il un jour exact (pas relu en mois de l'app) ? @param {{ cut?: Cut }} b */
+export const cutStart = b => b.cut === 'start' || b.cut === 'both';
+/** Sa fin est-elle un jour exact ? @param {{ cut?: Cut }} b */
+export const cutEnd = b => b.cut === 'end' || b.cut === 'both';
+/** Ses bornes coupées, en changeant un côté : coupé (on) ou non. @param {Cut|undefined} cut @param {'start'|'end'} side @param {boolean} [on] @returns {Cut} */
+export function withCut(cut, side, on = true) {
+  const st = side === 'start' ? on : cutStart({ cut }), en = side === 'end' ? on : cutEnd({ cut });
+  return st && en ? 'both' : st ? 'start' : en ? 'end' : null;
+}
+
+/**
+ * Début et fin d'un budget « chaque mois », relus en mois de l'app selon le début du mois réglé (2026-12-01, avec
+ * l'utilisateur) : le début du mois qui contient son début ; s'il se répète, la fin de ce premier mois ; arrêté, la fin du
+ * mois qui contient sa fin. Une borne coupée (cut) reste le jour enregistré : la période coupée est plus courte.
+ * @param {string} startOn @param {string} endOn @param {boolean} repeat @param {Cut|undefined} cut @param {number|string} monthStart
+ */
+export function monthBounds(startOn, endOn, repeat, cut, monthStart) {
+  const start = cutStart({ cut }) ? startOn : budgetMonth(startOn, monthStart).start;
+  const end = repeat ? budgetMonth(startOn, monthStart).end : cutEnd({ cut }) ? endOn : budgetMonth(endOn, monthStart).end;
+  return { start, end };
+}
+
+/**
+ * Période en cours d'un budget à une date, ou null s'il est fini. Avant son début, c'est sa première période.
+ * Chaque mois (2026-12-01, avec l'utilisateur) : le mois de l'app qui contient la date, selon le début du mois réglé
+ * (monthStart), à partir du mois qui contient son début, jusqu'à celui de son arrêt. Chaque semaine : 7 jours à partir de
+ * son début. Personnalisé : son début et sa fin. Un ancien budget qui se répète sur une autre durée (period absent ou null) :
+ * la période suivante commence le lendemain de la fin, de même durée (un mois s'il couvre exactement un mois, sinon le
+ * même nombre de jours). Tout est calculé à la lecture, sans rien enregistrer.
+ * Coupé en cours de période (2026-12-01, avec l'utilisateur : Remplacer l'actuel, changer de rythme) : sa première
+ * période ne commence pas avant son début, sa dernière finit à sa fin (une période plus courte).
+ * @param {{ start: string, end: string, repeat: boolean, period?: Period, monthStart?: number|string }} b
  * @param {string} date
  * @returns {Span|null}
  */
 export function currentWindow(b, date) {
+  if ((b.period === 'month' || b.period === 'week') && !b.repeat && date > b.end) return null;
+  if (b.period === 'month') {
+    const w = budgetMonth(date < b.start ? b.start : date, b.monthStart ?? 1);
+    return { start: w.start < b.start ? b.start : w.start, end: !b.repeat && w.end > b.end ? b.end : w.end };
+  }
+  if (b.period === 'week') {
+    const start = date <= b.start ? b.start : shiftDay(b.start, Math.floor(daysBetween(b.start, date) / 7) * 7);
+    const end = shiftDay(start, 6);
+    return { start, end: !b.repeat && end > b.end ? b.end : end };
+  }
   if (date <= b.end) return { start: b.start, end: b.end };
   if (!b.repeat) return null;
   if (isMonthly(b.start, b.end)) {
@@ -120,6 +191,32 @@ export function ownSpentIn(spends, b, w) {
 }
 
 /**
+ * Le montant d'un budget en vigueur à une date (2026-12-01, avec l'utilisateur : les montants ont une histoire). amounts
+ * garde, pour chaque changement, le montant d'avant jusqu'au jour du changement (les budgets changés avant le
+ * 2026-12-01 au soir : jusqu'au début de la période où il a changé) : le premier changement qui vient après la date
+ * donne le montant d'alors ; sans changement après elle, le montant actuel.
+ * @param {{ amount: number, amounts?: Record<string, number>|null }} b @param {string} date
+ */
+export function amountAt(b, date) {
+  if (!b.amounts) return b.amount;
+  for (const k of Object.keys(b.amounts).sort()) if (date < k) return b.amounts[k];
+  return b.amount;
+}
+
+/**
+ * Le montant d'une période pour Plan et Disponible : celui en vigueur à sa fin — un changement fait pendant la période
+ * en cours vaut tout de suite pour elle entière. @param {Budget} b @param {Span} w
+ */
+export const periodAmount = (b, w) => amountAt(b, w.end);
+
+/**
+ * Le montant sur lequel l'historique juge une période finie (2026-12-01, avec l'utilisateur, choix A) : celui en vigueur
+ * à son début. Relevé de 30 000 F à 50 000 F le 28 mai : mai se juge sur 30 000 F, juin sur 50 000 F ; changé le jour
+ * même du début d'une période, c'est le montant de cette période. @param {Budget} b @param {Span} w
+ */
+export const startAmount = (b, w) => amountAt(b, w.start);
+
+/**
  * État d'un budget à une date, ou null s'il est fini.
  * @param {Budget} b @param {Spend[]} spends @param {string} date
  * @returns {BudgetStatus|null}
@@ -128,8 +225,122 @@ export function budgetStatus(b, spends, date) {
   const w = currentWindow(b, date);
   if (!w) return null;
   const spent = spentIn(spends, b, w);
-  const remaining = b.amount - spent;
-  return { budget: b, window: w, spent, remaining, over: remaining < 0 };
+  const amount = periodAmount(b, w);
+  const remaining = amount - spent;
+  return { budget: b, window: w, amount, spent, remaining, over: remaining < 0 };
+}
+
+/**
+ * Les périodes passées d'un budget (2026-12-01, avec l'utilisateur ; l'écran d'historique viendra ensuite), la plus
+ * récente d'abord, au plus n : chacune avec son montant (celui en vigueur alors) et ce qui y a été dépensé. Chaque mois :
+ * les mois de l'app selon monthStart (le début du mois réglé aujourd'hui : il redécoupe le passé aussi). Seulement les
+ * périodes finies avant aujourd'hui, chacune avec le montant en vigueur à son début (startAmount ; un budget coupé : sa dernière période, plus courte, finit à sa fin). L'historique
+ * d'une catégorie, tous ses budgets confondus : historyOf.
+ * @param {Budget} b @param {number|string} monthStart @param {string} today @param {number} [n] @param {Spend[]} [spends]
+ * @returns {{ start: string, end: string, amount: number, spent: number }[]}
+ */
+export function periodsOf(b, monthStart, today, n = 12, spends = []) {
+  const x = b.period === 'month'
+    ? { ...b, monthStart, ...monthBounds(b.startOn || b.start, b.endOn || b.end, b.repeat, b.cut, monthStart) }
+    : b;
+  /** @type {{ start: string, end: string, amount: number, spent: number }[]} */
+  const out = [];
+  let w = currentWindow(x, today) || currentWindow(x, x.end);
+  // la période en cours n'est pas encore passée : on part de celle d'avant
+  if (w && w.end >= today) w = w.start > x.start ? currentWindow(x, shiftDay(w.start, -1)) : null;
+  while (w && out.length < n) {
+    out.push({ start: w.start, end: w.end, amount: startAmount(x, w), spent: spentIn(spends, x, w) });
+    if (w.start <= x.start) break;
+    const p = currentWindow(x, shiftDay(w.start, -1));
+    if (!p || p.start >= w.start) break;
+    w = p;
+  }
+  return out;
+}
+
+/**
+ * L'historique d'une catégorie (2026-12-01, avec l'utilisateur ; l'écran viendra ensuite) : le journal n'efface jamais
+ * rien, l'historique est une lecture des budgets de la catégorie (catégorie exacte), en cours, arrêtés, terminés et
+ * supprimés. Ses périodes FINIES (fin < aujourd'hui), la plus récente d'abord, au plus n, chacune avec le budget et le
+ * montant en vigueur à son début (startAmount, choix A) et ce qui y a été dépensé (spentIn : une principale avec ses
+ * sous-catégories). Chaque mois : les mois de l'app selon le début du mois réglé aujourd'hui (il redécoupe le passé).
+ * - un budget supprimé : seulement ses périodes finies AVANT le jour de la suppression (sa période d'alors ne finira
+ *   jamais : elle n'y entre pas) ;
+ * - un jour n'est jamais compté deux fois : si deux budgets couvrent un même jour (deux budgets d'avant en même temps,
+ *   un budget arrêté relu en mois après un changement du début du mois), celui qui commence le plus tard le tient ;
+ * - cut : la période est plus courte que son rythme (coupée par un arrêt, un remplacement, un changement de rythme, ou
+ *   tenue en partie par un autre budget) ;
+ * - valid : elle a un verdict (tenu, dépassé) — finie, ET le budget a existé chacun de ses jours, de son premier à son
+ *   dernier : ni avant son début enregistré (un mois redécoupé qui commence avant lui ; un « chaque mois » créé le 10
+ *   couvre tout son premier mois, son début est celui du mois), ni après son arrêt, sa coupe ou sa suppression, ni en
+ *   partie tenue par un autre budget. Une période non valide reste listée avec son dépensé.
+ * @param {State} s @param {string} categoryId @param {string} today @param {number} [n]
+ * @returns {{ start: string, end: string, amount: number, spent: number, budgetId: string, period: Period, cut: boolean, valid: boolean }[]}
+ */
+export function historyOf(s, categoryId, today, n = 12) {
+  const ms = settingsOf(s).monthStart;
+  const spends = spendsOf(s);
+  // celui qui commence le plus tard d'abord : il tient ses jours
+  const list = budgetsOf(s, true).filter(b => b.category === categoryId)
+    .sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : a.id < b.id ? 1 : -1));
+  /** @type {Span[]} */
+  const taken = [];
+  /** @type {ReturnType<typeof historyOf>} */
+  const out = [];
+  for (const b of list) {
+    // les jours où il a existé : de son début enregistré à sa fin (arrêté, coupé, personnalisé) ou la veille de sa suppression
+    const from = b.startOn || b.start;
+    const ends = [b.repeat ? '9999-12-31' : b.endOn || b.end, b.deletedOn ? shiftDay(b.deletedOn, -1) : '9999-12-31'].sort()[0];
+    const before = b.deletedOn && b.deletedOn < today ? b.deletedOn : today;
+    /** @type {Span[]} */
+    const mine = [];
+    for (const p of periodsOf(b, ms, before, Infinity)) {
+      // sa période pleine selon son rythme
+      const full = b.period === 'month' ? budgetMonth(p.start, ms) : b.period === 'week' ? { start: p.start, end: shiftDay(p.start, 6) } : p;
+      let pieces = [{ start: p.start, end: p.end }];
+      for (const t of taken) {
+        pieces = pieces.flatMap(x => (t.end < x.start || t.start > x.end ? [x] : [
+          ...(t.start > x.start ? [{ start: x.start, end: shiftDay(t.start, -1) }] : []),
+          ...(t.end < x.end ? [{ start: shiftDay(t.end, 1), end: x.end }] : []),
+        ]));
+      }
+      const whole = pieces.length === 1 && pieces[0].start === p.start && pieces[0].end === p.end;
+      const lived = whole && full.start >= from && full.end <= ends && !(b.period === 'custom' && cutEnd(b));
+      for (const x of pieces) {
+        out.push({ start: x.start, end: x.end, amount: p.amount, spent: spentIn(spends, b, x), budgetId: b.id, period: b.period ?? null,
+          cut: x.start !== full.start || x.end !== full.end || (b.period === 'custom' && cutEnd(b)), valid: lived });
+        mine.push(x);
+      }
+    }
+    taken.push(...mine);
+  }
+  out.sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
+  return out.slice(0, n);
+}
+
+/**
+ * Changer de rythme sans perdre le passé (2026-12-01, avec l'utilisateur) : le jour où commence le nouveau budget, ou
+ * null quand le budget change sur place (pas encore commencé ; un ancien budget sans rythme). Personnalisé : aujourd'hui
+ * (il est coupé la veille) ; chaque mois, chaque semaine : le lendemain de sa période en cours (il s'arrête à sa fin).
+ * @param {Budget} b @param {string} today
+ */
+export function switchDay(b, today) {
+  if (b.period === 'custom') return today;
+  if (!b.period) return null;
+  const w = currentWindow(b, today);
+  // encore dans sa première période : aucune période finie à garder, il change sur place (2026-12-01, avec l'utilisateur :
+  // un rythme choisi par erreur ne doit pas courir jusqu'à la fin du mois)
+  return !w || w.start > today || w.start <= (b.startOn || b.start) ? null : shiftDay(w.end, 1);
+}
+
+/**
+ * Reprendre (2026-12-01, avec l'utilisateur) : un budget « chaque mois » ou « chaque semaine » arrêté dont la dernière
+ * période n'est pas finie, sans autre budget de sa catégorie après lui (un seul à la fois), peut se répéter de nouveau.
+ * @param {Budget[]} all @param {Budget} b @param {string} today
+ */
+export function resumable(all, b, today) {
+  if (b.repeat || (b.period !== 'month' && b.period !== 'week') || b.end < today || b.deletedOn) return false;
+  return !all.some(x => x.id !== b.id && x.category === b.category && meet(x, { ...b, repeat: true }, today));
 }
 
 /**
@@ -142,6 +353,39 @@ export function inProgress(budgets, spends, date) {
   const out = [];
   for (const b of budgets) { const st = budgetStatus(b, spends, date); if (st) out.push(st); }
   return out;
+}
+
+/**
+ * Ce qu'un budget retient dans Disponible pour le mois de l'app (2026-12-01, avec l'utilisateur, comme D22 : Disponible
+ * ne retient que ce dont le mois a besoin) ; promIn : ce qui y est promis (échéances) sur une période, déjà compté à part.
+ * - chaque mois (et un ancien budget) : le reste de sa période en cours ;
+ * - chaque semaine : le reste de la semaine en cours, plus, pour chaque semaine suivante qui commence avant la fin du
+ *   mois, son montant au prorata de ses jours dans le mois ;
+ * - personnalisé qui déborde la fin du mois : max(0, min(reste, montant × jours de sa période jusqu'à la fin du mois ÷ sa
+ *   durée − déjà dépensé)) — le même prorata pour toute analyse du mois qui lit les budgets.
+ * Une part au prorata s'arrondit au pas de la devise, vers le haut (2026-12-01, avec l'utilisateur : « 59 907 F » ne
+ * se lisait pas ; on retient un peu plus plutôt qu'un peu moins) ; jamais plus que le reste, jamais moins de zéro.
+ * @param {BudgetStatus} st @param {Span} month @param {(w: Span) => number} [promIn]
+ */
+export function monthShare(st, month, promIn = () => 0) {
+  const b = st.budget, w = st.window;
+  const now = Math.max(0, st.remaining - promIn(w));
+  const p = stepOf(b.currency), up = (/** @type {number} */ v) => Math.ceil(v / p) * p;
+  if (b.period === 'week') {
+    let n = now;
+    for (let k = shiftDay(w.end, 1); k <= month.end; k = shiftDay(k, 7)) {
+      if (!b.repeat && k > b.end) break;
+      const wk = { start: k, end: !b.repeat && shiftDay(k, 6) > b.end ? b.end : shiftDay(k, 6) };
+      const days = daysBetween(k, wk.end < month.end ? wk.end : month.end) + 1;
+      n += Math.max(0, Math.min(periodAmount(b, wk), up(periodAmount(b, wk) * days / 7)) - promIn(wk));
+    }
+    return n;
+  }
+  if (b.period === 'custom' && w.end > month.end && w.start <= month.end) {
+    const part = up(st.amount * (daysBetween(w.start, month.end) + 1) / (daysBetween(w.start, w.end) + 1));
+    return Math.max(0, Math.min(st.remaining, part - st.spent) - promIn(w));
+  }
+  return now;
 }
 
 /**
@@ -159,24 +403,31 @@ export function inProgress(budgets, spends, date) {
  * sous-catégories pour une principale, dont la date tombe dans sa période) ; puis les règles d'avant (plus petit des
  * restes qui se recouvrent, famille). Confirmer une échéance à sa date retire la même somme de l'argent, de ce qui est
  * promis et du reste des budgets qui la comptent : Disponible ne bouge jamais.
+ * month (2026-12-01, avec l'utilisateur) : le mois de l'app ; chaque budget n'y retient alors que ce dont le mois a
+ * besoin (monthShare : une semaine au prorata, un personnalisé qui déborde au prorata) ; sans lui, le reste de sa période.
  * @param {BudgetStatus[]} statuses @param {string} cur @param {(id: string) => string|null|undefined} [parentOf]
  * @param {{ kind: string, category: string|null, date: string, amount: number, currency: string }[]} [dues]
+ * @param {Span|null} [month]
  */
-export function reserved(statuses, cur, parentOf = () => null, dues = []) {
+export function reserved(statuses, cur, parentOf = () => null, dues = [], month = null) {
   const mine = statuses.filter(st => st.budget.currency === cur);
-  // ce qui est promis dans chaque budget ; chaque échéance compte une fois dans le total
-  /** @type {Map<BudgetStatus, number>} */
-  const prom = new Map();
+  // chaque échéance compte une fois dans le total
   let promised = 0;
-  for (const d of dues) {
-    if (d.currency !== cur) continue;
-    promised += d.amount;
-    if (d.kind !== 'expense' || !d.category) continue;
-    for (const st of mine) {
-      const c = st.budget.category;
-      if ((d.category === c || parentOf(d.category) === c) && st.window.start <= d.date && d.date <= st.window.end) prom.set(st, (prom.get(st) || 0) + d.amount);
+  for (const d of dues) if (d.currency === cur) promised += d.amount;
+  // ce qui est promis dans un budget sur une période : les échéances de dépense de sa catégorie (de ses
+  // sous-catégories pour une principale) dont la date tombe dedans
+  const promIn = (/** @type {BudgetStatus} */ st) => (/** @type {Span} */ w) => {
+    const c = st.budget.category;
+    let n = 0;
+    for (const d of dues) {
+      if (d.currency === cur && d.kind === 'expense' && d.category && (d.category === c || parentOf(d.category) === c) && w.start <= d.date && d.date <= w.end) n += d.amount;
     }
-  }
+    return n;
+  };
+  // ce que chaque budget retient librement : le reste de sa période moins ce qui y est promis ; avec le mois de l'app
+  // (2026-12-01, avec l'utilisateur), seulement ce dont le mois a besoin (monthShare)
+  /** @type {Map<BudgetStatus, number>} */
+  const freeOf = new Map(mine.map(st => [st, month ? monthShare(st, month, promIn(st)) : Math.max(0, st.remaining - promIn(st)(st.window))]));
   // par famille (une principale et ses sous-catégories ; une catégorie seule est une famille d'une catégorie)
   /** @type {Map<string, BudgetStatus[]>} */
   const byFam = new Map();
@@ -193,7 +444,7 @@ export function reserved(statuses, cur, parentOf = () => null, dues = []) {
       const pack = group.filter(x => x.window.start <= end);
       /** @type {Map<string, number>} */
       const least = new Map();
-      for (const x of pack) least.set(x.budget.category, Math.min(least.get(x.budget.category) ?? Infinity, Math.max(0, x.remaining - (prom.get(x) || 0))));
+      for (const x of pack) least.set(x.budget.category, Math.min(least.get(x.budget.category) ?? Infinity, freeOf.get(x) || 0));
       const main = least.get(top);
       let subs = 0;
       for (const [id, v] of least) if (id !== top) subs += v;
@@ -210,26 +461,31 @@ export const available = (total, res) => total - res;
 /** Budgets dépassés. @param {BudgetStatus[]} statuses */
 export const overBudgets = statuses => statuses.filter(st => st.over);
 
-/** Même durée : deux budgets d'un mois, ou le même nombre de jours. @param {{ start: string, end: string }} a @param {{ start: string, end: string }} b */
-export function sameLength(a, b) {
-  const ma = isMonthly(a.start, a.end), mb = isMonthly(b.start, b.end);
-  return ma || mb ? ma && mb : daysBetween(a.start, a.end) === daysBetween(b.start, b.end);
+/**
+ * Même rythme (2026-12-01, avec l'utilisateur : une sous-catégorie a la même base que sa principale) : chaque mois et
+ * chaque mois ; chaque semaine et chaque semaine, sur les mêmes semaines ; personnalisé, les mêmes dates. Un ancien
+ * budget sans rythme (30 jours…) n'en a aucun.
+ * @param {{ start: string, end: string, period?: Period }} a @param {{ start: string, end: string, period?: Period }} b
+ */
+export function sameRhythm(a, b) {
+  if (!a.period || a.period !== b.period) return false;
+  if (a.period === 'week') return Math.abs(daysBetween(a.start, b.start)) % 7 === 0;
+  if (a.period === 'custom') return a.start === b.start && a.end === b.end;
+  return true;
 }
 
-/**
- * Deux budgets d'une même catégorie sont-ils en double à partir d'aujourd'hui : même durée et périodes qui se
- * recouvrent ? Plusieurs budgets par catégorie sont permis (revu le 2026-11-10 : 50 000 F ce mois et 100 000 F sur
- * 3 mois), pas deux de même durée en même temps. Un budget qui se répète couvre tout depuis son début ; un budget fini
- * ne gêne personne.
- * @param {{ start: string, end: string, repeat: boolean }} a @param {{ start: string, end: string, repeat: boolean }} b @param {string} today
- */
-export function overlaps(a, b, today) {
-  return sameLength(a, b) && meet(a, b, today);
+/** Le rythme dit dans une phrase : « chaque mois », « chaque semaine », « du 1 au 30 nov ». @param {{ start: string, end: string, period?: Period }} b */
+export function rhythmWords(b) {
+  if (b.period === 'month') return 'chaque mois';
+  if (b.period === 'week') return 'chaque semaine';
+  if (b.period === 'custom') return b.start.slice(0, 7) === b.end.slice(0, 7) ? `du ${Number(b.start.slice(8))} au ${shortDate(b.end)}` : `du ${shortDate(b.start)} au ${shortDate(b.end)}`;
+  return `sur ${daysBetween(b.start, b.end) + 1} jours`;
 }
 
 /**
  * Deux budgets couvrent-ils un même jour à partir d'aujourd'hui (quelle que soit leur durée) ? Un budget qui se répète
- * couvre tout depuis son début. @param {{ start: string, end: string, repeat: boolean }} a
+ * couvre tout depuis son début ; un budget fini ne gêne personne. Un seul budget à la fois par catégorie (2026-12-01, avec
+ * l'utilisateur) : c'est la règle des commandes. @param {{ start: string, end: string, repeat: boolean }} a
  * @param {{ start: string, end: string, repeat: boolean }} b @param {string} today
  */
 export function meet(a, b, today) {
@@ -245,24 +501,35 @@ export const lengthOf = b => daysBetween(b.start, b.end) + 1;
 
 /**
  * Ligne de la projection → budget résolu, ou null (ancien budget global : il n'y a plus de « budget principal »).
- * @param {Row} r @param {number} monthStart
+ * Lecture des budgets déjà enregistrés (2026-12-01, avec l'utilisateur ; rien n'est réécrit) : sans rythme enregistré,
+ * il se lit de ses dates (periodOfDates) — qui se répète sur un mois, chaque mois ; sur 7 jours, chaque semaine ; qui ne
+ * se répète pas, personnalisé ; un ancien budget mensuel (`budget.set`), chaque mois depuis son mois. Chaque mois : ses
+ * dates sont relues en mois de l'app selon le début du mois réglé (monthStart).
+ * @param {Row} r @param {number|string} monthStart
  * @returns {Budget|null}
  */
 export function budgetOfRow(r, monthStart) {
   if (r.start_on) {
-    return { id: r.id, category: r.account_id, amount: r.amount, currency: r.currency, start: r.start_on, end: r.end_on, repeat: !!r.repeats, legacy: false, from: r.from_id ?? null };
+    const repeat = !!r.repeats;
+    const period = r.period ?? periodOfDates({ start: r.start_on, end: r.end_on, repeat });
+    const cut = r.cut ?? null;
+    const { start, end } = period === 'month' ? monthBounds(r.start_on, r.end_on, repeat, cut, monthStart) : { start: r.start_on, end: r.end_on };
+    return { id: r.id, category: r.account_id, amount: r.amount, currency: r.currency, start, end, repeat, legacy: false, from: r.from_id ?? null,
+      period, amounts: r.amounts ? JSON.parse(r.amounts) : null, monthStart, startOn: r.start_on, endOn: r.end_on, cut, deletedOn: r.deleted_on ?? null };
   }
   if (!r.account_id) return null;
   const w = budgetMonth(r.valid_from, monthStart);
-  return { id: r.id, category: r.account_id, amount: r.amount, currency: r.currency, start: w.start, end: w.end, repeat: true, legacy: true };
+  return { id: r.id, category: r.account_id, amount: r.amount, currency: r.currency, start: w.start, end: w.end, repeat: true, legacy: true,
+    period: 'month', amounts: null, monthStart, startOn: null, endOn: null, cut: null, deletedOn: null };
 }
 
 /**
- * Budgets (résolus) dont la catégorie existe encore, dans l'ordre choisi des catégories (D13), puis par début.
- * @param {State} s
+ * Budgets (résolus) dont la catégorie existe encore, dans l'ordre choisi des catégories (D13), puis par début. Un budget
+ * supprimé (2026-12-01, avec l'utilisateur) ne compte plus nulle part : absent, sauf withDeleted (l'historique seul).
+ * @param {State} s @param {boolean} [withDeleted]
  * @returns {Budget[]}
  */
-export function budgetsOf(s) {
+export function budgetsOf(s, withDeleted = false) {
   const ms = settingsOf(s).monthStart;
   const order = expenseOrder(s);
   const rank = new Map(order.map((id, i) => [id, i]));
@@ -271,7 +538,7 @@ export function budgetsOf(s) {
   for (const r of s.budgets.values()) {
     const b = budgetOfRow(r, ms);
     const c = b && s.accounts.get(b.category);
-    if (b && c && c.kind === 'expense' && !c.deleted_at) out.push(b);
+    if (b && c && c.kind === 'expense' && !c.deleted_at && (withDeleted || !b.deletedOn)) out.push(b);
   }
   return out.sort((a, b) => (rank.get(a.category) ?? order.length) - (rank.get(b.category) ?? order.length)
     || (a.start < b.start ? -1 : a.start > b.start ? 1 : 0) || (a.id < b.id ? -1 : 1));
@@ -279,8 +546,10 @@ export function budgetsOf(s) {
 
 /**
  * Budgets terminés (D11, revu le 2026-11-10) : finis, qui ne se répètent pas, les plus récents d'abord, avec ce qu'ils
- * ont dépensé et s'ils ont déjà été reconduits.
+ * ont dépensé et s'ils ont déjà été reconduits. Un budget « chaque mois » ou « chaque semaine » arrêté (2026-12-01, avec
+ * l'utilisateur) : sa dernière période (ce qu'elle a dépensé, son montant d'alors : celui de son début, comme l'historique).
  * @param {State} s @param {string} today @param {number} [max]
+ * @returns {{ budget: Budget, window: Span, amount: number, spent: number, reconducted: boolean }[]}
  */
 export function finishedBudgets(s, today, max = 12) {
   const all = budgetsOf(s);
@@ -288,7 +557,10 @@ export function finishedBudgets(s, today, max = 12) {
   const next = new Set(all.map(b => b.from).filter(Boolean));
   return all.filter(b => !b.repeat && !b.legacy && b.end < today)
     .sort((a, b) => (a.end < b.end ? 1 : a.end > b.end ? -1 : 0)).slice(0, max)
-    .map(b => ({ budget: b, spent: spentIn(spends, b, b), reconducted: next.has(b.id) }));
+    .map(b => {
+      const w = /** @type {Span} */ (currentWindow(b, b.end));
+      return { budget: b, window: w, amount: startAmount(b, w), spent: spentIn(spends, b, w), reconducted: next.has(b.id) };
+    });
 }
 
 /**
@@ -371,6 +643,46 @@ export function countedTotal(s, cur) {
 export const parentOfIn = s => (/** @type {string} */ id) => s.accounts.get(id)?.parent_id || null;
 
 /**
+ * Les rentrées attendues d'ici la fin du mois de budget (2026-12-01, avec l'utilisateur) : les rentrées programmées vers
+ * l'argent courant, pas encore là, d'aujourd'hui à la fin du mois (une en retard ne compte pas : rien n'est confirmé ;
+ * celles du mois d'après non plus). La Marge les ajoute (elle se lit jusqu'à la fin du mois, comme les habitudes estimées).
+ * @param {State} s @param {string} today @param {string} cur
+ */
+export function incomingOf(s, today, cur) {
+  const month = budgetMonth(today, settingsOf(s).monthStart);
+  const incomes = duesOf(s, today, month.end).filter(d => d.kind === 'income' && !d.paused && d.date >= today && d.currency === cur
+    && isCurrent(s.accounts.get(d.wallet)));
+  return { incomes, amount: incomes.reduce((n, d) => n + d.amount, 0) };
+}
+
+/**
+ * En attendant une rentrée (2026-12-01, avec l'utilisateur : le 1er du mois, avant le salaire du 2, Disponible criait en
+ * rouge alors que tout allait bien). Seulement quand Disponible est sous zéro : les rentrées programmées vers l'argent
+ * courant, pas encore là, attendues d'aujourd'hui à la fin du mois de budget (une rentrée en retard ne compte pas : rien
+ * n'est confirmé ; celle du mois d'après non plus). null sans elles, ou si même avec elles Disponible reste sous zéro
+ * (le rouge reste). holds : l'argent courant tient-il jusqu'à la première d'entre elles ? Ce qui est à payer avant elle
+ * (échéances) et ce que tu dépenses d'habitude entre aujourd'hui et ce jour-là (la valeur du milieu des 3 mêmes fenêtres
+ * des mois d'avant, sans les opérations programmées, déjà comptées) ne doivent pas dépasser l'argent courant.
+ * @param {State} s @param {string} today @param {ReturnType<typeof budgetReport>} r
+ * @returns {{ incomes: import('./dues.js').Due[], amount: number, date: string, holds: boolean, need: number }|null}
+ */
+export function waitingFor(s, today, r) {
+  if (r.available >= 0) return null;
+  const { incomes, amount } = incomingOf(s, today, r.cur);
+  if (!incomes.length || r.available + amount < 0) return null;
+  const date = incomes[0].date;
+  const before = r.dues.filter(d => d.date < date).reduce((n, d) => n + d.amount, 0);
+  // d'habitude entre aujourd'hui et ce jour-là : les mêmes jours des 3 mois d'avant, hors opérations programmées
+  const spends = spendsOf(s).filter(x => x.cur === r.cur && !s.entries.get(x.id)?.schedule_id);
+  const usual = typical([1, 2, 3].map(k => {
+    const a = addMonthsClamped(today, -k), b = addMonthsClamped(date, -k);
+    return spends.reduce((n, x) => (x.date >= a && x.date < b ? n + x.amount : n), 0);
+  }));
+  const need = before + usual;
+  return { incomes, amount, date, holds: r.total >= need, need };
+}
+
+/**
  * Tout ce que montrent l'écran Budget et l'accueil, à une date : budgets en cours, réservé, total des portefeuilles
  * comptés (« X restent dans tes budgets, sur Y au total »), Disponible, dépassés (monnaie principale pour les totaux).
  * Échéances (D18) : dues, celles à payer jusqu'à la fin du mois de budget (retards compris) qui font sortir de l'argent
@@ -385,8 +697,9 @@ export function budgetReport(s, today) {
   const month = budgetMonth(today, st.monthStart);
   const dues = duesOf(s, today, month.end).filter(d => d.currency === cur && drawsCurrent(s, d));
   // un budget qui commence après ce mois ne retient rien encore (2026-11-13) : il se paiera avec l'argent de ses mois,
-  // comme une échéance ne compte que jusqu'à la fin du mois ; il reste dans la liste (« à partir du … »)
-  const res = reserved(list.filter(x => x.window.start <= month.end), cur, parentOfIn(s), dues);
+  // comme une échéance ne compte que jusqu'à la fin du mois ; il reste dans la liste (« à partir du … »). Les autres ne
+  // retiennent que ce dont le mois a besoin (2026-12-01, avec l'utilisateur : monthShare)
+  const res = reserved(list.filter(x => x.window.start <= month.end), cur, parentOfIn(s), dues, month);
   const total = countedTotal(s, cur);
   const toPay = dues.reduce((n, d) => n + d.amount, 0);
   return { cur, list, reserved: res, total, available: available(total, res), over: overBudgets(list), dues, toPay, inBudgets: res - toPay };
@@ -543,7 +856,20 @@ const journalStart = (spends, cur) => spends.reduce((d, x) => (x.cur === cur && 
 export function budgetPace(st, spends, today, since, skip = null) {
   const b = st.budget;
   if (st.window.start > today) return null;
-  return paceOf({ spends, match: x => inFamily(x, b.category), cur: b.currency, today, current: st.window, previous: previousPeriods(st.window), since, skip });
+  // chaque mois (2026-12-01, avec l'utilisateur) : les mois de l'app d'avant, selon le début du mois réglé
+  const previous = b.period === 'month' ? previousMonths(st.window, b.monthStart ?? 1) : previousPeriods(st.window);
+  return paceOf({ spends, match: x => inFamily(x, b.category), cur: b.currency, today, current: st.window, previous, since, skip });
+}
+
+/**
+ * Les n mois de l'app juste avant un mois, le plus récent d'abord (selon le début du mois réglé).
+ * @param {Span} month @param {number|string} monthStart @param {number} [n]
+ * @returns {{ start: string, end: string, days: number }[]}
+ */
+export function previousMonths(month, monthStart, n = 3) {
+  const out = [];
+  for (let m = budgetMonth(shiftDay(month.start, -1), monthStart); out.length < n; m = budgetMonth(shiftDay(m.start, -1), monthStart)) out.push({ ...m, days: daysBetween(m.start, m.end) + 1 });
+  return out;
 }
 
 /**
@@ -562,7 +888,7 @@ export function budgetView(s, today) {
   const since = journalStart(spends, cur);
   const skip = reservedOf(s);
   const board = categoryBoard(s, today);
-  const used = (/** @type {{ main: BudgetStatus }} */ r) => r.main.spent / r.main.budget.amount;
+  const used = (/** @type {{ main: BudgetStatus }} */ r) => r.main.spent / r.main.amount;
   const rows = board.flatMap(x => {
     const main = x.main;
     if (!main) return [];
@@ -570,9 +896,7 @@ export function budgetView(s, today) {
     return [{ id: x.id, x, main, pace, over: main.over, bad: main.over || pace?.verdict === 'above' }];
   }).sort((p, q) => used(q) - used(p));
   const month = budgetMonth(today, st.monthStart);
-  /** @type {{ start: string, end: string, days: number }[]} */
-  const previous = [];
-  for (let m = budgetMonth(shiftDay(month.start, -1), st.monthStart); previous.length < 3; m = budgetMonth(shiftDay(m.start, -1), st.monthStart)) previous.push({ ...m, days: daysBetween(m.start, m.end) + 1 });
+  const previous = previousMonths(month, st.monthStart);
   const need = upStepOf(cur);
   const watch = [];
   for (const x of board) {
@@ -594,7 +918,7 @@ export function budgetView(s, today) {
  * @returns {({ kind: 'budget' } & ReturnType<typeof budgetView>['rows'][number] | { kind: 'watch' } & ReturnType<typeof budgetView>['watch'][number])[]}
  */
 export function planRows(v, max) {
-  const ratio = (/** @type {ReturnType<typeof budgetView>['rows'][number]} */ r) => (r.over ? 1e9 + r.main.spent / r.main.budget.amount : r.pace && r.pace.usual > 0 ? r.pace.diff / r.pace.usual : 1e6);
+  const ratio = (/** @type {ReturnType<typeof budgetView>['rows'][number]} */ r) => (r.over ? 1e9 + r.main.spent / r.main.amount : r.pace && r.pace.usual > 0 ? r.pace.diff / r.pace.usual : 1e6);
   const bad = v.rows.filter(r => r.bad).sort((p, q) => ratio(q) - ratio(p));
   const list = [
     ...bad.map(r => ({ kind: /** @type {const} */ ('budget'), ...r })),
@@ -605,22 +929,54 @@ export function planRows(v, max) {
 }
 
 /**
- * Budgets de sous-catégories plus gros que celui de leur principale (2026-11-11 : on prévient, on ne refuse pas). Pour
- * chaque budget en cours d'une principale, la somme des budgets en cours de ses sous-catégories de même durée qui
- * couvrent un même jour (des durées différentes ne se comparent pas). La première principale concernée par cette
- * catégorie (elle-même ou sa principale), ou null.
+ * Budgets de sous-catégories plus gros que celui de leur principale (2026-11-11 : on prévenait). Depuis le 2026-12-01
+ * (avec l'utilisateur), les commandes le refusent ; il ne reste que des budgets d'avant. Pour chaque budget en cours d'une
+ * principale, la somme des budgets en cours de ses sous-catégories de même rythme qui couvrent un même jour (montants de
+ * la période en cours). La première principale concernée par cette catégorie (elle-même ou sa principale), ou null.
  * @param {State} s @param {string} today @param {string} categoryId
- * @returns {{ main: Budget, subs: number }|null}
+ * @returns {{ main: Budget, subs: number, amount: number }|null}
  */
 export function subsOver(s, today, categoryId) {
   const top = s.accounts.get(categoryId)?.parent_id || categoryId;
   const all = budgetsOf(s).filter(b => currentWindow(b, today));
+  const now = (/** @type {Budget} */ b) => periodAmount(b, /** @type {Span} */ (currentWindow(b, today)));
   for (const m of all.filter(b => b.category === top)) {
-    const subs = all.filter(b => b.category !== top && s.accounts.get(b.category)?.parent_id === top && b.currency === m.currency && sameLength(b, m) && meet(b, m, today))
-      .reduce((n, b) => n + b.amount, 0);
-    if (subs > m.amount) return { main: m, subs };
+    const subs = all.filter(b => b.category !== top && s.accounts.get(b.category)?.parent_id === top && b.currency === m.currency && sameRhythm(b, m) && meet(b, m, today))
+      .reduce((n, b) => n + now(b), 0);
+    if (subs > now(m)) return { main: m, subs, amount: now(m) };
   }
   return null;
+}
+
+/**
+ * Les budgets d'une catégorie pas encore finis à une date (en cours ou à venir).
+ * @param {Budget[]} all @param {string} category @param {string} today
+ */
+export const liveBudgets = (all, category, today) => all.filter(b => b.category === category && (b.repeat || b.end >= today));
+
+/**
+ * Le rythme imposé à un nouveau budget de cette catégorie (2026-12-01, avec l'utilisateur : une principale et ses
+ * sous-catégories ont la même base), ou null : une sous-catégorie prend celui du budget de sa principale ; une principale,
+ * celui des budgets de ses sous-catégories (mixed : ils n'ont pas tous le même, refusé). start, end : ses dates
+ * (chaque semaine : le début de la semaine en cours ; personnalisé : les mêmes dates). except : le budget qu'on modifie.
+ * @param {State} s @param {string} categoryId @param {string} today @param {string|null} [except]
+ * @returns {{ by: 'parent'|'subs', name: string, period: Period, start: string, end: string, mixed: boolean }|null}
+ */
+export function rhythmRule(s, categoryId, today, except = null) {
+  const c = s.accounts.get(categoryId);
+  if (!c) return null;
+  const all = budgetsOf(s).filter(b => b.id !== except);
+  const at = (/** @type {Budget} */ b) => {
+    const w = currentWindow(b, today) || { start: b.start, end: b.end };
+    return { period: b.period ?? null, start: b.period === 'custom' ? b.start : w.start, end: b.period === 'custom' ? b.end : w.end };
+  };
+  if (c.parent_id) {
+    const p = liveBudgets(all, c.parent_id, today)[0];
+    return p ? { by: 'parent', name: s.accounts.get(c.parent_id)?.name || '', ...at(p), mixed: false } : null;
+  }
+  const kids = all.filter(b => s.accounts.get(b.category)?.parent_id === c.id && (b.repeat || b.end >= today));
+  if (!kids.length) return null;
+  return { by: 'subs', name: c.name, ...at(kids[0]), mixed: kids.some(b => !sameRhythm(b, kids[0])) };
 }
 
 /**
@@ -647,7 +1003,8 @@ export function spendImpact(s, today, { categoryId, accountId, amount, date, exc
     const { b, w } = mine;
     const spent = spentIn(spends, b, w) + amount;
     const bname = /** @type {Row} */ (s.accounts.get(b.category))?.name || name;
-    return { kind: 'budget', ratio: Math.min(1, spent / b.amount), over: spent > b.amount, by: Math.max(0, spent - b.amount), name: bname };
+    const total = periodAmount(b, w);
+    return { kind: 'budget', ratio: Math.min(1, spent / total), over: spent > total, by: Math.max(0, spent - total), name: bname };
   }
   const st = settingsOf(s);
   const month = budgetMonth(today, st.monthStart);

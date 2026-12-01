@@ -358,16 +358,21 @@ const HANDLERS = {
   'budget.cleared': (s, { data }) => del(s, 'budgets', data.id),
   // D11 revu : un budget = une catégorie de dépenses, un montant, un début et une fin (comprises), qui peut se répéter.
   // Les contrôles qui dépendent du jour (fin à venir, un seul budget en cours par catégorie) sont ceux de la commande.
+  // period (2026-12-01, avec l'utilisateur) : son rythme, absent des anciens journaux (lu de ses dates, budgets.js).
   'budget.created': (s, { data }) => {
-    if (s.budgets.has(data.id)) throw new ProjectionError(`Le budget ${data.id} existe déjà`);
+    // un identifiant d'un budget supprimé peut revenir (avant le 2026-12-01, la ligne supprimée partait : un ancien
+    // journal qui l'aurait repris se rejoue comme avant)
+    if (s.budgets.has(data.id) && !s.budgets.get(data.id)?.deleted_on) throw new ProjectionError(`Le budget ${data.id} existe déjà`);
     // from : le budget d'avant, reconduit (D11)
     if (data.from != null && !s.budgets.has(data.from)) throw new ProjectionError(`Budget ${data.from} introuvable (reconduit)`);
-    putBudget(s, data, data.from ?? null);
+    putBudget(s, data, data.from ?? null, null);
   },
+  // since (2026-12-01, avec l'utilisateur) : le début de la période en cours quand le montant change ; l'ancien montant
+  // reste celui des périodes d'avant (amounts)
   'budget.updated': (s, { data }) => {
     const old = s.budgets.get(data.id);
-    if (!old) throw new ProjectionError(`Budget ${data.id} introuvable`);
-    putBudget(s, data, old.from_id ?? null);
+    if (!old || old.deleted_on) throw new ProjectionError(`Budget ${data.id} introuvable`);
+    putBudget(s, data, old.from_id ?? null, old);
   },
   // D17 : réserves d'un portefeuille d'épargne. Les contrôles qui dépendent du jour ou du solde sont ceux de la commande.
   'reserve.created': (s, { data, at }) => {
@@ -432,9 +437,15 @@ const HANDLERS = {
       putReserve(s, { ...r, held: held || null });
     }
   },
-  'budget.deleted': (s, { data }) => {
-    if (!s.budgets.has(data.id)) throw new ProjectionError(`Budget ${data.id} introuvable`);
-    del(s, 'budgets', data.id);
+  // Supprimer = un arrêt immédiat, le passé reste (2026-12-01, avec l'utilisateur ; avant, la ligne partait avec tout son
+  // historique) : la ligne reste, marquée supprimée au jour on (les anciens événements, sans on : le jour de l'événement).
+  // Elle ne compte plus nulle part (budgetsOf) ; seul l'historique lit ses périodes finies avant ce jour (historyOf).
+  'budget.deleted': (s, { data, at }) => {
+    const old = s.budgets.get(data.id);
+    if (!old || old.deleted_on) throw new ProjectionError(`Budget ${data.id} introuvable`);
+    const on = data.on ?? at.slice(0, 10);
+    if (!DAY.test(on)) throw new ProjectionError(`Date de suppression du budget ${data.id} illisible`);
+    put(s, 'budgets', { ...old, deleted_on: on });
   },
   // D18 : opérations programmées (une échéance seule : every null). Les contrôles qui dépendent du jour, des soldes ou
   // des réserves sont ceux de la commande ; ici, la ligne doit se lire et ses comptes exister.
@@ -599,16 +610,31 @@ function putSchedule(s, r) {
   if (r.reserve_id != null && !s.reserves.has(r.reserve_id)) throw new ProjectionError(`${RES.One} ${r.reserve_id} introuvable pour ${DUE.the} ${r.id}`);
   put(s, 'schedules', r);
 }
-/** Ligne complète d'un budget à dates (création ou modification). @param {State} s @param {Row} data @param {string|null} from */
-function putBudget(s, data, from) {
+/**
+ * Ligne complète d'un budget à dates (création ou modification). old : la ligne d'avant (modification).
+ * L'histoire des montants (2026-12-01, avec l'utilisateur) : amounts garde, pour chaque changement, le montant en vigueur
+ * avant le début de la période où il a changé (since) ; un deuxième changement dans la même période garde le premier
+ * montant d'avant. Elle suit le budget tant que son rythme reste le même ; un autre rythme repart sans elle.
+ * @param {State} s @param {Row} data @param {string|null} from @param {Row|null} old
+ */
+function putBudget(s, data, from, old) {
   const c = s.accounts.get(data.category);
   if (!c || c.kind !== 'expense' || c.deleted_at) throw new ProjectionError(`Catégorie de dépenses ${data.category} introuvable pour le budget ${data.id}`);
   if (!Number.isSafeInteger(data.amount) || data.amount <= 0) throw new ProjectionError('Budget non entier');
   if (!DAY.test(data.start) || !DAY.test(data.end) || data.start > data.end) throw new ProjectionError(`Dates du budget ${data.id} illisibles`);
   if (typeof data.currency !== 'string' || !data.currency) throw new ProjectionError(`Devise du budget ${data.id} illisible`);
+  const period = data.period ?? null;
+  if (data.since != null && !DAY.test(data.since)) throw new ProjectionError(`Date du changement du budget ${data.id} illisible`);
+  // cut (2026-12-01, avec l'utilisateur) : les bornes exactes d'un budget coupé en cours de période (budgets.js)
+  const cut = data.cut ?? null;
+  if (![null, 'start', 'end', 'both'].includes(cut)) throw new ProjectionError(`Bornes du budget ${data.id} illisibles`);
+  /** @type {Record<string, number>} */
+  const amounts = old && old.period != null && old.period === period && old.amounts ? JSON.parse(old.amounts) : {};
+  if (old && data.since != null && data.since > data.start && old.amount !== data.amount && !(data.since in amounts)) amounts[data.since] = old.amount;
   put(s, 'budgets', {
     id: data.id, account_id: data.category, amount: data.amount, currency: data.currency, valid_from: data.start,
     start_on: data.start, end_on: data.end, repeats: data.repeat ? 1 : 0, from_id: from,
+    period, amounts: Object.keys(amounts).length ? canonical(amounts) : null, cut, deleted_on: null,
   });
 }
 
@@ -655,6 +681,9 @@ export function stateRows(s) {
  */
 export function stateHash(s) {
   const rows = stateRows(s);
+  // les budgets supprimés (2026-12-01, avec l'utilisateur : la ligne reste pour l'historique) sont hors de l'empreinte :
+  // avant, la ligne partait ; un ancien journal qui en supprime un garde exactement la même empreinte
+  rows.budgets = rows.budgets.filter(r => r.deleted_on === null);
   // colonnes ajoutées après coup : omises quand elles sont NULL (empreintes des anciens journaux inchangées)
   for (const [t, cols] of Object.entries(LATE_COLUMNS)) {
     rows[/** @type {Table} */ (t)] = rows[/** @type {Table} */ (t)].map(r => {

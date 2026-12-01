@@ -28,14 +28,14 @@
 // la page de l'échéance.
 // Tout est une lecture (src/domain/budgets.js) ; posé sur le papier, sans cartes (D0).
 import {
-  settings, budgetReport, savingsAccounts,
+  settings, budgetReport, waitingFor, incoming, savingsAccounts,
   savingsReport, emergencyAccount, pref, categoryBoard, budgetView, dueItems, schedules,
 } from '../core/store.js';
 import { duesSectionHTML, wireDues } from './dues-ui.js';
 import { DUE, RES } from '../domain/words.js';
 import { openReserveSheet, coveredMonths, monthsPct, monthsLabel, reservesRing, openAsideMenu, resTone, savTone, gapText, numDate } from './reserves.js';
 import { today, money, esc, approx } from '../core/format.js';
-import { dayShort } from './due-page.js';
+import { dayShort, dueTitle } from './due-page.js';
 import { habitsLeft, planRows } from '../domain/budgets.js';
 import { icon } from '../core/icons.js';
 import { buzz, fitText, splitAmount, countUp, menuSheet, afterSheets, $, $$ } from '../core/ui.js';
@@ -181,12 +181,28 @@ function savingsSectionHTML(reports, savings) {
   return `${empty}${rows.length ? `<div class="group">${rows.filter((_, i) => shown[i]).map(x => savingsRowHTML(x)).join('')}</div>` : ''}${savingsActionsHTML(savings)}`;
 }
 
+/**
+ * En attendant une rentrée (2026-12-01, avec l'utilisateur) : la phrase sous Disponible quand il est sous zéro mais qu'une
+ * rentrée programmée du mois le remet au-dessus (waitingFor). Sans couleur si l'argent tient jusque-là, orange sinon
+ * (« d'ici là, il manquera sans doute X ») ; '' sans rentrée attendue (le rouge reste).
+ * @param {ReturnType<typeof waitingFor>} w
+ */
+export function waitingText(w) {
+  if (!w) return '';
+  // court (2026-12-01, avec l'utilisateur : la première phrase était trop longue) ; le montant est dans la liste des échéances
+  const what = w.incomes.length === 1 ? `${dueTitle(w.incomes[0])} attendu le ${dayShort(w.date)}` : `${w.incomes.length} rentrées attendues d’ici le ${dayShort(w.incomes[w.incomes.length - 1].date)}`;
+  return `${what}${w.holds ? '' : `, ${money(approx(w.need - budgetReport().total))} manquent d’ici là`}`;
+}
+/** La couleur de Disponible : rouge sous zéro, orange ou sans couleur en attendant une rentrée. @param {number} avail @param {ReturnType<typeof waitingFor>} w */
+export const availTone = (avail, w) => (avail >= 0 ? '' : !w ? 'neg' : w.holds ? '' : 'warn');
+
 export function render(app, ctx) {
   const st = settings();
   const main = st.currency;
   const t = today();
   const r = budgetReport();
   const avail = r.available;
+  const wait = waitingFor();
   // Épargne (D17) : les portefeuilles d'épargne actifs et leurs réserves
   const savings = savingsAccounts().filter(a => !a.archived);
   const reports = savingsReports(savings);
@@ -207,8 +223,9 @@ export function render(app, ctx) {
 
     <section class="hero b-hero">
       <div class="label">Disponible</div>
-      <div class="big${avail < 0 ? ' neg' : ''}">${splitAmount(Math.abs(avail), { key: 'budget-avail', neg: avail < 0 })}</div>
-      ${splitHTML(r, ahead)}
+      <div class="big${availTone(avail, wait) ? ` ${availTone(avail, wait)}` : ''}">${splitAmount(Math.abs(avail), { key: 'budget-avail', neg: avail < 0 })}</div>
+      ${wait ? `<p class="b-wait${wait.holds ? '' : ' warn'}">${esc(waitingText(wait))}</p>` : ''}
+      ${splitHTML(r, ahead, incoming().amount)}
     </section>
 
     ${duesSectionHTML(dues, { shown: duesShown, any: schedules().length > 0 })}
@@ -227,6 +244,8 @@ export function render(app, ctx) {
   wireCatRows(app, ctx);
   const all = $('[data-all]', app);
   if (all) all.onclick = () => { buzz(6); ctx.go('#/mois/categories'); };
+  const coming = $('[data-coming]', app);
+  if (coming) coming.onclick = () => { buzz(6); ctx.go('#/mois/echeances'); };
   const habits = $('[data-habits]', app);
   if (habits) habits.onclick = () => { buzz(6); ctx.go('#/mois/categories'); };
   wireSavings(app, ctx, savings);
@@ -245,17 +264,22 @@ export function render(app, ctx) {
  * soustraction sous la légende, Disponible − habitudes estimées = Marge.
  * @param {ReturnType<typeof budgetReport>} r
  */
-function splitHTML(r, ahead = 0) {
+function splitHTML(r, ahead = 0, coming = 0) {
   if (!r.list.length && !r.toPay && !ahead) return '';
   const free = Math.max(0, r.available);
   const sum = r.toPay + r.inBudgets + free || 1;
   const seg = (/** @type {number} */ v, /** @type {string} */ cls) => (v > 0 ? `<i class="${cls}" style="width:${(v / sum) * 100}%"></i>` : '');
   const key = (/** @type {string} */ cls, /** @type {string} */ text) => `<div class="b-key"><i class="${cls}"></i>${text}</div>`;
-  const margin = r.available - ahead;
+  // la Marge se lit jusqu'à la fin du mois : avec les rentrées attendues d'ici là (2026-12-01, avec l'utilisateur : le 1er,
+  // avant le salaire du 2, elle comptait les habitudes du mois entier sans l'argent qui arrive)
+  const margin = r.available + coming - ahead;
+  // plus de « sur X » (2026-12-01, avec l'utilisateur : avec les rentrées attendues, l'argent courant d'aujourd'hui n'en est
+  // plus la base ; la soustraction au-dessus dit d'où vient la Marge)
   const tail = ahead
     ? `${key('free', r.available > 0 ? `${money(r.available)} disponibles` : 'Rien de disponible')}
+      ${coming ? `<button type="button" class="b-calc" data-coming><span>Rentrées attendues${icon('caret-right')}</span><b>${money(coming, { sign: true })}</b></button>` : ''}
       <button type="button" class="b-calc" data-habits><span>Habitudes estimées${icon('caret-right')}</span><b>${money(-ahead)}</b></button>
-      <div class="b-marge"><span>Marge</span><b class="${margin < 0 ? 'loss' : 'gain'}">${margin > 0 ? '+' : ''}${money(margin)}</b><span class="of">sur ${money(r.total)}</span></div>`
+      <div class="b-marge"><span>Marge</span><b class="${margin < 0 ? 'loss' : 'gain'}">${margin > 0 ? '+' : ''}${money(margin)}</b></div>`
     : key('free', `${r.available > 0 ? `${money(r.available)} disponibles` : 'Rien de disponible'}, sur ${money(r.total)}`);
   return `<div class="b-split" aria-hidden="true">${seg(r.toPay, 'due')}${seg(r.inBudgets, 'bud')}${seg(free, 'free')}</div>
     <div class="b-keys">${r.toPay ? key('due', `${money(r.toPay)} ${DUE.ofMany} à payer`) : ''}${r.list.length ? key('bud', `${money(r.inBudgets)} dans tes budgets`) : ''}
