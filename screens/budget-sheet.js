@@ -15,7 +15,7 @@
 // budget seulement, jamais ses opérations ; ses périodes finies restent dans l'historique). Un refus du domaine (fin passée, chevauchement…)
 // s'affiche dans la feuille. Écrit par les commandes budget.create / budget.update / budget.stop / budget.delete (via le
 // magasin).
-import { settings, category, budgetById, createBudget, updateBudget, stopBudget, deleteBudget, subsOver, rhythmRule, savingsAccounts, savingsReport, categoryBoard } from '../core/store.js';
+import { settings, category, budgetById, budgetClash, createBudget, updateBudget, stopBudget, deleteBudget, subsOver, rhythmRule, savingsAccounts, savingsReport, categoryBoard } from '../core/store.js';
 import { remindLater, assigned } from '../core/assign.js';
 import { today, esc, shortDate, money, approx } from '../core/format.js';
 import { icon, catIcon } from '../core/icons.js';
@@ -68,14 +68,19 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     </div>
     <p class="hint bs-help" data-help hidden></p>
     <div data-pad></div>
+    <div data-clash></div>
     <div data-err></div>
     ${sheetActions('<button type="button" class="btn primary go" data-save><span class="lbl" data-savel></span></button>')}
-    ${b ? '<button type="button" class="link bs-del" data-del>Supprimer ce budget</button>' : ''}
+    ${b ? '<button type="button" class="link bs-del" data-del>Supprimer ce budget</button>' : '<button type="button" class="link bs-del" data-after hidden></button>'}
   </div>`, { label: 'Budget' });
   const el = s.el;
   const exprEl = $('[data-expr]', el), save = $('[data-save]', el), errEl = $('[data-err]', el);
   // le début : fixé en modifiant (sauf en passant à « Personnalisé »), et quand le rythme est imposé
   // un autre rythme : le nouveau budget commence ce jour-là (null : il change sur place)
+  // un autre budget de la catégorie en même temps (2026-12-09, avec l'utilisateur : dit dès le choix ; deux actions, pas
+  // trois — le bouton principal remplace l'actuel, le lien commence après lui)
+  /** @type {ReturnType<typeof budgetClash>} */
+  let clash = null;
   const switching = () => (b && f.period && f.period !== b.period ? switchDay(b, t) : null);
   const startFixed = () => (!!b && (f.period === b.period || !!switching())) || (!!rule && !rule.mixed && !!rule.period);
   /** Le rythme imposé de la catégorie choisie : les gélules et les dates suivent. */
@@ -111,13 +116,17 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     if (startFixed()) $('[data-start]', el).setAttribute('aria-disabled', 'true'); else $('[data-start]', el).removeAttribute('aria-disabled');
     if (frozen) $('[data-end]', el).setAttribute('aria-disabled', 'true'); else $('[data-end]', el).removeAttribute('aria-disabled');
     const lack = !f.category ? 'Choisis une catégorie' : !f.period ? 'Choisis un rythme' : !f.amount ? 'Indique un montant' : '';
+    clash = !b && f.category && f.period ? budgetClash(data()) : null;
+    $('[data-clash]', el).innerHTML = clash ? noticeHTML(esc(clash.msg), { tone: 'info' }) : '';
+    const afterEl = /** @type {HTMLButtonElement|null} */ ($('[data-after]', el));
+    if (afterEl) { afterEl.hidden = !clash; afterEl.textContent = clash ? `Commencer après, le ${shortDate(clash.after)}` : ''; }
     // un budget arrêté finit à sa dernière période ; sinon le rythme ou la fin
     const stopped = !!b && !b.repeat && f.period === b.period && f.period !== 'custom';
     const from = switching();
     const tail = !f.amount ? '' : f.period === 'custom' || stopped ? `${from && from !== t ? ` du ${shortDate(from)}` : ''} jusqu’au ${shortDate(stopped && b ? b.end : f.end)}`
       : `${f.period === 'week' ? ' chaque semaine' : ' chaque mois'}${from && from !== t ? ` à partir du ${shortDate(from)}` : ''}`;
     $('[data-savel]', el).innerHTML = lack ? esc(lack)
-      : `${icon('check')}<span class="go-t">${b ? 'Enregistrer' : 'Créer'} · ${money(f.amount, { cur })}</span><span class="go-c">${esc(tail)}</span>`;
+      : `${icon('check')}<span class="go-t">${b ? 'Enregistrer' : clash ? 'Remplacer' : 'Créer'} · ${money(f.amount, { cur })}</span><span class="go-c">${esc(tail)}</span>`;
     save.disabled = !!lack; save.classList.toggle('need', !!lack);
   };
   const clearErr = () => { errEl.innerHTML = ''; };
@@ -134,28 +143,25 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
   /** @param {string} msg @param {string} [code] @param {any} [detail] */
   const showErr = (msg, code, detail) => {
     buzz(14);
-    // un autre budget en même temps (un seul à la fois, 2026-12-01) : pas un refus, un choix — le remplacer, ou commencer après lui
-    if (code === 'partial' && detail) {
-      const after = detail.after || shiftDay(detail.end, 1);
-      errEl.innerHTML = `${noticeHTML(esc(msg), { tone: 'info' })}<div class="bs-choice">
-        <button type="button" class="btn secondary" data-replace>Remplacer l’actuel</button>
-        <button type="button" class="btn secondary" data-after>Commencer après, le ${esc(shortDate(after))}</button></div>`;
-      $('[data-replace]', errEl).onclick = async () => {
-        // l'actuel est coupé la veille (2026-12-01, avec l'utilisateur : son passé reste à lui), le nouveau commence aujourd'hui
-        if (!(await createBudget({ ...data(), ...(f.period === 'custom' ? { start: t } : {}), replace: detail.id, ...(prev ? { from: prev.id } : {}) }, { onError: showErr }))) return;
-        assigned(); buzz(12); s.close(); toast('Budget remplacé');
-      };
-      // le même budget, après lui : un budget qui se répète s'arrête d'abord à la fin de sa période en cours ;
-      // personnalisé, il garde sa durée (60 000 F sur 80 jours reste 60 000 F sur 80 jours)
-      $('[data-after]', errEl).onclick = async () => {
-        if (f.period === 'custom') { const days = Math.round((Date.parse(f.end) - Date.parse(f.start)) / 864e5); f.end = shiftDay(after, days); }
-        f.start = f.period === 'month' ? budgetMonth(after, st.monthStart).start : after;
-        if (!(await createBudget(prev ? { ...data(), start: after, from: prev.id } : { ...data(), start: after }, { onError: showErr, stop: detail.repeat ? detail.id : null }))) { paint(); return; }
-        assigned(); buzz(12); s.close(); toast(`Budget créé, à partir du ${shortDate(after)}`);
-      };
-      return;
-    }
+    // un autre budget en même temps (un seul à la fois, 2026-12-01) : pas un refus, un choix — la feuille le dit déjà
+    // (clash, 2026-12-09) ; si le domaine le découvre quand même, on le montre de la même façon
+    if (code === 'partial' && detail) { clash = { msg, ...detail }; paint(); return; }
     errEl.innerHTML = noticeHTML(esc(msg));
+  };
+  /** Remplacer l'actuel : il est coupé la veille (2026-12-01, avec l'utilisateur : son passé reste à lui), le nouveau commence aujourd'hui. @param {any} c */
+  const doReplace = async c => {
+    if (!(await createBudget({ ...data(), ...(f.period === 'custom' ? { start: t } : {}), replace: c.id, ...(prev ? { from: prev.id } : {}) }, { onError: showErr }))) return false;
+    assigned(); buzz(12); s.close(); toast('Budget remplacé');
+    return true;
+  };
+  /** Commencer après lui : un budget qui se répète s'arrête d'abord à la fin de sa période en cours ; personnalisé, le
+   * nouveau garde sa durée (60 000 F sur 80 jours reste 60 000 F sur 80 jours). @param {any} c */
+  const doAfter = async c => {
+    const after = c.after || shiftDay(c.end, 1);
+    if (f.period === 'custom') { const days = Math.round((Date.parse(f.end) - Date.parse(f.start)) / 864e5); f.end = shiftDay(after, days); }
+    f.start = f.period === 'month' ? budgetMonth(after, st.monthStart).start : after;
+    if (!(await createBudget(prev ? { ...data(), start: after, from: prev.id } : { ...data(), start: after }, { onError: showErr, stop: c.repeat ? c.id : null }))) { paint(); return; }
+    assigned(); buzz(12); s.close(); toast(`Budget créé, à partir du ${shortDate(after)}`);
   };
   const pad = keypad($('[data-pad]', el), {
     initial: f.amount, cur, onEnter: () => save.click(),
@@ -213,6 +219,14 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
   };
 
   let saving = false;
+  const afterBtn = $('[data-after]', el);
+  if (afterBtn) afterBtn.onclick = async () => {
+    if (saving || !clash) return;
+    if (pad.hasOp()) f.amount = pad.resolve();
+    if (!f.amount) return showErr('Indique un montant.');
+    buzz(8);
+    saving = true; await doAfter(clash); saving = false;
+  };
   save.onclick = async () => {
     if (saving) return;
     if (pad.hasOp()) f.amount = pad.resolve();
@@ -221,6 +235,7 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     if (!f.amount) return showErr('Indique un montant.');
     if (b && Object.keys(f).every(k => /** @type {any} */ (f)[k] === /** @type {any} */ (initial)[k])) { s.close(); return; }
     saving = true;
+    if (!b && clash) { await doReplace(clash); saving = false; return; }
     // modifier : la catégorie ne change pas, ni le début sans changer de rythme (le domaine le refuserait)
     const ok = b ? await updateBudget(b.id, changes(), { onError: showErr })
       : await createBudget(prev ? { ...data(), from: prev.id } : data(), { onError: showErr });

@@ -772,8 +772,9 @@ export function categoryBoard(s, today) {
     if (id === UNTRACKED.expense) continue;
     const a = /** @type {Row} */ (s.accounts.get(id));
     // le plus court d'abord : c'est lui qui a un problème le premier (il ne dépasse jamais le plus long)
+    // un budget en cours avant celui qui prend sa suite (2026-12-09 : « Commencer après » ne doit pas montrer le suivant)
     const budgets = list.filter(x => x.budget.category === id)
-      .sort((p, q) => lengthOf(p.window) - lengthOf(q.window) || (p.window.end < q.window.end ? -1 : p.window.end > q.window.end ? 1 : 0));
+      .sort((p, q) => Number(p.window.start > today) - Number(q.window.start > today) || lengthOf(p.window) - lengthOf(q.window) || (p.window.end < q.window.end ? -1 : p.window.end > q.window.end ? 1 : 0));
     if (a.archived_at && !budgets.length) continue;
     const spent = spentIn(spends, { category: id, currency: cur }, month);
     // d'habitude : la médiane des mois couverts (les plus récents d'abord), un mois sans dépense compte pour 0
@@ -907,6 +908,36 @@ export function budgetView(s, today) {
   }
   watch.sort((p, q) => q.pace.diff - p.pace.diff);
   return { month, rows, watch };
+}
+
+/**
+ * Les habitudes (2026-12-09, avec l'utilisateur : leur page, celle qu'ouvre « Habitudes estimées › » de Plan) : les
+ * catégories sans budget ni échéance (covered) où l'on dépense chaque mois (own.habit : 2 des 3 mois d'avant). Pour
+ * chacune : usual, d'habitude par mois (la médiane, own.average) ; spent, déjà dépensé ce mois-ci ; left, ce qui ira
+ * sans doute encore (usual − spent, jamais moins de 0 : leur somme est le total de Plan, habitsLeft) ; pace, le repère au
+ * même stade du mois ; above, au-dessus de d'habitude à ce stade (même seuil que « à surveiller » : plus de 10 % et au
+ * moins le pas d'une proposition). Celles au-dessus d'abord (du plus gros écart au plus petit), puis les plus grosses.
+ * @param {State} s @param {string} today
+ */
+export function habitView(s, today) {
+  const st = settingsOf(s), cur = st.currency;
+  const spends = spendsOf(s);
+  const since = journalStart(spends, cur);
+  const skip = reservedOf(s);
+  const board = categoryBoard(s, today);
+  const month = budgetMonth(today, st.monthStart);
+  const previous = previousMonths(month, st.monthStart);
+  const need = upStepOf(cur);
+  const rows = [];
+  for (const x of board) {
+    if (x.covered || !x.own.habit) continue;
+    const usual = x.own.average, spent = x.own.spent;
+    const pace = spent ? paceOf({ spends, match: o => o.categoryId === x.id, cur, today, current: month, previous, since, skip }) : null;
+    const above = !!pace && pace.verdict === 'above' && pace.diff >= need;
+    rows.push({ id: x.id, x, usual, spent, left: Math.max(0, usual - spent), pace, above });
+  }
+  rows.sort((p, q) => Number(q.above) - Number(p.above) || (p.above ? (q.pace?.diff || 0) - (p.pace?.diff || 0) : q.usual - p.usual));
+  return { month, rows, total: rows.reduce((n, r) => n + r.left, 0) };
 }
 
 /**

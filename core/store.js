@@ -6,7 +6,7 @@
 import { openDb } from '../data/db.js';
 import { openSession } from '../data/session.js';
 import { openWasmDb } from '../data/db-wasm.js';
-import { DomainError } from '../domain/commands.js';
+import { DomainError, preview } from '../domain/commands.js';
 import * as Q from '../domain/queries.js';
 import * as R from '../domain/rules.js';
 import * as B from '../domain/budgets.js';
@@ -385,6 +385,12 @@ export async function createBudget(data, { onError: own = null, stop = null } = 
   const ok = await runOwn([...(stop ? [{ type: 'budget.stop', id: stop }] : []), { type: 'budget.create', id, ...data }], own);
   return ok ? budgetById(id) : null;
 }
+// Un autre budget de la catégorie en même temps (2026-12-09, avec l'utilisateur : la feuille le dit dès le choix, pas après
+// « Créer ») : la commande essayée sans rien écrire ; { msg, id, end, after, repeat } ou null.
+export function budgetClash(data) {
+  const e = preview(S(), /** @type {any} */ ({ type: 'budget.create', id: 'apercu', ...data, amount: data.amount || 1 }), { today: today(), newId: () => 'apercu' });
+  return e && e.code === 'partial' ? { msg: e.message, ...e.detail } : null;
+}
 export const updateBudget = (id, changes, { onError: own = null } = {}) => runOwn([{ type: 'budget.update', id, changes }], own);
 // Supprimer (2026-12-01, avec l'utilisateur) : un arrêt immédiat ; ses périodes finies restent dans l'historique.
 export const deleteBudget = id => run([{ type: 'budget.delete', id }]);
@@ -562,6 +568,8 @@ export const budgetOfTx = t => {
 export const categoryBoard = () => lazy('catBoard:' + today(), s => B.categoryBoard(s, today()));
 // Les budgets face à d'habitude, à ce stade, et les catégories à surveiller (2026-11-27, avec l'utilisateur) : la page Budgets et Plan.
 export const budgetView = () => lazy('budgetView:' + today(), s => B.budgetView(s, today()));
+// les habitudes (2026-12-09, avec l'utilisateur) : la page qu'ouvre « Habitudes estimées › »
+export const habitView = () => lazy('habitView:' + today(), s => B.habitView(s, today()));
 // Budgets de sous-catégories plus gros que celui de leur principale (on prévient, 2026-11-11).
 export const subsOver = catId => B.subsOver(S(), today(), catId);
 export const openReserves = walletId => lazy('reserves', s => V.reservesOf(s)).filter(r => !r.closed && (!walletId || r.wallet === walletId));

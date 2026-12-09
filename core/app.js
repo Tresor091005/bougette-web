@@ -16,7 +16,7 @@ import * as ops from '../screens/transactions.js';
 import * as month from '../screens/month.js';
 import * as report from '../screens/report.js';
 import * as reservesScreen from '../screens/reserves.js';
-import { categoryScreen, allScreen } from '../screens/budget-cats.js';
+import { categoryScreen, allScreen, habitsScreen } from '../screens/budget-cats.js';
 import { duePage } from '../screens/due-page.js';
 import { allDuesScreen } from '../screens/dues-ui.js';
 import * as accountsScreen from '../screens/accounts.js';
@@ -61,6 +61,8 @@ const ROUTES = {
   // Plan (ex-Budget), budget par catégorie : la page d'une catégorie (budgets, opérations) et l'arbre entier
   'mois/categorie': { mod: categoryScreen },
   'mois/categories': { mod: allScreen },
+  // les habitudes (2026-12-09, avec l'utilisateur) : la page qu'ouvre « Habitudes estimées › » de Plan
+  'mois/habitudes': { mod: habitsScreen },
   // la page d'une échéance (D18, une page et non plus une feuille depuis le 2026-11-12) et toutes les échéances, ouvertes
   // depuis Plan
   'mois/echeance': { mod: duePage },

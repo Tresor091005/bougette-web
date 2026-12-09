@@ -1322,3 +1322,22 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .rp-catpick > .ic { flex: none; width: 16px; height: 16px; color: var(--ink-2); }
 .rp-badge .pill { background: var(--c); color: var(--on-accent); } /* au bout du trait : la pastille pleine de la teinte, bien lisible sur l'anneau */
 .rep .topbar .title { min-width: 0; font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* hors échelle : « Rapport d'une catégorie » rapetisse jusqu'à 18 px (fitText), puis se coupe par « … » */
+/* la barre d'une ligne de budget (2026-12-09, avec l'utilisateur) : épaisse, le dépensé plein, le reste hachuré ; sa couleur dit le ton */
+.bar.thick { height: 12px; border-radius: var(--r-pill); margin-top: var(--sp-3); background: repeating-linear-gradient(-45deg, var(--rule) 0 3px, transparent 3px 7px); }
+.bar.thick i { border-radius: var(--r-pill); }
+.b-cat .l1 .v small, .b-cat .l1 .b-when { color: var(--ink-3); }
+.b-cat .l1 .b-when { font-size: var(--fs-meta); font-weight: 400; }
+/* la page d'un budget (2026-12-09, avec l'utilisateur) : le bloc, une info par ligne en deux colonnes, puis ses actions */
+.bp-wrap .bp { display: flex; flex-direction: column; }
+.bp-wrap .bar.thick { margin: var(--sp-4) 0 var(--sp-5); }
+.bp-ln { display: block; padding: var(--sp-2) 0; font-size: var(--fs-2nd); }
+.bp-next { font-size: var(--fs-2nd); margin-top: var(--sp-4); }
+.bp-rule { margin: var(--sp-7) 0 0; padding-top: var(--sp-6); border-top: 1px solid var(--rule); }
+.bp-acts { margin-top: var(--sp-4); }
+/* les actions d'une opération programmée (2026-12-09, avec l'utilisateur : comme celles d'un budget) : le filet part du texte, pas de l'icône */
+.group.plain.due-acts .row + .row::before { left: 54px; } /* hors échelle : le retrait des lignes à pastille (theme.css) */
+/* la page d'une épargne (2026-12-09, avec l'utilisateur) : sans versement, le filet seul avant ses actions */
+.rs-norule { padding-top: 0; }
+/* la barre d'une ligne de budget : fine (2026-12-09, avec l'utilisateur : l'épaisse prenait trop de place sur Plan), sa couleur dit le ton */
+.bar.b-row { height: 6px; margin-top: var(--sp-4); }
+

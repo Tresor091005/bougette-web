@@ -274,7 +274,7 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
       ${rowHTML({ attrs: 'data-gosav', pill: accountPill(fills), title: `Remplit l’épargne ${esc(fills.name)}`, titleCls: 'wrap', end: `<span class="end">${icon('caret-right')}</span>` })}</div>` : ''}
     ${fill ? `<div class="group plain rs-more">
       <button type="button" class="row" data-goreserve>${chip(category(fill.category || ''))}<div class="main"><div class="t">${RES.The}</div>${fillsHTML(fill.id)}</div></button></div>` : ''}
-    ${editable ? `<div class="group plain rs-more">
+    ${editable ? `<div class="group plain rs-more due-acts">
       ${rowHTML({ attrs: 'data-edit-go', pill: `<span class="pill acc">${icon('pencil-simple')}</span>`, title: 'Modifier', sub: 'Ce qui est déjà réglé ne change pas' })}
       ${rowHTML({ attrs: 'data-stop', pill: `<span class="pill">${icon('pause')}</span>`, title: 'Arrêter', sub: 'Plus de dates à partir d’aujourd’hui' })}
     </div>` : ''}

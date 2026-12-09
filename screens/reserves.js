@@ -353,24 +353,10 @@ export const gapText = (v, cur, short = false) => (!v.list.length ? `Aucun verse
  */
 function verdictHTML(a, rep) {
   const v = rep.versement, cur = a.currency;
-  const n = v.list.length;
-  const count = n ? `${n > 1 ? `${n} versements` : '1 versement'} de ${money(v.list.reduce((t, x) => t + x.amount, 0), { cur })} par mois` : '';
-  const end = `<span class="end">${icon('caret-right')}</span>`;
-  const attrs = `data-vers="${a.id}"`;
-  if (v.gap === null) {
-    return n ? `<div class="group plain rs-vers">${rowHTML({ cls: 'rs-verdict', attrs,
-      title: n > 1 ? 'Tes versements' : 'Ton versement', titleCls: 'wrap', sub: esc(count), subCls: 'wrap', end })}</div>` : '';
-  }
-  if (v.gap > 0) {
-    return `<div class="group plain rs-vers">${rowHTML({ cls: 'rs-verdict', attrs,
-      title: gapText(v, cur), titleCls: 'wrap rs-warn',
-      sub: n ? 'Voir tes versements, en ajouter un' : 'Ajouter un versement régulier', subCls: 'wrap', end })}</div>`;
-  }
-  // une réserve que le manque ne peut pas aider (trop proche, ou échue) et qui ne sera pas prête : on ne dit pas « tes réserves »
+  if (v.gap === null) return '';
+  if (v.gap > 0) return `<p class="bp-ln rs-warn rs-say2">${esc(gapText(v, cur, true))}</p>`;
   const behind = rep.reserves.some((/** @type {any} */ x) => ['later', 'short', 'none', 'overdue'].includes(x.status));
-  const sub = inflowLine(v.inflow, cur);
-  return `<div class="group plain rs-vers">${rowHTML({ cls: 'rs-verdict', attrs,
-    title: `Tes versements suffisent pour ${behind ? `tes autres ${RES.many}` : RES.yourMany}`, titleCls: 'wrap', sub: sub ? esc(sub) : '', subCls: 'wrap', end })}</div>`;
+  return `<p class="bp-ln muted rs-say2">Tes versements suffisent pour ${behind ? `tes autres ${RES.many}` : RES.yourMany}</p>`;
 }
 
 /** La ligne d'état touchée (data-vers) : ses versements. @param {HTMLElement} root @param {(h: string) => any} go @param {(o: any) => any} openEntry */
@@ -391,6 +377,9 @@ export function wireReserveRows(root, openEntry, go = h => { location.hash = h; 
   }));
 }
 
+/** Majuscule au début. @param {string} t */
+const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+
 export function render(app, ctx) {
   const all = savingsAccounts().filter(a => !a.archived);
   const wanted = new URLSearchParams(location.hash.split('?')[1] || '').get('w');
@@ -408,30 +397,32 @@ export function render(app, ctx) {
     const gauge = a.emergency ? { pct: monthsPct(m), label: '3 mois de dépenses' } : r.goal || reservesRing(r);
     const tone = a.emergency ? '' : r.reserves.length ? savTone(r) : r.goal && r.goal.passed && !r.goal.reached ? 'warn' : '';
     const pct = gauge ? Math.max(0, Math.min(100, gauge.pct)) : 0;
-    const bar = gauge ? `<span class="bar rs-gauge${tone === 'loss' ? ' over' : tone === 'warn' ? ' warn' : ''}" role="img" aria-label="${gauge.label || 'Objectif'} : ${pct} %"><i style="width:${pct}%"></i></span>` : '';
+    const bar = gauge ? `<span class="bar thick rs-gauge${tone === 'loss' ? ' over' : tone === 'warn' ? ' warn' : ''}" role="img" aria-label="${gauge.label || 'Objectif'} : ${pct} %"><i style="width:${pct}%"></i></span>` : '';
     // les deux actions côte à côte, deux colonnes égales (2026-11-26, avec l'utilisateur) ; le fonds d'urgence n'a que
     // « Mettre de côté », sur toute la largeur
-    const act = (/** @type {string} */ attrs, /** @type {string} */ label) => `<button type="button" class="rs-act" ${attrs}>${label}</button>`;
+    // ses actions en lignes à pastille, chacune avec sa note (2026-12-09, avec l'utilisateur : comme une opération
+    // programmée et un budget ; avant, deux boutons texte côte à côte)
+    const act = (/** @type {string} */ attrs, /** @type {string} */ ic, /** @type {string} */ label, /** @type {string} */ note) => `<button type="button" class="row menu-row" ${attrs}>
+      <span class="pill acc">${icon(ic)}</span><div class="main"><div class="t">${label}</div>${note ? `<div class="s wrap">${note}</div>` : ''}</div></button>`;
+    // ses versements réguliers : une action avec les autres (la liste, en ajouter un), leur résumé en note (2026-12-09)
+    const vl = r.versement.list;
+    const vNote = vl.length ? `${vl.length > 1 ? `${vl.length} versements` : '1 versement'} · ${money(vl.reduce((t, x) => t + x.amount, 0), { cur })} par mois` : 'Aucun versement régulier';
+    const nOps = accountTxCount(a.id);
     // « Épargne libre » seulement à côté de dépenses prévues et si elle n'est pas nulle (2026-11-26, avec l'utilisateur :
     // sans dépense prévue, c'est le solde, déjà dit ; à 0, elle ne dit rien) : le surplus une fois tout rempli
     return sectionHTML({ cls: 'rs-wallet', body: `
       <div class="rs-head"><div class="rs-top"><div class="main"><div class="t">Solde</div><div class="bp-big rs-big">${money(r.balance, { cur })}</div></div>
         ${a.emergency || r.reserves.length ? '' : `<button type="button" class="iconbtn soft" data-goal="${a.id}" aria-label="Objectif de ${esc(a.name)}">${icon('pencil-simple')}</button>`}</div>
         ${bar}
-        <div class="s wrap">${a.emergency ? monthsLabel(m) : r.goal ? (r.goal.need && !r.goal.reached && !r.goal.passed ? `Objectif ${money(r.goal.amount, { cur })} : ` : '') + goalLine(r.goal, cur) : r.reserves.length ? `${RES.count(r.reserves.length)} · ${restHTML(reservesRing(r), cur)}` : '<span class="b-aside">Fixer un objectif</span>'}</div></div>
+        <div class="s wrap">${a.emergency ? monthsLabel(m) : r.goal ? (r.goal.need && !r.goal.reached && !r.goal.passed ? `Objectif ${money(r.goal.amount, { cur })} : ` : '') + goalLine(r.goal, cur) : r.reserves.length ? `<span class="bp-ln">${RES.count(r.reserves.length)}</span><span class="bp-ln">${cap(restHTML(reservesRing(r), cur))}</span>` : '<span class="b-aside">Fixer un objectif</span>'}</div></div>
       ${verdictHTML(a, r)}
       ${a.emergency ? '' : `<div class="group rs-list" data-wallet="${a.id}">${rows}
         ${!r.reserves.length || !r.free ? '' : rowHTML({ tag: 'div', cls: 'rs-free', title: 'Épargne libre',
           sub: r.freeMonths !== null && r.free > 0 ? `${String(r.freeMonths).replace('.', ',')} mois de dépenses` : '', end: `<span class="amt${r.free < 0 ? ' loss' : ''}">${money(r.free, { cur })}</span>` })}
       </div>`}
-      <div class="rs-acts${a.emergency ? ' one' : ''}">${a.emergency ? '' : act(`data-new="${a.id}"`, RES.New)}${act(`data-aside="${a.id}"`, 'Mettre de côté')}</div>
+      <div class="bp-rule rs-norule"></div>
+      <div class="group menu bp-acts rs-acts2">${act(`data-aside="${a.id}"`, 'arrow-down', 'Mettre de côté', 'Maintenant ou chaque mois')}${act(`data-vers="${a.id}"`, 'calendar-blank', 'Tes versements', esc(vNote))}${a.emergency ? '' : act(`data-new="${a.id}"`, 'plus', RES.New, '')}${nOps ? act(`data-ops-go="${a.id}"`, 'list-bullets', 'Voir les opérations', `${nOps} opération${nOps > 1 ? 's' : ''}`) : ''}</div>
       ${a.emergency ? `<p class="muted b-note">Pour les coups durs. Il ne compte pas dans ton total et n’a pas ${RES.ofMany}. 3 mois de dépenses suffisent.</p>` : ''}
-      ${(() => {
-        // ses opérations dans le Journal, filtré sur cette épargne (2026-11-27, avec l'utilisateur) : une ligne comme celle
-        // des terminées, avant elles (un lien direct ; les terminées allongent la page), sous les deux boutons
-        const n = accountTxCount(a.id);
-        return n ? `<a class="rs-ops" href="${opsHref({ acc: a.id })}">Ses opérations <span class="muted">${n}</span></a>` : '';
-      })()}
       ${(() => {
         const done = closedReserves(a.id).slice(0, 12);
         return done.length ? `<details class="rs-done"><summary>${RES.Many} terminé${RES.e}s <span class="muted">${done.length}</span></summary>
@@ -453,6 +444,7 @@ export function render(app, ctx) {
   // la ligne d'état : la liste de ses versements, « Ajouter un versement régulier » ; Mettre de côté : ses trois choix
   wireVersements(app, ctx.go, ctx.openEntry);
   $$('[data-aside]', app).forEach(b => (b.onclick = () => { buzz(6); openAsideMenu(b.dataset.aside || '', ctx.openEntry); }));
+  $$('[data-ops-go]', app).forEach(b => (b.onclick = () => { buzz(6); ctx.go(opsHref({ acc: b.dataset.opsGo })); }));
   fitText(app, '.mrow .v', 12);
 }
 

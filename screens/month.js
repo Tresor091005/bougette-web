@@ -247,7 +247,7 @@ export function render(app, ctx) {
   const coming = $('[data-coming]', app);
   if (coming) coming.onclick = () => { buzz(6); ctx.go('#/mois/echeances'); };
   const habits = $('[data-habits]', app);
-  if (habits) habits.onclick = () => { buzz(6); ctx.go('#/mois/categories'); };
+  if (habits) habits.onclick = () => { buzz(6); ctx.go('#/mois/habitudes'); };
   wireSavings(app, ctx, savings);
   $$('[data-newres]', app).forEach(b => (b.onclick = () => { buzz(6); openReserveSheet({ wallet: b.dataset.newres || null, openEntry: ctx.openEntry }); }));
   // le titre : « Toutes les épargnes », toujours (comme « Tous les budgets »)
@@ -299,13 +299,16 @@ export const allSavingsScreen = {
     const total = reports.filter(x => x.a.currency === main).reduce((n, x) => n + x.rep.balance, 0);
     const others = new Set(reports.filter(x => x.a.currency !== main).map(x => x.a.currency)).size;
     // l'intro (revue le 2026-11-20, avec l'utilisateur : « Ton épargne » répétait le titre) : comment ce total se répartit
-    const split = reports.filter(x => x.a.currency === main).reduce((n, x) => ({ held: n.held + (x.rep.held || 0), free: n.free + Math.max(0, x.rep.balance - (x.rep.held || 0)) }), { held: 0, free: 0 });
     // le + (2026-11-26, avec l'utilisateur) : avec une épargne qui peut porter une dépense prévue (ni fonds d'urgence, ni
     // archivée), il propose les deux ; sinon il crée une épargne, comme avant
     const canPlan = savings.some(a => !a.emergency);
+    const gapAll = reports.filter(x => x.a.currency === main).reduce((n, x) => n + Math.max(0, x.rep.versement?.gap || 0), 0);
     app.innerHTML = listPageHTML({ title: 'Épargnes', fab: canPlan ? `Ajouter une épargne ou ${RES.a}` : 'Nouveau portefeuille d’épargne',
       intro: reports.length ? { label: 'Mis de côté en tout', big: money(total),
-        sub: [split.held ? `${money(split.held)} pour ${RES.yourMany}` : '', split.free ? `${money(split.free)} d’épargne libre` : '', others ? `et ${plural(others, 'autre devise', 'autres devises')}` : ''].filter(Boolean).join(' · ') } : null,
+        // sous le chiffre, seulement un souci (2026-12-09, avec l'utilisateur : « X pour tes dépenses prévues » répétait le
+        // chiffre) : ce qui manque aux versements, en orange, quand il y a plusieurs épargnes (avec une seule, sa carte le dit
+        // déjà) ; et les autres devises, que le total ne compte pas
+        sub: [gapAll && reports.length > 1 ? `<span class="rs-warn">Il manque ${money(gapAll)} par mois en tout</span>` : '', others ? `et ${plural(others, 'autre devise', 'autres devises')}` : ''].filter(Boolean).join(' · ') } : null,
       body: sectionHTML({ body: `${reports.length ? `<div class="group">${reports.map(x => savingsCardHTML(x)).join('')}</div>` : ''}
         ${savingsActionsHTML(savings, { aside: false })}` }) });
     wireListPage(app, ctx, async () => {

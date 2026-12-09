@@ -11,7 +11,7 @@
 // Journal sur sa catégorie et sa période en cours : pas de liste à moitié ici, le Journal a tout) ou l'arrêter. Un budget ne compte que l'argent courant (revu le 2026-11-10) : les dépenses payées
 // depuis une épargne ou un portefeuille hors du total n'y comptent pas, et une phrase le dit.
 import {
-  category, categoryLabel, allCategories, categoryBoard, budgetReport, budgetView, finishedOf, finishedGroups, finishedBudget, transactions, settings, account, canResume, resumeBudget,
+  category, categoryLabel, allCategories, categoryBoard, budgetReport, budgetView, habitView, finishedOf, finishedGroups, finishedBudget, transactions, settings, account, canResume, resumeBudget,
 } from '../core/store.js';
 import { today, money, num, esc, shortDate, approx, approxUp } from '../core/format.js';
 import { icon } from '../core/icons.js';
@@ -28,48 +28,70 @@ export const catHref = id => `#/mois/categorie?c=${encodeURIComponent(id)}`;
 const period = (a, b) => (a.slice(0, 7) === b.slice(0, 7) ? `du ${Number(a.slice(8))} au ${shortDate(b)}` : `du ${shortDate(a)} au ${shortDate(b)}`);
 
 /**
- * Une ligne de budget (Plan, « Budgets ») : à droite le reste ou le dépassement, la barre, dessous jusqu'à quand seulement
- * (2026-11-13, avec l'utilisateur : le montant prévu et le déjà dépensé sont dans sa page). Avec un repère (pace, 2026-11-27,
- * avec l'utilisateur) : un trait fin sur la barre à ce qui était dépensé d'habitude à ce stade (borné à la barre), et
- * dessous le verdict puis la période — « comme d'habitude ⓘ · jusqu'au 30 nov » ; un écart se dit seul, car il est long, avec son
- * ton et son « mais » (habitSay : « X de plus que d'habitude à ce stade ⓘ, mais moins qu'en octobre à la même date »).
+ * Une ligne de budget (Plan, « Budgets ») — revue le 2026-12-09, avec l'utilisateur : « il me reste X à dépenser sur Y
+ * que j'avais prévu, c'est tout ». À droite « X restants » (dépassé : « X de trop »), dessous une barre fine (2026-12-09 :
+ * l'épaisse prenait trop de place sur Plan ; elle reste en tête de la page du budget). Sa couleur dit seule où l'on en est face à d'habitude : normale, orange (au-dessus
+ * de d'habitude à ce stade), rouge (bien au-dessus, ou dépassé). Pas de phrase, pas d'écart chiffré, pas de trait : la
+ * page de la catégorie complète.
  * @param {any} s @param {{ name?: string, extra?: string, pace?: any }} [o]
  */
 function budgetBar(s, { name = '', extra = '', pace = null } = {}) {
   const b = s.budget, cur = b.currency, w = s.window;
-  const right = s.over ? `<span class="loss">${money(-s.remaining, { cur })} de trop</span>` : `<small>reste</small> ${money(s.remaining, { cur })}`;
-  const when = w.start > today() ? `à partir du ${shortDate(w.start)}` : `jusqu’au ${shortDate(w.end)}`;
-  // le montant de sa période (2026-12-01 : les montants ont une histoire)
+  // ce qui reste, seul (2026-12-09, avec l'utilisateur : la jauge dit déjà si c'est peu ou beaucoup de ce qui était prévu)
+  const right = s.over ? `<span class="loss">${money(-s.remaining, { cur })} de trop</span>` : `${money(s.remaining, { cur })} <small>restants</small>`;
   const pct = Math.min(100, (s.spent / s.amount) * 100);
-  const tick = pace ? `<b class="tick" style="left:${Math.min(100, Math.max(0, (pace.usual / s.amount) * 100))}%"></b>` : '';
-  // la phrase de d'habitude, la même partout (habit.js, 2026-11-30, avec l'utilisateur) : longue dès qu'elle dit un écart, seule alors
-  const say = habitSay(pace, { cur, day: today(), stage: true });
-  const line = pace && pace.tone !== 'same' ? say : `${say ? `${say} · ` : ''}<span class="nw">${when}</span>`;
-  return `<span class="main"><span class="l1"><span class="t">${name}</span><span class="v">${right}</span></span>
-    <span class="bar${s.over ? ' over' : ''}${pace ? ' pace' : ''}"><i style="width:${pct}%"></i>${tick}</span>
-    <span class="l2"><span class="s">${line}${extra}</span></span></span>`;
+  const tone = s.over ? ' over' : pace && pace.verdict === 'above' ? (pace.tone === 'strong' ? ' over' : ' warn') : '';
+  // la date, discrète, à côté du nom, seulement quand elle ne va pas de soi (2026-12-09, avec l'utilisateur) : un budget de
+  // chaque mois finit avec le mois ; une semaine ou des dates libres disent leur fin, un budget à venir son début
+  const soon = w.start > today();
+  const when = soon ? `dès le ${shortDate(w.start)}` : b.period === 'month' ? '' : `au ${shortDate(w.end)}`;
+  const l2 = extra ? `<span class="l2"><span class="s">${extra}</span></span>` : '';
+  return `<span class="main"><span class="l1"><span class="t">${name}${when ? ` <small class="b-when">· ${when}</small>` : ''}</span><span class="v">${right}</span></span>
+    <span class="bar b-row${tone}"><i style="width:${pct}%"></i></span>${l2}</span>`;
 }
 
 /** Son rythme, dans la ligne de sa période (2026-12-01 : « se répète » dit son rythme). @param {any} b */
 const rhythmTail = b => (!b.repeat ? '' : b.period === 'month' || b.period === 'week' ? ` · ${rhythmWords(b)}` : ' · se répète');
 
+/** Le ton d'un budget, sa couleur (2026-12-09, avec l'utilisateur) : rouge dépassé ou bien au-dessus de d'habitude à ce
+ * stade, orange au-dessus, sinon normale. @param {any} s @param {any} pace */
+const toneOf = (s, pace) => (s.over ? ' over' : pace && pace.verdict === 'above' ? (pace.tone === 'strong' ? ' over' : ' warn') : '');
+
 /**
- * Un budget dans sa page (2026-11-13, avec l'utilisateur) : se lit de haut en bas, comme Disponible — en grand ce qui
- * reste à dépenser (ou le dépassement), la barre, puis une info par ligne : dépensé, encore possible, la période et son
- * rythme (« chaque mois »).
- * @param {any} s
+ * Un budget dans sa page (revu le 2026-12-09, avec l'utilisateur : elle complète la ligne de Plan) : en grand ce qui reste à
+ * dépenser (ou le dépassement), la même barre que la ligne (épaisse, le reste hachuré, la couleur du ton), puis une info
+ * par ligne, deux colonnes, sans phrase : dépensé · sur le prévu ; d'habitude à ce stade · son montant et son ⓘ ; la
+ * période · son rythme (arrêté : « s'arrête le … » ; à venir : « Commence le … »). next : le budget qui prend la suite.
+ * @param {any} s @param {{ pace?: any, next?: any }} [o]
  */
-function budgetBlock(s) {
-  const b = s.budget, cur = b.currency, w = s.window;
-  const pct = Math.min(100, (s.spent / s.amount) * 100);
-  const soon = w.start > today();
+function budgetBlock(s, { pace = null, next = null } = {}) {
+  const b = s.budget, cur = b.currency, w = s.window, t = today();
+  const soon = w.start > t;
+  // une info par ligne, lue d'un bout à l'autre à gauche (2026-12-09, avec l'utilisateur : rien à l'opposé)
+  const line = (/** @type {string} */ l, /** @type {string} */ r) => `<span class="bp-ln">${l}${r ? ` <span class="muted">· ${r}</span>` : ''}</span>`;
   return `<span class="main bp">
     <span class="bp-k">${s.over ? 'Dépassé de' : soon ? 'À dépenser' : 'Reste à dépenser'}</span>
     <span class="bp-big${s.over ? ' loss' : ''}">${money(Math.abs(s.remaining), { cur })}</span>
-    <span class="bar${s.over ? ' over' : ''}"><i style="width:${pct}%"></i></span>
-    <span class="bp-l"><i class="bp-dot"></i>${money(s.spent, { cur })} dépensés</span>
-    ${s.over ? '' : `<span class="bp-l"><i class="bp-dot rest"></i>${money(s.remaining, { cur })} encore possibles</span>`}
-    <span class="bp-l muted">${money(s.amount, { cur })} ${period(w.start, w.end)}${rhythmTail(b)}</span></span>`;
+    <span class="bar thick${toneOf(s, pace)}"><i style="width:${Math.min(100, (s.spent / s.amount) * 100)}%"></i></span>
+    ${soon ? line(`Commence le ${shortDate(w.start)}`, '') : line(`${money(s.spent, { cur })} dépensés`, period(w.start, w.end))}
+    ${pace && !soon ? `<span class="bp-ln"><span class="muted">D’habitude à ce stade :</span> ${money(approx(pace.usual, cur), { cur })}${habitInfoHTML(pace, t, cur)}</span>` : ''}
+    ${next ? `<span class="bp-next muted">Ensuite : ${money(next.budget.amount, { cur })} ${period(next.window.start, next.window.end)}</span>` : ''}</span>`;
+}
+
+/** Les actions d'un budget, sur sa page (2026-12-09, avec l'utilisateur : c'est déjà sa page, plus de petit menu ni de chevron). @param {any} b */
+function budgetActions(b) {
+  const p = currentWindow(b, today()) || { start: b.start, end: b.end };
+  const cur = b.currency;
+  // sa règle sur une ligne, comme celle d'une opération programmée (2026-12-09, avec l'utilisateur) : « 28 000 F · chaque
+  // mois » ; arrêté : « · s'arrête le 31 déc » ; personnalisé : ses dates
+  const rule = [money(b.amount, { cur }), b.repeat ? rhythmWords(b) : b.period === 'custom' || !b.period ? period(b.start, b.end) : `${rhythmWords({ ...b, repeat: true })} · s’arrête le ${shortDate(p.end)}`].join(' · ');
+  const items = [
+    ['edit', 'pencil-simple', 'Modifier', b.period === 'custom' ? '' : 'Le passé garde son montant'],
+    ['ops', 'list-bullets', 'Voir les opérations', period(p.start, p.end)],
+    ...(b.repeat ? [['stop', 'pause', 'Arrêter', `Il finit le ${shortDate(p.end)}`]] : canResume(b.id) ? [['resume', 'arrows-clockwise', 'Reprendre', b.period === 'week' ? 'Il continue chaque semaine' : 'Il continue chaque mois']] : []),
+  ];
+  return `<p class="bp-rule">${esc(rule)}</p><div class="group menu bp-acts">${items.map(([k, ic, l, n]) => `<button type="button" class="row menu-row" data-act="${k}" data-b="${b.id}">
+    <span class="pill acc">${icon(ic)}</span><div class="main"><div class="t">${l}</div>${n ? `<div class="s wrap">${n}</div>` : ''}</div></button>`).join('')}</div>`;
 }
 
 /**
@@ -169,14 +191,14 @@ export const allScreen = {
     const cur = settings().currency;
     const ahead = approx(habitsLeft(board), cur);
     const done = finishedGroups();
-    const intro = V.rows.length ? { label: 'Reste dans tes budgets', big: money(r.inBudgets, { cur }), sub: ahead ? `${money(ahead, { cur })} iront sans doute dans tes habitudes` : '' }
-      : ahead ? { label: 'Iront sans doute dans tes habitudes', big: money(ahead, { cur }) } : null;
-    // la légende a son ⓘ aussi (2026-11-30, avec l'utilisateur) : il parle de la première ligne qui a un repère
-    const first = V.rows.find((/** @type {any} */ x) => x.pace)?.pace;
-    const legend = first ? sectionHTML({ body: `<p class="b-legend"><i class="b-k"></i>d’habitude, à ce stade de la période${habitInfoHTML(first, today(), cur)}</p>` }) : '';
-    const body = V.rows.length || V.watch.length ? `${legend}
-      ${V.rows.length ? sectionHTML({ title: 'Tes budgets', body: `<div class="group" data-lines>${V.rows.map(catRowHTML).join('')}</div>` }) : ''}
-      ${V.watch.length ? sectionHTML({ title: 'Hors budget, à surveiller', body: `<div class="group" data-watch>${V.watch.map(watchRowHTML).join('')}</div>` }) : ''}`
+    // sous le chiffre, une phrase courte et seulement s'il y a un souci, comme « dont 1 en retard » des opérations
+    // programmées (2026-12-09, avec l'utilisateur : « … iront sans doute dans tes habitudes » parlait d'autre chose)
+    const overN = V.rows.filter((/** @type {any} */ x) => x.over).length;
+    const intro = V.rows.length ? { label: 'Reste dans tes budgets', big: money(r.inBudgets, { cur }), sub: overN ? `<span class="loss">dont ${overN} dépassé${overN > 1 ? 's' : ''}</span>` : '' }
+      : null;
+    const legend = ''; // plus de trait d'habitude sur les lignes (2026-12-09, avec l'utilisateur)
+    // « Hors budget, à surveiller » est passée dans la page Habitudes (2026-12-09, avec l'utilisateur) : ici, que des budgets
+    const body = V.rows.length ? `${legend}${sectionHTML({ body: `<div class="group" data-lines>${V.rows.map(catRowHTML).join('')}</div>` })}`
       : emptyState('Pas encore de budget', { add: ['data-new', 'Créer un budget'] });
     app.innerHTML = listPageHTML({ title: 'Budgets', intro, fab: 'Créer un budget', body,
       ended: endedHTML('Budgets terminés', done.map(g => {
@@ -190,6 +212,43 @@ export const allScreen = {
     wireListPage(app, ctx, () => openBudgetSheet());
     wireCatRows(app, ctx);
     wireDone(app, ctx);
+  },
+};
+
+/**
+ * Une habitude (2026-12-09, avec l'utilisateur) : faite comme une ligne de budget — le nom, à droite « X d'habitude » (par
+ * mois), une barre fine de ce qui est déjà dépensé ce mois-ci, orange au-dessus de d'habitude à ce stade (rouge bien
+ * au-dessus) ; la toucher ouvre la page de la catégorie (où un budget se crée, prérempli de l'habitude).
+ * @param {any} h ligne de habitView
+ */
+function habitRowHTML(h) {
+  const c = category(h.id), cur = settings().currency;
+  const tone = h.above ? (h.pace?.tone === 'strong' ? ' over' : ' warn') : '';
+  const pct = h.usual ? Math.min(100, (h.spent / h.usual) * 100) : 0;
+  return `<div class="row mrow b-cat b-habit" style="--c:var(--${c?.color || 'c0'})">
+    <button type="button" class="mrow-go" data-cat-go="${h.id}" aria-label="${esc(categoryLabel(h.id))} : son habitude">${chip(c)}
+    <span class="main"><span class="l1"><span class="t">${esc(nameOf(h.id))}</span><span class="v">${money(approx(h.usual, cur), { cur })} <small>d’habitude</small></span></span>
+      <span class="bar b-row${tone}"><i style="width:${pct}%"></i></span></span></button></div>`;
+}
+
+/**
+ * Les habitudes (2026-12-09, avec l'utilisateur : « Habitudes estimées › » de Plan ouvrait Budgets, qui n'en parlait plus) :
+ * en tête ce qui ira sans doute dans tes habitudes ce mois-ci (le chiffre de Plan) et, seulement s'il y en a, « dont N
+ * au-dessus de d'habitude » en orange ; une ligne par catégorie sans budget où l'on dépense chaque mois.
+ */
+export const habitsScreen = {
+  /** @param {HTMLElement} app @param {any} ctx */
+  render(app, ctx) {
+    const H = habitView();
+    const cur = settings().currency;
+    const n = H.rows.filter((/** @type {any} */ h) => h.above).length;
+    const intro = H.rows.length ? { label: 'Iront sans doute dans tes habitudes', big: money(approx(H.total, cur), { cur }),
+      sub: n ? `<span class="rs-warn">dont ${n} au-dessus de d’habitude</span>` : '' } : null;
+    const body = H.rows.length ? sectionHTML({ body: `<div class="group" data-habits-list>${H.rows.map(habitRowHTML).join('')}</div>` })
+      : sectionHTML({ body: `<p class="muted b-note">Une catégorie sans budget devient une habitude quand tu y dépenses 2 mois sur 3.</p>` });
+    app.innerHTML = listPageHTML({ title: 'Habitudes', intro, fab: 'Créer un budget', body });
+    wireListPage(app, ctx, () => openBudgetSheet());
+    wireCatRows(app, ctx);
   },
 };
 
@@ -215,15 +274,19 @@ export const categoryScreen = {
     const done = finishedOf(id);
     const suggest = x && x.average ? approxUp(x.average, st.currency) : 0;
     const cur = st.currency;
+    // le repère d'habitude du budget montré (celui des lignes, budgetView) ; un budget qui commence après un autre se dit
+    // sous lui (« Ensuite : … », 2026-12-09) au lieu d'avoir son propre bloc
+    const pace = budgetView().rows.find(r => r.x.id === id)?.pace || null;
+    const nextOf = (/** @type {any} */ s) => budgets.find(o => o !== s && o.window.start > s.window.end) || null;
+    const shown = budgets.filter(s => !budgets.some(o => o !== s && o.window.end < s.window.start));
 
-    app.innerHTML = `<div class="screen month bc no-tabs${budgets.length ? ' has-fab' : ''}">
+    app.innerHTML = `<div class="screen month bc no-tabs">
       ${topbarHTML({ title: `<span class="bc-name">${esc(nameOf(id))}</span>`, cls: 'bc-title', attrs: `title="${esc(categoryLabel(id))}"` })}
 
-      ${sectionHTML({ title: 'Budgets', body: `
-        ${budgets.length ? `<div class="group">${budgets.map(s => `<div class="row mrow" style="--c:var(--${c.color || 'c0'})">
-            <button type="button" class="mrow-go" data-bud="${s.budget.id}" aria-label="Ce budget : le modifier ou voir ses opérations">${budgetBlock(s)}${icon('caret-right')}</button></div>`).join('')}</div>`
+      ${sectionHTML({ body: `
+        ${shown.length ? shown.map(s => `<div class="bp-wrap" style="--c:var(--${c.color || 'c0'})">${budgetBlock(s, { pace: s === x?.main ? pace : null, next: nextOf(s) })}${budgetActions(s.budget)}</div>`).join('')
           : emptyState(x && x.byParent ? `Elle compte dans le budget de ${esc(category(c.parent)?.name || '')}.`
-            : x && x.average ? `Tu y dépenses ${money(approx(x.average, cur), { cur })} par mois en moyenne.` : 'Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}
+            : x && x.average ? `D’habitude, tu y dépenses ${money(approx(x.average, cur), { cur })} par mois.` : 'Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}
         ${aside ? `<p class="muted b-note">${money(aside, { cur })} payés depuis l’épargne ou un portefeuille hors du total ne comptent pas dans ce budget.</p>` : ''}` })}
 
       ${endedHTML('Budgets terminés', done.map(d => {
@@ -233,28 +296,20 @@ export const categoryScreen = {
             <span class="main"><span class="l1"><span class="t">${period(dw.start, dw.end)}</span><span class="v">${num(d.spent, { cur: bcur })} <small>/ ${money(d.amount, { cur: bcur })}</small></span></span>
               ${d.reconducted ? '<span class="l2"><span class="s">reconduit</span></span>' : ''}</span></button></div>`;
       }))}
-    </div>${budgets.length ? fabHTML('Créer un budget') : ''}`;
+    </div>`;
 
     wireBack(app, () => ctx.back('#/mois'));
     $$('[data-new], [data-add]', app).forEach(b => (b.onclick = () => { buzz(6); openBudgetSheet({ category: id, amount: budgets.length ? 0 : suggest, fixed: true }); }));
-    // un budget en cours : le modifier, voir ses opérations (sa période en cours) ou, s'il se répète, l'arrêter
-    // (2026-12-01, avec l'utilisateur : à la place de l'interrupteur « Se répète » ; D0, un élément, un petit menu) ;
-    // arrêté, sa dernière période pas finie et sans autre budget après lui : Reprendre, à la place d'Arrêter
-    $$('[data-bud]', app).forEach(btn => (btn.onclick = async () => {
+    // ses actions, sur la page (2026-12-09, avec l'utilisateur)
+    $$('[data-act]', app).forEach(btn => (btn.onclick = async () => {
       buzz(6);
-      const b = budgets.find(y => y.budget.id === btn.dataset.bud)?.budget;
+      const b = budgets.find(y => y.budget.id === btn.dataset.b)?.budget;
       if (!b) return;
       const p = currentWindow(b, t) || { start: b.start, end: b.end };
-      const ops = () => ctx.go(opsHref({ cat: b.category, exact: !!category(b.category)?.parent, from: p.start, to: p.end }));
-      const k = await menuSheet({ title: esc(c.name), items: [
-        { key: 'edit', icon: 'pencil-simple', label: 'Modifier', note: b.period === 'custom' ? 'Montant, fin, rythme' : 'Montant, rythme' },
-        { key: 'ops', icon: 'list-bullets', label: 'Voir les opérations', note: period(p.start, p.end) },
-        ...(b.repeat ? [{ key: 'stop', icon: 'pause', label: 'Arrêter', note: `Il finit le ${shortDate(p.end)}` }]
-          : canResume(b.id) ? [{ key: 'resume', icon: 'arrows-clockwise', label: 'Reprendre', note: b.period === 'week' ? 'Il continue chaque semaine' : 'Il continue chaque mois' }] : []),
-      ] });
-      if (k === 'edit') afterSheets(() => openBudgetSheet({ id: b.id }));
-      else if (k === 'ops') ops();
-      else if (k === 'stop') afterSheets(() => askStopBudget(b.id));
+      const k = btn.dataset.act;
+      if (k === 'edit') openBudgetSheet({ id: b.id });
+      else if (k === 'ops') ctx.go(opsHref({ cat: b.category, exact: !!category(b.category)?.parent, from: p.start, to: p.end }));
+      else if (k === 'stop') askStopBudget(b.id);
       else if (k === 'resume' && (await resumeBudget(b.id))) toast('Budget repris');
     }));
     wireDone(app, ctx);
