@@ -13,7 +13,7 @@
 import {
   category, categoryLabel, allCategories, categoryBoard, budgetReport, budgetView, habitView, finishedOf, finishedGroups, budgetHistory, monthsBefore, finishedBudget, transactions, settings, account, canResume, resumeBudget,
 } from '../core/store.js';
-import { today, money, num, esc, shortDate, approx, approxUp } from '../core/format.js';
+import { today, money, num, esc, shortDate, approx, approxUp, currencyOf } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { chip, buzz, fitText, menuSheet, afterSheets, fabHTML, toast, $, $$ } from '../core/ui.js';
 import { openBudgetSheet, askStopBudget } from './budget-sheet.js';
@@ -124,7 +124,9 @@ function budgetActions(b) {
     // plus de « Voir les opérations » ici (2026-12-10, avec l'utilisateur : les barres dessous le font, pour la période lue)
     ...(b.repeat ? [['stop', 'pause', 'Arrêter', `Il finit le ${shortDate(p.end)}`]] : canResume(b.id) ? [['resume', 'arrows-clockwise', 'Reprendre', b.period === 'week' ? 'Il continue chaque semaine' : 'Il continue chaque mois']] : []),
   ];
-  return `<p class="bp-rule">${esc(rule)}</p><div class="group menu bp-acts">${items.map(([k, ic, l, n]) => `<button type="button" class="row menu-row" data-act="${k}" data-b="${b.id}">
+  // dans une autre devise que la monnaie principale (2026-12-10) : il ne compte pas dans Disponible, on le dit
+  const other = b.currency !== settings().currency ? `<p class="muted b-note">En ${esc(currencyOf(b.currency).long || b.currency)} : ne compte pas dans Disponible.</p>` : '';
+  return `<p class="bp-rule">${esc(rule)}</p>${other}<div class="group menu bp-acts">${items.map(([k, ic, l, n]) => `<button type="button" class="row menu-row" data-act="${k}" data-b="${b.id}">
     <span class="pill acc">${icon(ic)}</span><div class="main"><div class="t">${l}</div>${n ? `<div class="s wrap">${n}</div>` : ''}</div></button>`).join('')}</div>`;
 }
 

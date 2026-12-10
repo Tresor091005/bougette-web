@@ -9,7 +9,7 @@
 // nouveau portefeuille. Même modèle que Moi › Catégories. Soldes négatifs toujours refusés : pas de réglage ici.
 import {
   accounts, allAccounts, account, balances, totalBalance, otherTotals, addAccount, updateAccount, reorderAccounts, checkWallet,
-  deleteAccount, accountTxCount, currencyLockCount, settings, KIND_LABEL, openReserves,
+  deleteAccount, accountTxCount, currencyLockCount, settings, KIND_LABEL, openReserves, openCheck, setOpenCheck, checkedOn, transactions,
 } from '../core/store.js';
 import { RES } from '../domain/words.js';
 import { money, esc, symbol, readAmount, currencyOf, today, parse, iso, yearDate } from '../core/format.js';
@@ -283,12 +283,21 @@ export function checkedLabel(at) {
 // ranger (visible seulement en mode « Ranger »). data-q : texte cherché par la loupe (nom et type, sans accents).
 function walletRow(a, b) {
   // hors du total (D11) : listé quand même, marqué
-  const sub = [a.savings ? (a.emergency ? 'Fonds d’urgence' : 'Épargne') : '', KIND_LABEL[a.kind], a.excluded && !a.emergency ? 'hors du solde' : ''].filter(Boolean).join(' · ');
+  // un portefeuille courant (2026-12-10, avec l'utilisateur) : où en est sa vérification, à la place de son type (son icône
+  // le dit déjà) — une vérification ouverte, son dernier compte juste (orange au-delà d'un mois), ou jamais vérifié
+  const o = openCheck();
+  const since = checkedOn(a.id);
+  const days = since ? Math.round((Date.parse(today()) - Date.parse(since)) / 864e5) : 0;
+  const state = a.savings || a.archived ? '' : o && o.wallet === a.id
+    ? (() => { const gap = o.counted - b; return gap ? `<span class="${gap < 0 ? 'loss' : 'w-warn'}">${gap < 0 ? `Il manque ${esc(money(-gap, { cur: a.currency }))}` : `${esc(money(gap, { cur: a.currency }))} de plus que Bougette`}</span>` : '<span class="gain">Ça tombe juste : à valider</span>'; })()
+    : since ? (days > 30 ? `<span class="w-warn">Pas vérifié depuis ${days} jours</span>` : `✓ Juste le ${esc(shortDay(since))}`) : 'Jamais vérifié';
+  const sub = [a.savings ? (a.emergency ? 'Fonds d’urgence' : 'Épargne') : '', a.savings || a.archived ? KIND_LABEL[a.kind] : '', a.excluded && !a.emergency ? 'hors du solde' : ''].filter(Boolean).map(esc);
+  if (state) sub.unshift(state);
   // « mobile money » trouve aussi la monnaie électronique (MTN, Moov…)
   const words = `${a.name} ${KIND_LABEL[a.kind]}${a.kind === 'emoney' ? ' Mobile Money' : ''}`;
   return `<div class="row wrow${a.archived ? ' dim' : ''}"${a.archived ? '' : ` data-rid="${a.id}"`} data-q="${esc(fold(words))}">
     <button type="button" class="w-id" data-edit="${a.id}" aria-label="Modifier ${esc(a.name)}">${accountPill(a, 'lg')}
-      <span class="main"><span class="t">${esc(a.name)}</span>${sub ? `<span class="s">${esc(sub)}</span>` : ''}</span>
+      <span class="main"><span class="t">${esc(a.name)}</span>${sub.length ? `<span class="s">${sub.join(' · ')}</span>` : ''}</span>
       <b class="w-bal${b < 0 ? ' loss' : ''}">${money(b, { cur: a.currency })}</b></button>
     <button type="button" class="iconbtn soft w-more" data-menu="${a.id}" aria-label="${esc(a.name)} : actions">${icon('dots-three')}</button>
     ${a.archived ? '' : `<span class="handle" aria-label="Glisser pour ranger">${icon('dots-six-vertical')}</span>`}</div>`;
@@ -304,24 +313,29 @@ export function checkSayHTML(a, actual) {
       : gap < 0 ? `Il manque <b>${amt(-gap)}</b> : noté « Non suivi » (dépense).` : `Il y a <b>${amt(gap)}</b> de plus : noté « Non suivi » (revenu).`;
 }
 
-// Vérifier un solde (D9) : « Combien as-tu vraiment dessus ? », pavé prérempli avec le solde de l'app. « C'est juste » note
-// la vérification ; un autre montant la note aussi et corrige : le solde de départ si le portefeuille n'a pas d'autre
-// opération, sinon l'écart devient une opération « Non suivi ». Résout 'ok', 'fixed', ou null (feuille fermée).
-export function openCheckSheet(a) {
+// Vérifier un solde (D9) : « Combien as-tu vraiment dessus ? », pavé prérempli avec le solde de l'app (ou, pour une
+// vérification ouverte, avec ce qu'on avait compté). « C'est juste » note la vérification. Un autre montant : sans autre
+// opération, le solde de départ se corrige ; sinon l'écart (2026-12-10, avec l'utilisateur) — ne pas le noter d'office
+// mais aider à le retrouver : voir ce qui s'est passé depuis le dernier compte juste (la vérification reste ouverte, le
+// Journal la suit), noter l'oubli, ou « Je ne sais pas » : l'écart en « Non suivi », après confirmation.
+// Résout 'ok', 'fixed', 'open' (on cherche) ou null (feuille fermée).
+export function openCheckSheet(a, { counted = null } = {}) {
   return new Promise(resolve => {
     let out = null;
     // l'écart se compte toujours contre le vrai solde de l'app ; un solde déjà négatif (données anciennes) part de 0 au
     // pavé, et « C'est juste » n'apparaît que si le montant tapé est exactement ce solde
     const real = balances()[a.id] || 0;
-    const known = Math.max(0, real);
+    const known = counted ?? Math.max(0, real);
     let actual = known;
     const s = openSheet(`<div class="check-sheet">
       <div class="e-head">${sheetHead({ title: esc(a.name), pill: accountPill(a) })}
         <button type="button" class="iconbtn soft close" data-close aria-label="Fermer">${icon('x')}</button></div>
-      <p class="ck-q">Combien as-tu vraiment dessus ?</p>
-      <div class="e-stage"><div class="e-expr" data-expr></div><div class="e-say" data-say></div></div>
-      <div data-pad></div>
-      <button type="button" class="btn primary" data-ok></button>
+      <div data-step>
+        <p class="ck-q">Combien as-tu vraiment dessus ?</p>
+        <div class="e-stage"><div class="e-expr" data-expr></div><div class="e-say" data-say></div></div>
+        <div data-pad></div>
+        <button type="button" class="btn primary" data-ok></button>
+      </div>
     </div>`, { label: `Vérifier ${a.name}`, onClose: () => resolve(out) });
     const exprEl = $('[data-expr]', s.el), say = $('[data-say]', s.el), ok = $('[data-ok]', s.el);
     const amt = v => money(v, { cur: a.currency });
@@ -333,8 +347,9 @@ export function openCheckSheet(a) {
       exprEl.innerHTML = pad && pad.caret() < expr.length ? exprCharsHTML(expr, { cur: a.currency, caret: pad.caret() })
         : exprHTML(expr, { cur: a.currency, typed: !!key && key !== 'del' && key !== 'caret' });
       const gap = actual - real;
-      say.innerHTML = checkSayHTML(a, actual);
-      ok.innerHTML = `${icon('check')}${gap ? `Corriger à ${amt(actual)}` : 'C’est juste'}`;
+      say.innerHTML = !gap ? 'C’est ce que dit Bougette.' : !accountTxCount(a.id) ? `Le solde de départ passera à <b>${amt(actual)}</b>.`
+        : gap < 0 ? `Il manque <b>${amt(-gap)}</b> par rapport à Bougette.` : `Il y a <b>${amt(gap)}</b> de plus que dans Bougette.`;
+      ok.innerHTML = `${icon('check')}${gap ? (accountTxCount(a.id) ? 'Continuer' : `Corriger à ${amt(actual)}`) : 'C’est juste'}`;
       fitText(exprEl, '.e-expr', 24);
     };
     pad = keypad($('[data-pad]', s.el), {
@@ -363,16 +378,58 @@ export function openCheckSheet(a) {
       paint(actual, pad.expr(), 'caret');
     });
     $('[data-close]', s.el).onclick = () => { buzz(6); s.close(); };
+    const done = () => { const o = openCheck(); if (o && o.wallet === a.id) setOpenCheck(null); };
     ok.onclick = async () => {
       if (pad.hasOp()) pad.resolve();
       const gap = actual - real;
-      if (!(await checkWallet(a.id, actual))) return;
-      out = gap ? 'fixed' : 'ok';
-      buzz(12);
-      s.close();
+      // juste, ou sans autre opération (le solde de départ se corrige) : comme avant
+      if (!gap || !accountTxCount(a.id)) {
+        if (!(await checkWallet(a.id, actual))) return;
+        done();
+        out = gap ? 'fixed' : 'ok';
+        buzz(12);
+        s.close();
+        return;
+      }
+      buzz(8);
+      gapStep(gap);
     };
+    /** L'écart : le retrouver avant de le noter. @param {number} gap ce qu'on a compté − le solde de l'app */
+    function gapStep(gap) {
+      const since = checkedOn(a.id);
+      const n = transactions().filter(t => !t.void && !t.planned && (t.accountId === a.id || t.toAccountId === a.id) && (!since || t.date >= since)).length;
+      const miss = gap < 0;
+      $('[data-step]', s.el).innerHTML = `
+        <p class="ck-big ${miss ? 'loss' : 'gain'}">${miss ? `Il manque ${amt(-gap)}` : `${amt(gap)} de plus`}</p>
+        <p class="ck-say">Tu as compté <b>${amt(actual)}</b>, Bougette attendait ${amt(real)}.${since ? `<br>Le <b>${shortDay(since)}</b>, ton compte tombait juste : l’écart vient de ce qui s’est passé depuis.` : ''}</p>
+        <div class="group menu bp-acts ck-acts">
+          <button type="button" class="row menu-row" data-gap-see><span class="pill acc">${icon('list-bullets')}</span><div class="main"><div class="t">${since ? `Voir ce qui s’est passé depuis le ${shortDay(since)}` : `Voir les opérations de ${esc(a.name)}`}</div><div class="s wrap">${n} opération${n > 1 ? 's' : ''}, pour repérer une erreur</div></div></button>
+          <button type="button" class="row menu-row" data-gap-add><span class="pill acc">${icon('plus')}</span><div class="main"><div class="t">${miss ? 'J’ai oublié une dépense' : 'J’ai oublié une entrée d’argent'}</div><div class="s wrap">La noter maintenant, ${amt(Math.abs(gap))}</div></div></button>
+        </div>
+        <button type="button" class="btn primary" data-gap-fix>${icon('check')}Je ne sais pas · corriger à ${amt(actual)}</button>
+        <p class="ck-note">Les ${amt(Math.abs(gap))} seront notés comme ${miss ? 'dépense' : 'revenu'} inconnu${miss ? 'e' : ''}.</p>`;
+      const keep = () => setOpenCheck({ wallet: a.id, counted: actual, since });
+      $('[data-gap-see]', s.el).onclick = () => { buzz(6); keep(); out = 'open'; s.close(); afterSheets(() => { location.hash = opsHref({ acc: a.id, from: since, to: since ? today() : null }); }); };
+      $('[data-gap-add]', s.el).onclick = () => {
+        buzz(6); keep(); out = 'open'; s.close();
+        afterSheets(() => import('./entry.js').then(m => m.openEntry({ type: miss ? 'expense' : 'income', accountId: a.id, amount: Math.abs(gap) })));
+      };
+      $('[data-gap-fix]', s.el).onclick = async () => {
+        buzz(6);
+        const yes = await confirmSheet({ title: `Noter ${amt(Math.abs(gap))} comme ${miss ? 'dépense' : 'revenu'} inconnu${miss ? 'e' : ''} ?`,
+          text: `Le solde de ${esc(a.name)} passe à ${amt(actual)}. L’écart se lit en « Non suivi ».`, yes: 'Noter' });
+        if (!yes || !(await checkWallet(a.id, actual))) return;
+        done();
+        out = 'fixed';
+        buzz(12);
+        s.close();
+      };
+    }
   });
 }
+
+/** « 5 déc » (l'année si ce n'est pas celle-ci). @param {string} d */
+const shortDay = d => (d.slice(0, 4) === today().slice(0, 4) ? new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${d}T00:00:00Z`)).replace('.', '') : yearDate(d));
 
 let showArchived = false, searching = false, allCurs = false;
 window.addEventListener('bougette:space', () => { showArchived = searching = allCurs = false; });

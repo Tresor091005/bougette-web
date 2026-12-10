@@ -1445,11 +1445,14 @@ function budgetForm(s, b, ctx, cur) {
     const upTo = other.repeat ? ow.end : other.end;
     const amt = money(periodAmount(other, ow), { cur: other.currency });
     const what = other.repeat ? `${c.name} a déjà un budget de ${amt} ${rhythmWords(other)}.` : `${c.name} a déjà ${amt} jusqu’au ${shortDate(other.end)}.`;
+    // dans une autre monnaie que la principale (2026-12-10, avec l'utilisateur) : il ne compte déjà plus, on le dit — le
+    // remplacer tout de suite est alors le choix évident
+    const foreign = other.currency !== settingsOf(s).currency ? ` En ${currencyOf(other.currency)?.long || other.currency}, il ne compte plus dans Disponible.` : '';
     if (cur) fail(`${what} Un seul budget à la fois : supprime ou arrête l’autre d’abord.`, 'overlap', { id: other.id });
     // commencer après : le lendemain de sa période (chaque mois : le mois suivant)
     let after = shiftDay(upTo, 1);
     if (period === 'month' && budgetMonth(after, ms).start < after) after = shiftDay(budgetMonth(after, ms).end, 1);
-    fail(what, 'partial', { id: other.id, end: upTo, after, repeat: other.repeat });
+    fail(what + foreign, 'partial', { id: other.id, end: upTo, after, repeat: other.repeat });
   }
   // principale et sous-catégories : même base
   const ref = nb.start > ctx.today ? nb.start : ctx.today;

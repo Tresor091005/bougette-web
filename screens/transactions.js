@@ -15,13 +15,13 @@
 import {
   settings, moves, account, accounts, category, byDateDesc, txCur, topOf, categoryLabel, allCategories,
   balances, totalBalance, otherTotals, reserveById, dueItems,
-  inTotalIds, seenInAll,
+  inTotalIds, seenInAll, openCheck, setOpenCheck, checkedOn, checkWallet,
 } from '../core/store.js';
 import { RES } from '../domain/words.js';
 import { dueRowsHTML, wireDues } from './dues-ui.js';
 import { money, esc, today, period, parse, windowOf, windowFor, dayLabel, shortDate, addDays, yearDate } from '../core/format.js';
 import { icon, catIcon } from '../core/icons.js';
-import { fitText, buzz, reducedMotion, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, $, $$ } from '../core/ui.js';
+import { fitText, buzz, reducedMotion, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, toast, $, $$ } from '../core/ui.js';
 import { txRow, wireTxList } from './common.js';
 import { pickAccount, pickCategory, pickDate } from './pickers.js';
 import { topbarHTML, sheetHead } from './parts.js';
@@ -56,6 +56,27 @@ export function opsHref({ acc = null, cat = null, exact = null, res = null, type
   const s = q.toString();
   return '#/operations' + (s ? '?' + s : '');
 }
+/**
+ * La ligne de vérification sous le solde d'un portefeuille (2026-12-10, avec l'utilisateur ; discrète, pas de bandeau) :
+ * son dernier compte juste et « Vérifier » ; une vérification ouverte, l'écart qui reste (« Espèces : il manque 500 F
+ * depuis le 5 déc · Revérifier ») ou, s'il est comblé, « ✓ Ça tombe juste · Valider ». Toujours le nom du portefeuille :
+ * on corrige au bon endroit. @param {any} acc @param {number} bal
+ */
+function checkLineHTML(acc, bal) {
+  const o = openCheck();
+  const amt = (/** @type {number} */ v) => money(v, { cur: acc.currency });
+  const since = checkedOn(acc.id);
+  const day = (/** @type {string} */ d) => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDate(d));
+  if (o && o.wallet === acc.id) {
+    const gap = o.counted - bal;
+    if (!gap) return `<button type="button" class="ops-chk gain" data-chk-line>✓ Ça tombe juste <span class="dot">·</span> <b>Valider</b></button>`;
+    const what = gap < 0 ? `il manque ${amt(-gap)}${o.since ? ` depuis le ${day(o.since)}` : ''}` : `${amt(gap)} de plus que Bougette`;
+    return `<button type="button" class="ops-chk ${gap < 0 ? 'loss' : 'warn'}" data-chk-line>${esc(acc.name)} : ${what} <span class="dot">·</span> <b>Revérifier</b>
+      <span class="ops-chk-s">Tu as compté ${amt(o.counted)}, Bougette dit maintenant ${amt(bal)}.</span></button>`;
+  }
+  return `<button type="button" class="ops-chk" data-chk-line>${since ? `✓ Juste le ${day(since)}` : 'Jamais vérifié'} <span class="dot">·</span> <b>Vérifier</b></button>`;
+}
+
 // Filtres lus dans l'adresse ; un portefeuille, une catégorie ou une réserve disparus sont ignorés.
 function readFilters() {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
@@ -298,6 +319,7 @@ export function render(app, ctx) {
       <div class="big${bal < 0 ? ' neg' : ''}">${splitAmount(Math.abs(bal), { cur, neg: bal < 0 })}</div>
       ${others.length ? `<div class="sub">et ${others.length} autre${others.length > 1 ? 's' : ''} devise${others.length > 1 ? 's' : ''}</div>` : ''}
       <button type="button" class="ops-wal" data-wal>${acc ? '' : icon('wallet')}<span>${esc(acc ? acc.name : 'Tous les portefeuilles')}</span>${icon('caret-down')}</button>
+      ${acc && !acc.archived ? checkLineHTML(acc, bal) : ''}
       ${res ? `<button type="button" class="fchip on ops-res" data-resx aria-label="Retirer le filtre : ${RES.one} ${esc(res.name)}">${res.category ? catIcon(category(res.category)?.icon || 'dots-three') : icon('piggy-bank')}<span>${esc(res.name)}</span>${icon('x')}</button>` : ''}
     </section>
     <div data-period></div>
@@ -526,6 +548,21 @@ export function render(app, ctx) {
     if (id) setFilters({ acc: id === '*' ? null : id });
   };
   wireTxList(listEl);
+  // la vérification du portefeuille choisi (2026-12-10, avec l'utilisateur) : Vérifier, Revérifier (ce qu'on avait compté
+  // revient dans le pavé), Valider (le compte tombe juste : la vérification se note et se ferme)
+  const chk = $('[data-chk-line]', app);
+  if (chk && acc) chk.onclick = async () => {
+    buzz(6);
+    const o = openCheck();
+    const mine = o && o.wallet === acc.id ? o : null;
+    if (mine && mine.counted === (balances()[acc.id] || 0)) {
+      if (await checkWallet(acc.id, mine.counted)) { setOpenCheck(null); toast(`${acc.name} : c’est juste`); ctx.refresh?.(); }
+      return;
+    }
+    const { openCheckSheet } = await import('./accounts.js');
+    await openCheckSheet(acc, { counted: mine ? mine.counted : null });
+    ctx.refresh?.();
+  };
   // en quittant le Journal (vers un autre écran), la recherche se referme : un lien venu de Budget montre sa période
   return () => { if (location.hash.split('?')[0] !== '#/operations') { f.q = ''; f.find = false; } };
 }

@@ -50,6 +50,10 @@
 .e-arrow[disabled] { opacity: .5; }
 .e-arrow .ic { width: 16px; height: 16px; color: var(--ink-2); }
 .e-from .e-wallet { flex: 0 1 auto; }
+.e-from { flex-wrap: wrap; } /* la ligne d'une vérification en cours passe dessous */
+.e-from .e-vf { font-size: var(--fs-2nd); font-weight: 600; color: var(--acc); padding: 0 var(--sp-3); min-height: 44px; }
+.e-vf-line { flex-basis: 100%; text-align: center; font-size: var(--fs-meta); color: var(--loss); }
+.e-vf-line.ok { color: var(--gain); }
 .e-from .e-wallet.tw { flex: 1 1 0; gap: var(--sp-3); padding: 0 var(--sp-3); justify-content: center; }
 
 .e-stage { flex: 1; min-height: 112px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
@@ -1353,3 +1357,31 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 button.rp-aside { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 button.rp-aside .rp-line { display: flex; }
 
+
+/* les notes d'une nouvelle version (2026-12-10) : une liste de points courts, lisible */
+.upd-notes { margin: var(--sp-4) 0 var(--sp-6); color: var(--ink); font-size: var(--fs-2nd); }
+.upd-list { margin: 0; padding-left: var(--sp-6); }
+.upd-list li + li { margin-top: var(--sp-3); }
+.upd-p { margin: 0 0 var(--sp-3); }
+
+/* la vérification sous le solde d'un portefeuille (2026-12-10) : une ligne discrète, l'écart en couleur */
+.ops-chk { display: block; margin: var(--sp-4) auto 0; font-size: var(--fs-2nd); color: var(--ink-2); text-align: center; }
+.ops-chk b { color: var(--ink); font-weight: 600; }
+.ops-chk .dot { color: var(--ink-3); }
+.ops-chk.loss { color: var(--loss); }
+.ops-chk.warn { color: var(--c3); }
+.ops-chk.gain { color: var(--gain); }
+.ops-chk-s { display: block; margin-top: var(--sp-1); font-size: var(--fs-meta); color: var(--ink-3); }
+/* l'écart, dans la feuille de vérification */
+.ck-big { margin: var(--sp-3) 0 var(--sp-2); font-size: 28px; font-weight: 600; letter-spacing: -.02em; line-height: 1.2; } /* hors échelle : chiffre */
+.ck-big.loss { color: var(--loss); }
+.ck-big.gain { color: var(--gain); }
+.ck-say { margin: 0; font-size: var(--fs-2nd); color: var(--ink-2); line-height: 1.5; }
+.ck-say b { color: var(--ink); }
+.ck-acts { margin: var(--sp-6) 0; }
+.ck-note { margin: var(--sp-3) 0 0; text-align: center; font-size: var(--fs-meta); color: var(--ink-3); }
+
+/* Portefeuilles : où en est la vérification (2026-12-10) */
+.wrow .s .loss { color: var(--loss); }
+.wrow .s .gain { color: var(--gain); }
+.wrow .s .w-warn { color: var(--c3); }

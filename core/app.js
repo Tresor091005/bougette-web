@@ -2,7 +2,7 @@
 // Moi #/portefeuilles, #/reglages/monnaie, #/reglages/categories ; #/bienvenue ; les anciennes #/budgets et #/analyses
 // mènent à #/mois),
 // dock flottant (D9) avec bouton + central, rendu à chaque changement des données.
-import { settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace } from './store.js';
+import { settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, openCheck, budgetView } from './store.js';
 import { icon } from './icons.js';
 import { spaceHead } from './avatar.js';
 import { currentSpace } from './spaces.js';
@@ -162,13 +162,19 @@ function render({ keepScroll = false, y: backY = undefined } = {}) {
 }
 
 let dock = null;
-// Pastille de l'onglet Budget (2026-11-10) : seulement pour des faits objectifs, tant qu'ils durent — un budget dépassé,
+// Pastille de l'onglet Budget (2026-11-10) : seulement pour des faits objectifs, tant qu'ils durent — un budget dépassé, Disponible négatif, une habitude en rouge (2026-12-10),
 // une réserve échue (pas remplie) ou pour laquelle rien n'est prévu, une épargne en négatif (D17 revu le 2026-11-20). Pas « argent à répartir » (une décision à prendre, rappelée par la cloche), pas de
 // clignotement.
 function budgetNeedsLook() {
   try {
     if (!settings().onboarded) return false;
-    if (budgetReport().over.length) return true;
+    const r = budgetReport();
+    if (r.over.length) return true;
+    // Disponible négatif (2026-12-10, avec l'utilisateur) : ce qui est prévu dépasse l'argent qu'on a — un fait, pas une
+    // estimation (les revenus attendus n'y entrent pas) ; une habitude en rouge (bien au-dessus de d'habitude à ce stade) :
+    // on en sort en lui donnant un budget, depuis sa page
+    if (r.available < 0) return true;
+    if (budgetView().watch.some((/** @type {any} */ h) => h.pace?.tone === 'strong')) return true;
     // une échéance du jour ou en retard (D18), rentrées comprises : Confirmer reste à faire
     if (duesToLook().length) return true;
     // épargne : réserve échue pas remplie ou sans rien de prévu, solde négatif ; pas « Prête … trop tard » ni « Il manquera … », ni l'objectif (D17)
@@ -209,6 +215,12 @@ function renderTabbar(active) {
     if (a.dataset.on !== key) { a.innerHTML = t.id === 'me' ? `<span class="tab-ava">${spaceHead(currentSpace())}</span>` : icon(t.icon, '', on ? 'fill' : 'regular'); a.dataset.on = key; }
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+    // une vérification ouverte (2026-12-10, avec l'utilisateur) : la pastille du Journal, comme celle de Plan
+    if (a.dataset.tab === 'ops') {
+      const chk = !!openCheck();
+      a.classList.toggle('alert', chk);
+      a.setAttribute('aria-label', chk ? `${t.label} (une vérification en cours)` : t.label);
+    }
     if (a.dataset.tab === 'month') {
       const look = budgetNeedsLook();
       a.classList.toggle('alert', look);

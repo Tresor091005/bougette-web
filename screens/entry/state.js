@@ -3,7 +3,7 @@
 // Une seule feuille pour noter et programmer (2026-11-26, avec l'utilisateur) : la date décide. Aujourd'hui ou passée :
 // on note (la saisie habituelle, rien de plus). À venir, ou une répétition (st.when) : on programme (planning) et la
 // feuille se transforme sur place.
-import { account, category, accounts, categories, subcategories, pref, accCur, balances, savingsReport, spendImpact, dueRange, scheduleById } from '../../core/store.js';
+import { account, category, accounts, categories, subcategories, pref, accCur, balances, savingsReport, spendImpact, dueRange, scheduleById, openCheck } from '../../core/store.js';
 import { today } from '../../core/format.js';
 import { UNTRACKED } from '../../domain/defaults.js';
 import { entryDraft, balanceAfter, entrySig, edited, reserveUsable, clampDate } from '../../domain/entry-rules.js';
@@ -18,6 +18,7 @@ export const UNTRACKED_IDS = new Set(Object.values(UNTRACKED));
  *   editing: boolean, canPlan: boolean, held: boolean, bounds: { min: string|null, max: string }|null,
  *   prePlan: { accountId: string, reserveId: string|null, other: boolean, swapped: string|null }|null,
  *   aside: boolean,
+ *   canCheck?: boolean, check?: () => void,
  *   canFuture: boolean, planAsked: boolean, prefer: string|null, wasPlanning: boolean, onCreated: ((made: any) => void)|null, plan: Record<string, any>|null,
  *   planned: { amount: number, currency: string }|null,
  *   st: any, opType: string, copyFrom: string|null,
@@ -67,7 +68,8 @@ export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, 
   const st = {
     type: src?.type || type,
     amount: src?.amount || amount || 0,
-    accountId: tx?.accountId || live(ref?.accountId) || accountId || (last && !last.archived ? last.id : firstAcc),
+    // une vérification ouverte : la saisie part sur ce portefeuille (2026-12-10, avec l'utilisateur)
+    accountId: tx?.accountId || live(ref?.accountId) || accountId || openCheck()?.wallet || (last && !last.archived ? last.id : firstAcc),
     toAccountId: tx?.toAccountId || live(ref?.toAccountId) || toAccountId || null,
     categoryId: tx?.categoryId || (ref?.categoryId && category(ref.categoryId) && !category(ref.categoryId).archived ? ref.categoryId : null),
     date: tx?.date || date || plan?.start || (due ? (due.date < today() ? due.date : today()) : today()),

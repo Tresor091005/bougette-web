@@ -33,15 +33,15 @@
 // budget déjà partie dès le choix, puis de cette dépense à chaque chiffre (hachurée pour une habitude sans budget),
 // rouge si elle le fait dépasser ; une phrase seulement alors (« Sorties : 8 500 F de trop »). Rien de plus.
 // Toute écriture passe par le magasin (commandes du domaine) ; rien n'est écrit ici en direct.
-import { category, accounts, balances, transactions } from '../core/store.js';
-import { openSheet, keypad, exprCharsHTML, buzz, seg, wireSeg, shake, setSeg, $, $$ } from '../core/ui.js';
+import { category, account, accounts, balances, transactions } from '../core/store.js';
+import { openSheet, keypad, exprCharsHTML, buzz, seg, wireSeg, shake, setSeg, afterSheets, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { today, dayLabel, parse, addDays } from '../core/format.js';
 import { pickDate } from './pickers.js';
 import { pickWhen, whenPhrase } from './when-sheet.js';
 import { pickEnd } from './due-page.js';
 import { monthlyHabit } from '../domain/when.js';
-import { openAccountSheet } from './accounts.js';
+import { openAccountSheet, openCheckSheet } from './accounts.js';
 import { entryState, checking, cur, dirty, planning, syncMode } from './entry/state.js';
 import { endLabel } from './entry/plan.js';
 import { paintAmount } from './entry/amount.js';
@@ -79,10 +79,14 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
   // arrive), à n'importe quelle date ; pas de dépense, pas de vérification de solde
   const E = entryState({ type, tx, copy, accountId, toAccountId, reserveId, due, date, amount, onSaved, plan, onCreated, aside });
   const { st, editing, canPlan, held, bounds } = E;
+  // « Vérifier » à côté du portefeuille (2026-12-10, avec l'utilisateur : le rond balance, personne ne le comprenait) : la
+  // saisie se ferme, la vérification de ce portefeuille s'ouvre ; pas en modifiant, ni pour une échéance ou une mise de côté
+  E.canCheck = !(editing || due || aside);
+  E.check = () => { const a = account(st.accountId); if (!a) return; buzz(6); s.close(); afterSheets(() => openCheckSheet(a)); };
 
   const s = openSheet(`<div class="entry">
     <div class="e-head">${seg(TYPES, E.opType, `type-seg${held ? ' locked' : ''}`)}
-      ${editing || due || aside ? '' : `<button type="button" class="iconbtn soft e-chk" data-chk aria-pressed="false" aria-label="Vérifier un solde">${icon('scales')}</button>`}
+      ${''/* le rond balance (vérifier un solde) n'est plus là : « Vérifier » est à côté du portefeuille (2026-12-10, avec l'utilisateur) */}
       <button type="button" class="iconbtn soft close" data-close aria-label="Fermer">${icon('x')}</button></div>
     <div class="e-from" data-from></div>
     <div class="e-stage">

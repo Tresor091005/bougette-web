@@ -4,10 +4,11 @@
 // Arrondi des estimations (2026-11-12, D0) : le pas de la monnaie principale auquel s'arrondit ce que Bougette estime
 // (habitudes, Marge) ; ce qu'elle propose (ce qui manque à une épargne) va au-dessus ; par défaut celui de la table des
 // devises, mémorisé par devise.
-import { settings, setSettings } from '../core/store.js';
+import { settings, setSettings, budgetsNotIn, endBudgets, dueItems } from '../core/store.js';
+import { DUE } from '../domain/words.js';
 import { money, esc, currency, currencyOf, DEFAULT_FMT, stepChoices, stepOf, approx } from '../core/format.js';
 import { icon } from '../core/icons.js';
-import { seg, wireSeg, buzz, toast, fitText, $ } from '../core/ui.js';
+import { seg, wireSeg, buzz, toast, fitText, menuSheet, $ } from '../core/ui.js';
 import { pickCurrency } from './pickers.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML } from './parts.js';
 
@@ -58,8 +59,29 @@ export function render(app, { back, refresh }) {
   $('[data-cur]', app).onclick = async () => {
     const code = await pickCurrency({ current: settings().currency, title: 'Monnaie principale' });
     if (!code || code === settings().currency) return;
+    // ses budgets dans l'ancienne monnaie ne compteront plus dans Disponible (2026-12-10, avec l'utilisateur : « Avertir et
+    // arrêter ») : le dire, et proposer de les arrêter à la fin de leur période (leur passé reste) ou de les garder
+    const old = settings().currency, left = budgetsNotIn(code);
+    const say = (/** @type {string} */ k) => currencyOf(k).long || k; // « FCFA », pas « XOF »
+    const dues = new Set(dueItems().filter(d => d.currency === old).map(d => d.key)).size;
+    let stop = false;
+    if (left.length) {
+      const n = left.length, many = n > 1;
+      const k = await menuSheet({
+        title: `${many ? `Tes ${n} budgets sont` : 'Ton budget est'} en ${esc(say(old))}`,
+        text: `En ${esc(say(code))}, ${many ? 'ils ne compteront plus' : 'il ne comptera plus'} dans Disponible.${dues ? ` ${dues > 1 ? `Tes ${dues} ${DUE.many} en ${esc(say(old))} non plus` : `${DUE.adj('Ton', 'Ta')} ${DUE.one} en ${esc(say(old))} non plus`}.` : ''}`,
+        items: [
+          { key: 'stop', icon: 'pause', label: many ? 'Les arrêter' : 'L’arrêter', note: 'À la fin de leur période en cours ; leur passé reste' },
+          { key: 'keep', icon: 'check', label: many ? 'Les garder' : 'Le garder', note: 'Sans compter dans Disponible' },
+        ] });
+      if (!k) return;
+      stop = k === 'stop';
+    }
     // l'écriture est asynchrone : on redessine une fois enregistrée, sinon l'écran montre encore l'ancienne devise
-    if (await setSettings({ currency: code })) refresh();
+    if (await setSettings({ currency: code })) {
+      if (stop && (await endBudgets(left))) toast(left.length > 1 ? `${left.length} budgets arrêtés` : 'Budget arrêté');
+      refresh();
+    }
   };
   $('[data-reset]', app).onclick = () => {
     setSettings({ fmt: { ...settings().fmt, group: DEFAULT_FMT.group, pos: DEFAULT_FMT.pos } });

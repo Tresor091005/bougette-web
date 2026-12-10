@@ -28,6 +28,24 @@ const VERSION = versionLabel(APP_VERSION);
  * sa taille, ses notes, et « Télécharger et installer » (une copie de sécurité d'abord, puis l'installation d'Android).
  * Ouverte depuis la cloche ou le toast d'une version importante, la version est déjà là (preset).
  */
+/**
+ * Les notes d'une version, lisibles (2026-12-10, avec l'utilisateur : un bloc de texte gris « ne ressemblait à rien ») :
+ * chaque ligne « - … » devient un point d'une liste, les autres lignes des paragraphes. @param {string} notes
+ */
+export function notesHTML(notes) {
+  const out = [];
+  let list = [];
+  const flush = () => { if (list.length) out.push(`<ul class="upd-list">${list.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`); list = []; };
+  for (const raw of String(notes || '').split('\n')) {
+    const l = raw.trim();
+    if (/^[-•*]\s+/.test(l)) { list.push(l.replace(/^[-•*]\s+/, '')); continue; }
+    flush();
+    if (l) out.push(`<p class="upd-p">${esc(l)}</p>`);
+  }
+  flush();
+  return out.join('');
+}
+
 export async function openUpdateSheet(/** @type {any} */ preset = null) {
   let u = preset?.newer ? preset : null;
   if (!u) {
@@ -39,7 +57,8 @@ export async function openUpdateSheet(/** @type {any} */ preset = null) {
   const mo = found.size ? ` · ${Math.round(found.size / 1e6)} Mo` : '';
   const s = openSheet(`<div class="confirm upd">
     ${sheetHead({ title: 'Nouvelle version' })}
-    <p class="muted" data-u><b>Version du ${esc(versionLabel(found.tag || ''))}</b>${mo}${found.notes ? `<br>${esc(found.notes).replace(/\n/g, '<br>')}` : ''}</p>
+    <p class="muted" data-u><b>Version du ${esc(versionLabel(found.tag || ''))}</b>${mo}</p>
+    ${found.notes ? `<div class="upd-notes">${notesHTML(found.notes)}</div>` : ''}
     <button class="btn primary" data-go>Télécharger et installer</button>
     <button class="btn ghost" data-no>Plus tard</button></div>`, { label: 'Nouvelle version' });
   const msg = /** @type {HTMLElement} */ ($('[data-u]', s.el)), go = /** @type {HTMLButtonElement} */ ($('[data-go]', s.el));

@@ -396,6 +396,21 @@ export const updateBudget = (id, changes, { onError: own = null } = {}) => runOw
 export const deleteBudget = id => run([{ type: 'budget.delete', id }]);
 // Arrêter un budget qui se répète (2026-12-01, avec l'utilisateur) : il finit à la fin de sa période en cours.
 export const stopBudget = (id, { onError: own = null } = {}) => runOwn([{ type: 'budget.stop', id }], own);
+/**
+ * Changer de monnaie principale (2026-12-10, avec l'utilisateur : « Avertir et arrêter ») : les budgets encore en cours ou
+ * à venir dans une autre devise — ils ne compteront plus dans Disponible. @param {string} code
+ */
+export const budgetsNotIn = code => B.budgetsOf(S()).filter(b => (b.repeat || b.end >= today()) && b.currency !== code);
+/**
+ * Les arrêter sans rien perdre : un budget à venir (aucun passé) est supprimé ; un budget qui se répète s'arrête à la fin
+ * de sa période en cours (Arrêter) ; un personnalisé finit déjà à sa date. Leur passé reste dans leurs barres.
+ * @param {B.Budget[]} list
+ */
+export function endBudgets(list) {
+  const t = today();
+  const cmds = list.flatMap(b => (b.start > t ? [{ type: 'budget.delete', id: b.id }] : b.repeat && b.period !== 'custom' ? [{ type: 'budget.stop', id: b.id }] : []));
+  return cmds.length ? run(cmds) : Promise.resolve(true);
+}
 // Reprendre un budget arrêté dont la dernière période n'est pas finie (2026-12-01, avec l'utilisateur) : il se répète de
 // nouveau ; canResume : proposé seulement sans autre budget de sa catégorie après lui.
 export const resumeBudget = (id, { onError: own = null } = {}) => runOwn([{ type: 'budget.resume', id }], own);
@@ -609,6 +624,27 @@ export function pref(key, value) {
   if (value === undefined) return read('pref:' + key, null, prefix);
   write('pref:' + key, value, prefix);
 }
+
+/**
+ * Une vérification ouverte (2026-12-10, avec l'utilisateur) : un écart constaté qu'on cherche encore — le portefeuille, ce
+ * qu'on a compté, le jour du dernier compte juste. Une par espace, dans ses préférences (un état de l'écran, pas une
+ * donnée : rien n'entre dans le journal tant qu'on n'a pas conclu). Fermée quand le compte tombe juste et qu'on valide,
+ * ou quand on note l'écart. @returns {{ wallet: string, counted: number, since: string|null }|null}
+ */
+export function openCheck() {
+  const o = pref('openCheck');
+  const a = o && account(o.wallet);
+  return a && !a.archived && Number.isSafeInteger(o.counted) ? o : null;
+}
+/** @param {{ wallet: string, counted: number, since: string|null }|null} o */
+export const setOpenCheck = o => pref('openCheck', o);
+/** L'écart de la vérification ouverte d'un portefeuille : ce qu'on a compté − le solde de l'app (négatif : il manque), ou null. @param {string} id */
+export function openGap(id) {
+  const o = openCheck();
+  return o && o.wallet === id ? o.counted - (balances()[id] || 0) : null;
+}
+/** Le jour du dernier compte juste d'un portefeuille (toute vérification finie le laisse juste), ou null. @param {string} id */
+export const checkedOn = id => { const a = account(id); return a?.checkedAt ? String(a.checkedAt).slice(0, 10) : null; };
 
 // Le ⓘ à côté de « d'habitude » (2026-11-30, avec l'utilisateur : Moi › Affichage, « Expliquer “d'habitude” ») : allumé par
 // défaut, un réglage du téléphone commun aux espaces ; éteint, aucun ⓘ nulle part (la phrase reste).
