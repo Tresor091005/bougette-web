@@ -19,11 +19,12 @@ import { settings, category, budgetById, budgetClash, createBudget, updateBudget
 import { remindLater, assigned } from '../core/assign.js';
 import { today, esc, shortDate, money, approx } from '../core/format.js';
 import { icon, catIcon } from '../core/icons.js';
-import { openSheet, keypad, exprHTML, buzz, toast, fitText, noticeHTML, confirmSheet, afterSheets, $, $$ } from '../core/ui.js';
+import { openSheet, keypad, exprHTML, exprCharsHTML, buzz, toast, fitText, noticeHTML, confirmSheet, afterSheets, $, $$ } from '../core/ui.js';
 import { currentWindow, monthEnd, budgetMonth, habitsLeft, switchDay } from '../domain/budgets.js';
 import { asideTarget, asideAmount } from '../domain/aside.js';
 import { shiftDay } from '../domain/pace.js';
 import { pickCategory, pickDate } from './pickers.js';
+import { tapCaret } from './amount-sheet.js';
 import { sheetActions, sheetHead } from './parts.js';
 
 /** Les trois rythmes, dans l'ordre des gélules. */
@@ -163,16 +164,26 @@ export function openBudgetSheet({ id = null, category: catIn = null, amount: amo
     if (!(await createBudget(prev ? { ...data(), start: after, from: prev.id } : { ...data(), start: after }, { onError: showErr, stop: c.repeat ? c.id : null }))) { paint(); return; }
     assigned(); buzz(12); s.close(); toast(`Budget créé, à partir du ${shortDate(after)}`);
   };
+  /** @type {ReturnType<typeof keypad>|null} */
+  let padRef = null;
+  // le montant, avec son curseur quand on l'a déplacé (2026-12-10, avec l'utilisateur : comme la saisie et les autres
+  // feuilles, toucher le montant place le curseur ; avant, il fallait tout effacer pour corriger un chiffre)
+  const paintExpr = (/** @type {string} */ expr, /** @type {string|null} */ key = null) => {
+    exprEl.innerHTML = padRef && padRef.caret() < expr.length ? exprCharsHTML(expr, { cur, caret: padRef.caret() })
+      : exprHTML(expr, { cur, typed: !!key && key !== 'del' && key !== 'caret' });
+    fitText(exprEl, '.e-expr', 24);
+  };
   const pad = keypad($('[data-pad]', el), {
     initial: f.amount, cur, onEnter: () => save.click(),
     onChange: (v, expr = '', key = null) => {
       f.amount = v;
-      exprEl.innerHTML = exprHTML(expr, { cur, typed: !!key && key !== 'del' });
-      fitText(exprEl, '.e-expr', 24);
+      paintExpr(expr, key);
       clearErr(); paint();
     },
   });
+  padRef = pad;
   exprEl.innerHTML = exprHTML(pad.expr(), { cur });
+  tapCaret(exprEl, () => pad, () => cur, () => paintExpr(pad.expr(), 'caret'));
   applyRule();
   paint();
 

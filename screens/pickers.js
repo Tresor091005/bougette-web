@@ -91,12 +91,12 @@ export const noWalletsHTML = (text = 'Pas encore de portefeuille') => emptyState
 // Liste de portefeuilles avec solde. exclude : portefeuille à masquer ; currency : seuls ceux de cette devise sont
 // proposés (virement : jamais entre deux devises, et on ne montre pas ce qu'on ne peut pas choisir).
 // spending (2026-11-13) : le portefeuille d'une dépense — une épargne qui ne permet pas les dépenses n'y est pas proposée
-export function pickAccount({ current = null, exclude = null, currency = null, title = 'Portefeuille', all = false, spending = false } = {}) {
+export function pickAccount({ current = null, exclude = null, currency = null, title = 'Portefeuille', all = false, allLabel = 'Tous les portefeuilles', spending = false } = {}) {
   return new Promise(resolve => {
     let picked = null;
     const bal = balances();
     const list = accounts().filter(a => a.id !== exclude && (!currency || a.currency === currency) && !(spending && a.savings && !a.spendOk));
-    const rows = (all ? [rowHTML({ attrs: 'data-id="*"', pill: `<span class="pill acc">${icon('wallet')}</span>`, title: 'Tous les portefeuilles', end: current === null ? icon('check', 'check') : '' })] : [])
+    const rows = (all ? [rowHTML({ attrs: 'data-id="*"', pill: `<span class="pill acc">${icon('wallet')}</span>`, title: esc(allLabel), end: current === null ? icon('check', 'check') : '' })] : [])
       .concat(list.map(a => {
         const b = bal[a.id] || 0;
         return rowHTML({ attrs: `data-id="${a.id}"`, pill: accountPill(a), title: `${esc(a.name)}${negBadge(a, b)}`,

@@ -1340,4 +1340,7 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .rs-norule { padding-top: 0; }
 /* la barre d'une ligne de budget : fine (2026-12-09, avec l'utilisateur : l'épaisse prenait trop de place sur Plan), sa couleur dit le ton */
 .bar.b-row { height: 6px; margin-top: var(--sp-4); }
+/* « Mis de côté / Repris » se touchent : leur détail, portefeuille par portefeuille (2026-12-10, avec l'utilisateur) */
+button.rp-aside { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.rp-aside .rp-line { display: flex; }
 

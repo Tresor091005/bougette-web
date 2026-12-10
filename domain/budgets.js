@@ -762,12 +762,21 @@ export function categoryBoard(s, today) {
     if (x.top && x.top !== x.categoryId) add(seen, sum, x.top, i, x.amount);
   }
   /** @typedef {{ spent: number, average: number, habit: boolean }} Figures */
-  /** @type {{ id: string, parent: string|null, budgets: BudgetStatus[], main: BudgetStatus|null, spent: number, average: number, habit: boolean, unusual: boolean, problem: boolean, own: Figures, covered: boolean, byParent: boolean, due: boolean }[]} */
+  /** @type {{ id: string, parent: string|null, budgets: BudgetStatus[], main: BudgetStatus|null, spent: number, average: number, habit: boolean, unusual: boolean, problem: boolean, own: Figures & { toPay: number }, covered: boolean, byParent: boolean, due: boolean, fam?: (Figures & { skip: Set<string>, toPay: number })|null }[]} */
   const out = [];
   // couverte : un budget commencé, dans la monnaie principale (un budget à venir ou d'une autre devise ne couvre rien)
   const budgeted = new Set(list.filter(x => x.budget.currency === cur && x.window.start <= today).map(x => x.budget.category));
   // tenues par une échéance du mois (D18) : ni habitude dans la Marge, ni « Plus que d'habitude »
   const dueCats = dueCategories(s, month.start, month.end);
+  // ce que les opérations programmées de dépense prendront encore ce mois, par catégorie (les mêmes que Disponible retient :
+  // budgetReport) : une habitude ne compte que ce qui les dépasse (2026-12-10, avec l'utilisateur : Internet, 15 000 F
+  // programmés et 5 000 F de recharges d'habitude, perdait ses 5 000 F)
+  /** @type {Map<string, number>} */
+  const toPayBy = new Map();
+  for (const d of duesOf(s, today, month.end)) {
+    if (d.kind !== 'expense' || !d.category || d.currency !== cur || !drawsCurrent(s, d)) continue;
+    toPayBy.set(d.category, (toPayBy.get(d.category) || 0) + d.amount);
+  }
   for (const id of expenseOrder(s)) {
     if (id === UNTRACKED.expense) continue;
     const a = /** @type {Row} */ (s.accounts.get(id));
@@ -782,13 +791,32 @@ export function categoryBoard(s, today) {
     const average = usualOf(sum);
     const habit = average > 0 && (seen.get(id)?.size || 0) >= 2;
     const ownAvg = usualOf(sumOwn);
-    const own = { spent: ownSpentIn(spends, { category: id, currency: cur }, month), average: ownAvg, habit: ownAvg > 0 && (seenOwn.get(id)?.size || 0) >= 2 };
+    const own = { spent: ownSpentIn(spends, { category: id, currency: cur }, month), average: ownAvg, habit: ownAvg > 0 && (seenOwn.get(id)?.size || 0) >= 2, toPay: toPayBy.get(id) || 0 };
+    // couverte : un budget (le sien ou celui de sa principale) ; une opération programmée ne la couvre plus (2026-12-10) :
+    // son habitude garde ce qui dépasse ce qui est programmé (toPay)
     const byParent = !!a.parent_id && budgeted.has(a.parent_id), due = dueCats.has(id);
-    const isCovered = budgets.length > 0 || byParent || due;
+    const isCovered = budgets.length > 0 || byParent;
     // « Plus que d'habitude » : seulement hors de tout budget (une sous-catégorie dans le budget de sa principale non)
     const unusual = !isCovered && own.habit && own.spent > own.average * UNUSUAL;
     out.push({ id, parent: a.parent_id || null, budgets, main: budgets.find(x => x.over) || budgets[0] || null, spent, average, habit, unusual,
       problem: unusual || budgets.some(x => x.over), own, covered: isCovered, byParent, due });
+  }
+  // l'habitude d'une catégorie principale (2026-12-10, avec l'utilisateur : Alimentation disait 200 F sur la page Habitudes et
+  // 1 700 F sur sa page, et ses sous-catégories, trop rares une à une, n'étaient comptées nulle part) : toute sa famille,
+  // sauf les sous-catégories tenues par leur propre budget (jamais deux fois). fam : ses chiffres ; skip : ces
+  // sous-catégories ; toPay : ce que les opérations programmées de la famille prendront encore ce mois (revu le 2026-12-10 :
+  // une opération programmée ne retire plus sa sous-catégorie, l'habitude garde ce qui la dépasse). Une sous-catégorie n'a
+  // pas d'habitude à elle : elle compte dans celle de sa principale.
+  for (const x of out) {
+    if (x.parent) { x.fam = null; continue; }
+    const held = out.filter(y => y.parent === x.id && y.budgets.length > 0);
+    const by = (sum.get(x.id) || [0, 0, 0]).slice();
+    for (const y of held) { const o = sumOwn.get(y.id) || [0, 0, 0]; for (let i = 0; i < 3; i++) by[i] -= o[i]; }
+    const used = covered ? by.slice(0, covered) : [];
+    const average = covered ? typical(used) : 0;
+    const kept = out.filter(y => (y.id === x.id || y.parent === x.id) && !held.includes(y));
+    x.fam = { spent: x.spent - held.reduce((n, y) => n + y.own.spent, 0), average, habit: average > 0 && used.filter(v => v > 0).length >= 2, skip: new Set(held.map(y => y.id)),
+      toPay: kept.reduce((n, y) => n + y.own.toPay, 0) };
   }
   return out;
 }
@@ -797,13 +825,17 @@ export function categoryBoard(s, today) {
  * Ce que tes habitudes vont encore prendre ce mois (2026-11-10, « Marge » = Disponible moins ça) : pour chaque catégorie
  * qu'aucun budget en cours ne couvre (ni le sien, ni celui de sa principale) et qui a une habitude, sa moyenne moins ce
  * qu'elle a déjà dépensé ce mois, jamais moins de zéro (ce qui dépasse l'habitude est déjà sorti de Disponible). Chaque
- * catégorie compte pour elle-même (own : une principale sans ses sous-catégories), jamais deux fois. Sans habitude,
- * rien : on ne peut pas la deviner. Une estimation, pas un fait.
- * @param {{ covered?: boolean, budgets: unknown[], own?: { habit: boolean, average: number, spent: number }, habit: boolean, average: number, spent: number }[]} board
+ * catégorie principale compte avec sa famille (fam, revu le 2026-12-10 avec l'utilisateur : ses sous-catégories, sauf
+ * celles qu'un budget ou une échéance tient) ; une sous-catégorie compte dans sa principale, jamais deux fois. Sans
+ * habitude, rien : on ne peut pas la deviner. Une estimation, pas un fait.
+ * @param {{ parent?: string|null, covered?: boolean, budgets: unknown[], own?: { habit: boolean, average: number, spent: number, toPay?: number }, fam?: { habit: boolean, average: number, spent: number, toPay?: number }|null, habit: boolean, average: number, spent: number, toPay?: number }[]} board
  */
 export const habitsLeft = board => board.reduce((n, x) => {
-  const f = x.own || x;
-  return n + (!(x.covered ?? x.budgets.length > 0) && f.habit ? Math.max(0, f.average - f.spent) : 0);
+  // une catégorie principale, sur sa famille (fam, 2026-12-10) ; une sous-catégorie compte dans sa principale
+  if (x.parent) return n;
+  const f = x.fam || x.own || x;
+  // ce qui dépasse aussi les opérations programmées encore à payer ce mois (toPay, déjà dans Disponible ; 2026-12-10)
+  return n + (!(x.covered ?? x.budgets.length > 0) && f.habit ? Math.max(0, f.average - f.spent - (f.toPay || 0)) : 0);
 }, 0);
 
 /**
@@ -897,17 +929,38 @@ export function budgetView(s, today) {
     return [{ id: x.id, x, main, pace, over: main.over, bad: main.over || pace?.verdict === 'above' }];
   }).sort((p, q) => used(q) - used(p));
   const month = budgetMonth(today, st.monthStart);
-  const previous = previousMonths(month, st.monthStart);
-  const need = upStepOf(cur);
-  const watch = [];
-  for (const x of board) {
-    // seulement une habitude (des dépenses dans 2 des 3 mois d'avant) : une première dépense n'est pas « plus que d'habitude »
-    if (x.covered || !x.own.spent || !x.own.habit) continue;
-    const pace = paceOf({ spends, match: o => o.categoryId === x.id, cur, today, current: month, previous, since, skip });
-    if (pace && pace.verdict === 'above' && pace.diff >= need) watch.push({ id: x.id, x, pace, spent: x.own.spent });
+  // « à surveiller » : les habitudes au-dessus de d'habitude à ce stade, celles de la page Habitudes (2026-12-10 : la même
+  // base partout, la catégorie principale et sa famille)
+  const watch = habitView(s, today).rows.filter(h => h.above).map(h => ({ id: h.id, x: h.x, pace: /** @type {any} */ (h.pace), spent: h.spent, usual: h.usual, above: true }));
+  return { month, rows, watch, list: familyRows(rows) };
+}
+
+/**
+ * Une ligne par famille (2026-12-10, avec l'utilisateur : voir Transport et Zem l'un sous l'autre, « majoritairement ce n'est
+ * pas bien ») : quand une catégorie principale a un budget, ses sous-catégories budgétées ne font pas de ligne à elles — on
+ * y descend depuis la page de la principale. Rien de grave (bad : dépassé ou au-dessus de d'habitude) : la principale seule ;
+ * seule une sous-catégorie grave : elle, à la place de la principale (c'est elle qui demande l'attention) ; la principale
+ * grave : la principale (elle englobe tout, la régler règle le reste). Une sous-catégorie dont la principale n'a pas de
+ * budget garde sa ligne. L'ordre reçu est gardé.
+ * @template {{ id: string, x: { parent: string|null }, bad: boolean }} R
+ * @param {R[]} rows @returns {R[]}
+ */
+export function familyRows(rows) {
+  const ids = new Set(rows.map(r => r.id));
+  const out = [];
+  for (const r of rows) {
+    const p = r.x.parent;
+    if (p && ids.has(p)) {
+      // une sous-catégorie dont la principale a un budget : seulement si elle est grave et pas la principale
+      const parent = /** @type {R} */ (rows.find(q => q.id === p));
+      if (r.bad && !parent.bad) out.push(r);
+      continue;
+    }
+    // une principale : cachée si l'une de ses sous-catégories grave la remplace (et qu'elle-même ne l'est pas)
+    if (!r.bad && rows.some(q => q.x.parent === r.id && q.bad)) continue;
+    out.push(r);
   }
-  watch.sort((p, q) => q.pace.diff - p.pace.diff);
-  return { month, rows, watch };
+  return out;
 }
 
 /**
@@ -930,11 +983,13 @@ export function habitView(s, today) {
   const need = upStepOf(cur);
   const rows = [];
   for (const x of board) {
-    if (x.covered || !x.own.habit) continue;
-    const usual = x.own.average, spent = x.own.spent;
-    const pace = spent ? paceOf({ spends, match: o => o.categoryId === x.id, cur, today, current: month, previous, since, skip }) : null;
+    // une catégorie principale, sur sa famille sans ses sous-catégories tenues ailleurs (fam, 2026-12-10)
+    const f = x.fam;
+    if (x.parent || x.covered || !f || !f.habit) continue;
+    const usual = f.average, spent = f.spent;
+    const pace = spent ? paceOf({ spends, match: o => (o.categoryId === x.id || o.top === x.id) && !f.skip.has(o.categoryId), cur, today, current: month, previous, since, skip }) : null;
     const above = !!pace && pace.verdict === 'above' && pace.diff >= need;
-    rows.push({ id: x.id, x, usual, spent, left: Math.max(0, usual - spent), pace, above });
+    rows.push({ id: x.id, x, usual, spent, toPay: f.toPay, left: Math.max(0, usual - spent - f.toPay), pace, above });
   }
   rows.sort((p, q) => Number(q.above) - Number(p.above) || (p.above ? (q.pace?.diff || 0) - (p.pace?.diff || 0) : q.usual - p.usual));
   return { month, rows, total: rows.reduce((n, r) => n + r.left, 0) };
@@ -950,11 +1005,13 @@ export function habitView(s, today) {
  */
 export function planRows(v, max) {
   const ratio = (/** @type {ReturnType<typeof budgetView>['rows'][number]} */ r) => (r.over ? 1e9 + r.main.spent / r.main.amount : r.pace && r.pace.usual > 0 ? r.pace.diff / r.pace.usual : 1e6);
-  const bad = v.rows.filter(r => r.bad).sort((p, q) => ratio(q) - ratio(p));
+  // une ligne par famille (familyRows, 2026-12-10)
+  const rows = v.list || v.rows;
+  const bad = rows.filter(r => r.bad).sort((p, q) => ratio(q) - ratio(p));
   const list = [
     ...bad.map(r => ({ kind: /** @type {const} */ ('budget'), ...r })),
     ...v.watch.map(w => ({ kind: /** @type {const} */ ('watch'), ...w })),
-    ...v.rows.filter(r => !r.bad).map(r => ({ kind: /** @type {const} */ ('budget'), ...r })),
+    ...rows.filter(r => !r.bad).map(r => ({ kind: /** @type {const} */ ('budget'), ...r })),
   ];
   return list.slice(0, Math.max(max, bad.length));
 }

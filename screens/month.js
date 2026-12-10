@@ -230,9 +230,10 @@ export function render(app, ctx) {
 
     ${duesSectionHTML(dues, { shown: duesShown, any: schedules().length > 0 })}
 
+    ${/* plus d'état vide avec un + ici (2026-12-10, avec l'utilisateur) : on crée depuis « Budgets › » ; les habitudes au-dessus de d'habitude ont la forme d'une ligne de budget */ ''}
     ${sectionHTML({ head: titleLink('Budgets', 'data-all'), body: `
-      ${r.list.length ? '' : emptyState('Fixe un montant pour une catégorie : il ne compte plus dans Disponible.', { add: ['data-new', 'Créer un budget'] })}
-      ${catItems.length ? `<div class="group" data-budgets>${catItems.map(planRowHTML).join('')}</div>` : ''}` })}
+      ${catItems.length ? `<div class="group" data-budgets>${catItems.map(planRowHTML).join('')}</div>`
+        : '<p class="muted b-note">Aucun budget pour le moment.</p>'}` })}
 
     ${sectionHTML({ head: titleLink('Épargnes', 'data-all-sav'), body: savingsSectionHTML(reports, savings) })}
 

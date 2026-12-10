@@ -41,7 +41,7 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
         ${kind('0', `<span class="pill acc">${icon('wallet')}</span>`, 'Portefeuille courant', 'Espèces, Mobile Money, compte en banque : l’argent de tous les jours')}
         ${kind('1', `<span class="pill acc">${icon('piggy-bank')}</span>`, 'Épargne', `Livret, tirelire, compte épargne : mis à part, avec un objectif ou des ${RES.many}`)}
         ${accounts().some(x => x.emergency && !x.archived) ? '' : kind('2', accountPill({ kind: 'bank', savings: true, emergency: true }), 'Fonds d’urgence',
-          'De quoi tenir en cas de coup dur, hors du total. 3 mois de dépenses suffisent.')}
+          'De quoi tenir en cas de coup dur, hors de ton solde. 3 mois de dépenses suffisent.')}
       </div>`, { label: 'Nouveau portefeuille' });
     $$('[data-k]', ask.el).forEach(b => (b.onclick = () => {
       buzz(6);
@@ -75,8 +75,8 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
     ${fieldHTML({ label: 'Devise', note: locked ? `${locked} opération${locked > 1 ? 's' : ''} en ${esc(currencyOf(f.currency).long)} : la devise ne peut plus changer.` : '',
       control: `<button type="button" class="field-btn" data-cur ${locked ? 'aria-disabled="true"' : ''}><b data-curl></b>${icon(locked ? 'lock-simple' : 'caret-right')}</button>` })}
     ${hasGoal ? fieldHTML({ label: 'Objectif', control: '<button type="button" class="field-btn" data-goal></button>' }) : ''}
-    ${em ? `<p class="field-note acc-emnote">Hors du total, sans ${RES.one}, dépenses permises. Bougette compte combien de mois de dépenses il couvre : 3 mois suffisent.</p>`
-      : `<div class="group plain acc-total"><button type="button" class="row" data-counted><div class="main"><div class="t">Compter dans le total</div>
+    ${em ? `<p class="field-note acc-emnote">Hors de ton solde, sans ${RES.one}, dépenses permises. Bougette compte combien de mois de dépenses il couvre : 3 mois suffisent.</p>`
+      : `<div class="group plain acc-total"><button type="button" class="row" data-counted><div class="main"><div class="t">Compter dans mon solde</div>
       <div class="s wrap" data-countedl></div></div>${switchHTML(f.counted)}</button>
       ${f.savings ? `<button type="button" class="row" data-spend><div class="main"><div class="t">Permettre les dépenses</div>
       <div class="s wrap" data-spendl></div></div>${switchHTML(f.spendOk)}</button>` : ''}</div>`}
@@ -92,7 +92,8 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
   let name = a?.name || presetName;
 
   /** Ce que veut dire « Compter dans le total », sous l'interrupteur et dans l'aperçu. */
-  const countedText = () => (!f.counted ? 'Ni dans le total ni dans Disponible' : f.savings ? 'Dans le total, pas dans Disponible' : 'Dans le total et dans Disponible');
+  // sous l'interrupteur, court (2026-12-10, avec l'utilisateur) : ce que Disponible en fait
+  const countedText = () => (!f.counted ? 'Ni dans ton solde, ni pour Disponible' : f.savings ? 'Pas pris en compte pour Disponible' : 'Pris en compte pour Disponible');
   /** Le bouton : sans nom, il le réclame (éteint) et la ligne du nom s'entoure ; sinon ce qui sera fait, et à la création le solde. */
   function paintSave() {
     const lack = name.trim() ? '' : 'Donne un nom';
@@ -116,7 +117,7 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
     const pvb = $('[data-pvbal]', el);
     pvb.textContent = money(shown, { cur: f.currency });
     pvb.classList.toggle('loss', shown < 0);
-    sayEl.innerHTML = `<span class="muted">${em ? 'Hors du total' : countedText()}</span>`;
+    sayEl.innerHTML = `<span class="muted">${em ? 'Hors de ton solde' : countedText()}</span>`;
     // un exemple en gris tant qu'il n'y a pas de nom, comme la fiche d'une catégorie
     nameBtn.innerHTML = `<b${named ? '' : ' class="muted"'}>${esc(named ? name.trim() : f.savings ? 'Ex. Livret, Tirelire' : 'Ex. Orange Money, Wave')}</b>${caret}`;
     $('[data-bal]', el).innerHTML = `<b>${esc(money(shown, { cur: f.currency }))}</b>${caret}`;
@@ -229,7 +230,7 @@ async function toggleArchive(a) {
   const bal = balances()[a.id] || 0;
   const ok = await confirmSheet({
     title: `Archiver « ${esc(a.name)} » ?`,
-    text: `Il disparaît des choix. Ses opérations restent dans le Journal.${bal && !a.excluded ? ` Son solde (${money(bal, { cur: a.currency })}) ne comptera plus dans le total.` : ''}`,
+    text: `Il disparaît des choix. Ses opérations restent dans le Journal.${bal && !a.excluded ? ` Son solde (${money(bal, { cur: a.currency })}) ne comptera plus dans ton solde.` : ''}`,
     yes: 'Archiver',
   });
   if (ok && (await updateAccount(a.id, { archived: true }))) toast('Portefeuille archivé');
@@ -282,7 +283,7 @@ export function checkedLabel(at) {
 // ranger (visible seulement en mode « Ranger »). data-q : texte cherché par la loupe (nom et type, sans accents).
 function walletRow(a, b) {
   // hors du total (D11) : listé quand même, marqué
-  const sub = [a.savings ? (a.emergency ? 'Fonds d’urgence' : 'Épargne') : '', KIND_LABEL[a.kind], a.excluded && !a.emergency ? 'hors du total' : ''].filter(Boolean).join(' · ');
+  const sub = [a.savings ? (a.emergency ? 'Fonds d’urgence' : 'Épargne') : '', KIND_LABEL[a.kind], a.excluded && !a.emergency ? 'hors du solde' : ''].filter(Boolean).join(' · ');
   // « mobile money » trouve aussi la monnaie électronique (MTN, Moov…)
   const words = `${a.name} ${KIND_LABEL[a.kind]}${a.kind === 'emoney' ? ' Mobile Money' : ''}`;
   return `<div class="row wrow${a.archived ? ' dim' : ''}"${a.archived ? '' : ` data-rid="${a.id}"`} data-q="${esc(fold(words))}">
@@ -394,13 +395,19 @@ export function render(app, ctx) {
   const archived = allAccounts().filter(a => a.archived);
   const total = totalBalance();
   const others = otherTotals();
+  // le solde (les portefeuilles comptés dans le total, le même qu'à l'accueil, au Journal et au Rapport) et, s'il diffère,
+  // tout ce qu'on a, hors du total compris (2026-12-10, avec l'utilisateur : « compter dans le total » dit seulement ce qu'on
+  // veut voir dans son solde ; ici on veut aussi le vrai total, sans l'afficher deux fois quand c'est le même)
+  const main = settings().currency;
+  const everything = list.filter(a => a.currency === main).reduce((n, a) => n + (bal[a.id] || 0), 0);
 
   app.innerHTML = `<div class="screen accounts no-tabs has-fab">
     ${topbarHTML({ title: 'Portefeuilles', right: list.length ? `<button class="iconbtn" data-find aria-label="Chercher un portefeuille" aria-pressed="${searching}">${icon('magnifying-glass')}</button>${arrangeBtnHTML()}` : '' })}
     <div class="search w-find" data-findbox ${searching ? '' : 'hidden'}>${icon('magnifying-glass')}<input type="search" data-q placeholder="Chercher : nom, banque, mobile money…" autocomplete="off" enterkeyhint="search"></div>
     <section class="hero w-hero">
-      <div class="eyebrow">Total</div>
+      <div class="eyebrow">Solde</div>
       <div class="big${total < 0 ? ' neg' : ''}">${splitAmount(Math.abs(total), { key: 'acc-total', neg: total < 0 })}</div>
+      ${everything !== total ? `<div class="sub" data-everything>sur ${esc(money(everything))} en tout</div>` : ''}
       ${otherCursHTML(others)}
     </section>
     ${list.length ? `<div class="group w-list" data-list>${list.map(a => walletRow(a, bal[a.id] || 0)).join('')}</div>

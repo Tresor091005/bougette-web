@@ -11,7 +11,7 @@
 // période, le portefeuille, le type et la catégorie vivent dans l'adresse (?acc=&from=&to=&type=&cat=). Une seule devise :
 // celle du portefeuille choisi, sinon la principale. Les calculs sont dans src/domain/report.js, les dessins dans
 // report-charts.js.
-import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries, inTotalIds, savingsAccounts, savingsReport } from '../core/store.js';
+import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries, inTotalIds } from '../core/store.js';
 import { money, esc, today, windowOf, windowFor, shortDate, addDays, approx } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { buzz, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, fitText, $, $$ } from '../core/ui.js';
@@ -19,7 +19,7 @@ import { pickAccount, pickCategory, pickDate } from './pickers.js';
 import { topbarHTML, wireBack, sheetHead, rowHTML, sectionHTML } from './parts.js';
 import { txRow } from './common.js';
 import { UNITS, tabsFor, tabHTML, centerTab, swipePeriods, reportHref, reportState } from './period-bar.js';
-import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub, oftenPrice, aside, savingsMoves } from '../domain/report.js';
+import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub, oftenPrice, aside, asideBy } from '../domain/report.js';
 import { habitTone } from '../domain/pace.js';
 import { habitInfoHTML } from './habit.js';
 import { RES } from '../domain/words.js';
@@ -63,6 +63,10 @@ function screen(app, ctx, { route, title, back, head = false, pre = () => '', wi
   // jusqu'à aujourd'hui pour une période en cours : pas de semaines à venir à zéro
   const shown = span.end > today() && span.start <= today() ? { start: span.start, end: today() } : span;
   // sans portefeuille choisi, le même argent que l'accueil : les portefeuilles comptés dans le total (2026-11-30, avec l'utilisateur)
+  // l'argent regardé (revu le 2026-12-10, avec l'utilisateur : « c'est le solde qui compte » — le même qu'à l'accueil, au
+  // Journal et dans Moi › Portefeuilles) : les portefeuilles comptés dans le total, épargnes du total comprises (une épargne
+  // du total est un portefeuille comme un autre ici) ; ce qui sort du total ou y revient, épargne ou pas, se dit « Mis de
+  // côté / Repris » — une seule forme
   const sc = { cur, curOf: txCur, acc: fl.acc, top: topOf, only: fl.acc ? null : inTotalIds() };
   const setFilters = (/** @type {any} */ patch) => {
     buzz(6);
@@ -362,7 +366,6 @@ function mainBody(env) {
   const html = `${sectionHTML({ cls: 'rp-first', body: `${line('Solde au début', esc(money(bal(addDays(span.start, -1)), { cur })))}${line('Solde à la fin', esc(money(bal(span.end), { cur })))}` })}
     ${sectionHTML({ title: 'Revenu net', body: `<div data-net><div class="big s${t.net < 0 ? ' neg' : ''} rp-big">${splitAmount(Math.abs(t.net), { cur, neg: t.net < 0 })}</div>
       ${bar('Entrées', t.inc, 'gain', money(t.inc, { cur, sign: t.inc > 0 }))}${bar('Sorties', t.out, 'loss', money(-t.out, { cur }))}${asideHTML(env)}${net}</div>` })}
-    ${savingsHTML(env)}
     ${movedHTML(env)}
     ${sectionHTML({ title: 'Par catégorie', body: `<div class="rp-seg">${seg([['expense', 'Sorties'], ['income', 'Entrées'], ['transfer', 'Virements']], type, 'rp-type')}</div>
       <div data-type>${type === 'transfer' ? transfersHTML(env) : shareHTML(env, type)}</div>` })}
@@ -372,8 +375,8 @@ function mainBody(env) {
     wire(el) {
       wireDonut(env, el);
       wireBars(env, el, { pair: true });
-      const sv = $('[data-savings]', el);
-      if (sv) sv.onclick = () => { buzz(6); openSavingsSheet(env); };
+      const sv = $('[data-aside]', el);
+      if (sv) sv.onclick = () => { buzz(6); openAsideSheet(env); };
       wireSeg($('.rp-type', el), v => {
         env.fl.type = v === 'expense' ? null : v;
         history.replaceState(history.state, '', reportHref(env.route, env.fl));
@@ -383,62 +386,30 @@ function mainBody(env) {
   };
 }
 /**
- * Mis de côté, repris (2026-11-30, avec l'utilisateur) : ce qui est parti vers un portefeuille hors du total ou en est revenu ;
- * avec elles, solde au début + revenu net = solde à la fin. Rien quand tout est dans le total.
+ * Mis de côté, repris (2026-11-30 ; revu le 2026-12-10, avec l'utilisateur : une seule forme) : ce qui est parti du total
+ * vers un portefeuille hors du total (une épargne ou non), ou en est revenu ; avec elles,
+ * solde au début + revenu net − mis de côté + repris = solde à la fin. Les deux lignes ouvrent leur détail. Rien sinon.
  * @param {any} env
  */
 function asideHTML(env) {
   const a = aside(env.list, env.span, env.sc), cur = env.cur;
   if (!a.out && !a.back) return '';
-  const l = (/** @type {string} */ label, /** @type {string} */ v) => `<div class="rp-line"><span>${label}</span><b>${v}</b></div>`;
-  return `<div class="rp-lines rp-aside">${a.out ? l('Mis de côté', esc(money(-a.out, { cur }))) : ''}${a.back ? l('Repris', esc(money(a.back, { cur, sign: true }))) : ''}</div>`;
+  const l = (/** @type {string} */ label, /** @type {string} */ v) => `<span class="rp-line"><span>${label}</span><b>${v}</b></span>`;
+  return `<button type="button" class="rp-lines rp-aside" data-aside>${a.out ? l('Mis de côté', esc(money(-a.out, { cur }))) : ''}${a.back ? l('Repris', esc(money(a.back, { cur, sign: true }))) : ''}</button>`;
 }
-/** L'épargne de la période regardée : ses portefeuilles d'épargne, ce qui s'y est passé (savingsMoves). @param {any} env */
-function savingsOf(env) {
-  if (env.fl.acc) return null;
-  // les épargnes du total seulement : une épargne hors du total se tait (inTotalIds) ; ce qui y part est « Mis de côté »
-  const wallets = new Set(savingsAccounts().filter(a => a.currency === env.cur && !a.excluded).map(a => a.id));
-  if (!wallets.size) return null;
-  const s = savingsMoves(env.list, env.span, env.sc, wallets, reservedEntries());
-  return s.into || s.from || s.paid.length ? { ...s, wallets } : null;
-}
-/** @param {string} s */
-const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
-/** Le nom d'une dépense prévue payée : sa note, sinon sa catégorie. @param {any} t */
-const paidName = t => t.note || category(t.categoryId || '')?.name || RES.One;
-/**
- * Une ligne « Épargne » (2026-11-30, avec l'utilisateur : peu de texte, le détail au toucher) : ce qui y est allé, et les
- * dépenses prévues payées avec une réserve. Rien s'il ne s'y est rien passé.
- * @param {any} env
- */
-function savingsHTML(env) {
-  const s = savingsOf(env);
-  if (!s) return '';
-  const net = s.into - s.from, parts = [];
-  if (net) parts.push(money(net, { cur: env.cur, sign: true }));
-  if (s.paid.length) parts.push(s.paid.length === 1 ? `${paidName(s.paid[0])} ${RES.adj('payé')}` : `${RES.count(s.paid.length)} ${RES.adj('payés', 'payées')}`);
-  // une section à elle seule : le même écart au-dessus et en dessous (2026-11-30, avec l'utilisateur : collée aux barres, un
-  // grand vide dessous)
-  return `<div class="section"><div class="group plain-list rp-sav">${rowHTML({ pill: `<span class="pill acc">${icon('piggy-bank')}</span>`, title: 'Épargne', sub: esc(parts.join(' · ')), attrs: 'data-savings', end: `<span class="end">${icon('caret-right')}</span>` })}</div></div>`;
-}
-/** Le détail de l'épargne sur la période : versé, repris, les dépenses prévues payées, ce qui est de côté à la fin. @param {any} env */
-function openSavingsSheet(env) {
-  const s = savingsOf(env);
-  if (!s) return;
-  const { cur, span } = env, m = (/** @type {number} */ v) => esc(money(v, { cur }));
-  const end = span.end < today() ? span.end : today(), b = balances(end);
-  const kept = [...s.wallets].reduce((n, id) => n + (b[id] || 0), 0);
-  // la part des réserves : seulement pour aujourd'hui (elle se calcule depuis le solde du jour)
-  const now = span.end >= today() ? [...s.wallets].map(id => savingsReport(id)) : [];
-  const held = now.reduce((n, r) => n + r.held, 0), free = now.reduce((n, r) => n + r.free, 0);
+/** Le détail de « Mis de côté / Repris » : portefeuille par portefeuille (asideBy). @param {any} env */
+function openAsideSheet(env) {
+  const by = asideBy(env.list, env.span, env.sc);
+  if (!by.size) return;
+  const { cur } = env, m = (/** @type {number} */ v) => esc(money(v, { cur }));
   const li = (/** @type {string} */ a, /** @type {string} */ v) => `<li><span>${a}</span><span>${v}</span></li>`;
-  openSheet(`<div class="acc-sheet hb-sheet"><h2 class="sheet-title">Épargne</h2>
-    ${s.into ? `<p class="hb-line">Versé : <b>${m(s.into)}</b></p>` : ''}
-    ${s.from ? `<p class="hb-line">Repris : <b>${m(s.from)}</b></p>` : ''}
-    ${s.paid.length ? `<p class="hb-line">${cap(RES.many)} payées :</p><ul class="hb-list">${s.paid.map((/** @type {any} */ t) => li(esc(paidName(t)), m(t.amount))).join('')}</ul>` : ''}
-    <p class="hb-line">De côté ${span.end < today() ? 'à la fin' : 'aujourd’hui'} : <b>${m(kept)}</b></p>
-    ${now.length && held > 0 && free > 0 ? `<ul class="hb-list">${li(`pour ${RES.yourMany}`, m(held))}${li('libres', m(free))}</ul>` : now.length && held > 0 ? `<p class="hb-line">Tout pour ${RES.yourMany}.</p>` : ''}
-  </div>`, { label: 'Épargne' });
+  const rows = [...by].sort((p, q) => (q[1].out - q[1].back) - (p[1].out - p[1].back));
+  const out = rows.filter(([, x]) => x.out), back = rows.filter(([, x]) => x.back);
+  openSheet(`<div class="acc-sheet hb-sheet"><h2 class="sheet-title">Mis de côté</h2>
+    ${out.length ? `<p class="hb-line">Mis de côté :</p><ul class="hb-list">${out.map(([id, x]) => li(esc(account(id)?.name || '?'), m(x.out))).join('')}</ul>` : ''}
+    ${back.length ? `<p class="hb-line">Repris :</p><ul class="hb-list">${back.map(([id, x]) => li(esc(account(id)?.name || '?'), m(x.back))).join('')}</ul>` : ''}
+    <p class="hb-line hb-note">Ce qui quitte ton solde pour un portefeuille hors de ton solde est mis de côté, ce qui en revient est repris. Pour voir ce qu'il a payé, choisis-le dans les portefeuilles.</p>
+  </div>`, { label: 'Mis de côté' });
 }
 /**
  * Ce qui a bougé (2026-11-28, avec l'utilisateur ; seuils : MOVED dans domain/report.js), en phrases simples, une par

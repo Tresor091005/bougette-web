@@ -56,7 +56,9 @@ function habitCurve(h, cls, { big = false, start = '', end = '', today: now = ''
   const nowLine = path(h.curveNow);
   const area = h.curveNow.length > 1 ? `${nowLine} L${x(last).toFixed(1)},${(H - pad).toFixed(1)} L${x(0).toFixed(1)},${(H - pad).toFixed(1)} Z` : '';
   const gid = `hg-${cls}`;
-  return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+  // en grand, de quoi suivre le doigt (2026-12-10, avec l'utilisateur : lire les deux montants à n'importe quel jour)
+  const scrub = big ? `<g class="scrub" visibility="hidden"><line class="sline" y1="${pad}" y2="${H - pad}"/><circle class="sdot usual" r="3.5"/><circle class="sdot now" r="4"/></g>` : '';
+  return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" aria-hidden="true"${big ? ` data-w="${W}" data-h="${H}" data-l="${L}" data-pad="${pad}" data-n="${n}" data-max="${max}"` : ''}>
     <defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent-text)" stop-opacity=".38"/><stop offset="1" stop-color="var(--accent-text)" stop-opacity="0"/></linearGradient></defs>
     ${grid}
     <line class="base" x1="${L}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}"/>${big ? `<text class="ax" x="${L - 6}" y="${H - pad + 4}" text-anchor="end">0</text>` : ''}
@@ -65,6 +67,7 @@ function habitCurve(h, cls, { big = false, start = '', end = '', today: now = ''
     ${area ? `<path class="area" d="${area}" fill="url(#${gid})"/>` : ''}
     <path class="now" d="${nowLine}"/>
     <circle class="dot" cx="${x(last).toFixed(1)}" cy="${y(h.curveNow[last] || 0).toFixed(1)}" r="${big ? 4 : 3}"/>
+    ${scrub}
   </svg>${big ? (() => {
     // « aujourd'hui » sous le point du jour (caché trop près d'un bord, où la date du début ou de la fin le dit)
     const at = (x(last) / W) * 100;
@@ -74,14 +77,63 @@ function habitCurve(h, cls, { big = false, start = '', end = '', today: now = ''
 
 /** Le détail du rythme : les deux chiffres, la courbe en grand, d'où vient « d'habitude ». @param {ReturnType<typeof habitPace>} h @param {string} day @param {string} cur @param {{ start: string, end: string, today: string }} dates @param {string} dayIso le jour comparé (AAAA-MM-JJ ; d'où vient d'habitude : les mêmes lignes que le ⓘ, habit.js, 2026-11-30, avec l'utilisateur) */
 function openHabitSheet(h, day, cur, dates, dayIso) {
-  openSheet(`<div class="acc-sheet hb-sheet">
+  const s = openSheet(`<div class="acc-sheet hb-sheet">
     <h2 class="sheet-title">Ce mois-ci face à d’habitude</h2>
-    <div class="hb-nums"><div><span class="hb-l"><i class="hb-k now"></i>Ce mois-ci, au ${esc(day)}</span><b>${esc(money(h.now, { cur }))}</b></div>
-      <div><span class="hb-l"><i class="hb-k usual"></i>D’habitude, au ${esc(day)}</span><b>${h.months ? esc(money(h.usual, { cur })) : '—'}</b></div></div>
+    <div class="hb-nums"><div><span class="hb-l"><i class="hb-k now"></i>Ce mois-ci, <span data-hd>au ${esc(day)}</span></span><b data-hnow>${esc(money(h.now, { cur }))}</b></div>
+      <div><span class="hb-l"><i class="hb-k usual"></i>D’habitude, <span data-hd>au ${esc(day)}</span></span><b data-husual>${h.months ? esc(money(h.usual, { cur })) : '—'}</b></div></div>
     ${habitCurve(h, 'hb-curve', { big: true, ...dates })}
     <div class="hb-from">${habitLinesHTML(h, dayIso, cur)}</div>
-    <p class="hb-line hb-note">Les dépenses de tes portefeuilles comptés dans le total, ${DUE.theMany} comprises, sans les opérations à venir.</p>
+    <p class="hb-line hb-note">Les dépenses des portefeuilles comptés dans ton solde, ${DUE.theMany} comprises, sans les opérations à venir.</p>
   </div>`, { label: 'Rythme' });
+  wireScrub(s.el, h, cur, dayIso);
+}
+
+/**
+ * Glisser le doigt sur la courbe (2026-12-10, avec l'utilisateur : « je n'ai que l'info de ma date ») : un trait suit le
+ * doigt, et les deux chiffres du haut disent ce jour-là — ce mois-ci (jusqu'à aujourd'hui, « — » après) et d'habitude.
+ * Lâcher garde le jour choisi ; toucher en dehors de la courbe ne change rien.
+ * @param {HTMLElement} root @param {ReturnType<typeof habitPace>} h @param {string} cur @param {string} dayIso aujourd'hui
+ */
+function wireScrub(root, h, cur, dayIso) {
+  const svg = /** @type {SVGSVGElement|null} */ (root.querySelector('svg.hb-curve'));
+  if (!svg || !svg.dataset.n) return;
+  const W = Number(svg.dataset.w), H = Number(svg.dataset.h), L = Number(svg.dataset.l), pad = Number(svg.dataset.pad);
+  const n = Number(svg.dataset.n), max = Number(svg.dataset.max);
+  const x = (/** @type {number} */ i) => L + (i / (n - 1)) * (W - L - pad);
+  const y = (/** @type {number} */ v) => H - pad - (v / max) * (H - 2 * pad);
+  const last = h.curveNow.length - 1;
+  const g = /** @type {SVGGElement} */ (svg.querySelector('.scrub'));
+  const line = /** @type {SVGLineElement} */ (g.querySelector('.sline'));
+  const dNow = /** @type {SVGCircleElement} */ (g.querySelector('.sdot.now')), dUsual = /** @type {SVGCircleElement} */ (g.querySelector('.sdot.usual'));
+  const start = new Date(Date.parse(dayIso + 'T00:00:00Z') - last * 864e5);
+  const labelOf = (/** @type {number} */ i) => { const d = new Date(start.getTime() + i * 864e5); return String(d.getUTCDate()); };
+  let shown = -1;
+  const show = (/** @type {number} */ i) => {
+    if (i === shown) return;
+    shown = i;
+    const cx = x(i).toFixed(1);
+    g.setAttribute('visibility', 'visible');
+    line.setAttribute('x1', cx); line.setAttribute('x2', cx);
+    const nowV = i <= last ? h.curveNow[i] || 0 : null, usualV = h.months ? h.curveUsual[i] || 0 : null;
+    dNow.setAttribute('visibility', nowV === null ? 'hidden' : 'visible');
+    if (nowV !== null) { dNow.setAttribute('cx', cx); dNow.setAttribute('cy', y(nowV).toFixed(1)); }
+    dUsual.setAttribute('visibility', usualV === null ? 'hidden' : 'visible');
+    if (usualV !== null) { dUsual.setAttribute('cx', cx); dUsual.setAttribute('cy', y(usualV).toFixed(1)); }
+    root.querySelectorAll('[data-hd]').forEach(e => { e.textContent = `au ${labelOf(i)}`; });
+    const a = root.querySelector('[data-hnow]'), b = root.querySelector('[data-husual]');
+    if (a) a.textContent = nowV === null ? '—' : money(nowV, { cur });
+    if (b) b.textContent = usualV === null ? '—' : money(usualV, { cur });
+    buzz(3);
+  };
+  const at = (/** @type {PointerEvent} */ e) => {
+    const r = svg.getBoundingClientRect();
+    const vx = ((e.clientX - r.left) / r.width) * W;
+    show(Math.max(0, Math.min(n - 1, Math.round(((vx - L) / (W - L - pad)) * (n - 1)))));
+  };
+  let down = false;
+  svg.addEventListener('pointerdown', e => { down = true; try { svg.setPointerCapture(e.pointerId); } catch { /* sans capture, le glissé reste suivi */ } at(e); });
+  svg.addEventListener('pointermove', e => { if (down) at(e); });
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) svg.addEventListener(t, () => { down = false; });
 }
 
 export function render(app, { go }) {
@@ -183,7 +235,7 @@ export function render(app, { go }) {
       ${wallets.length ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>${wallets.length}</i></span>
         ${wallets.slice(0, 4).map(a => `<span class="pf-wl"><span>${esc(a.name)}</span><span>${amt(bal[a.id] || 0)}</span></span>`).join('')}</button>`
       : anyWallet ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>0</i></span>
-        <span class="pf-wl"><span>Aucun compté dans le total</span><span>Voir</span></span></button>`
+        <span class="pf-wl"><span>Aucun dans ton solde</span><span>Voir</span></span></button>`
       : `<button type="button" class="pf-t w list" data-new-wallet><span class="pf-l">Portefeuilles<i>0</i></span>
         <span class="pf-wl"><span>Pas encore de portefeuille</span><span>Ajouter</span></span></button>`}
 

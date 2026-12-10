@@ -65,6 +65,28 @@ export function aside(list, span, sc) {
 }
 
 /**
+ * Mis de côté et repris, portefeuille par portefeuille (2026-12-10, avec l'utilisateur : la fiche de « Mis de côté ») : pour
+ * chaque portefeuille hors de l'argent regardé (only) — une épargne ou un portefeuille hors du total —, ce qui y est parti
+ * (out) et ce qui en est revenu (back). Rien sans only ou avec un portefeuille choisi.
+ * @param {any[]} list @param {Span} span @param {Scope} sc
+ * @returns {Map<string, { out: number, back: number }>}
+ */
+export function asideBy(list, span, sc) {
+  /** @type {Map<string, { out: number, back: number }>} */
+  const by = new Map();
+  if (!sc.only || sc.acc) return by;
+  for (const t of list) {
+    if (t.type !== 'transfer' || !inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur) continue;
+    const a = sc.only.has(t.accountId), b = sc.only.has(t.toAccountId);
+    if (a === b) continue;
+    const id = a ? t.toAccountId : t.accountId, x = by.get(id) || { out: 0, back: 0 };
+    if (a) x.out += t.amount; else x.back += t.amount;
+    by.set(id, x);
+  }
+  return by;
+}
+
+/**
  * L'épargne sur une période (2026-11-30, avec l'utilisateur) : ce qui y est versé et ce qui en est repris (virements entre
  * un portefeuille d'épargne et un autre), et les dépenses prévues payées avec une réserve (uses : leurs opérations), dans
  * la devise regardée.

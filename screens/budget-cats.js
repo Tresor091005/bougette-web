@@ -20,7 +20,7 @@ import { openBudgetSheet, askStopBudget } from './budget-sheet.js';
 import { opsHref } from './transactions.js';
 import { budgetMonth, currentWindow, habitsLeft, rhythmWords } from '../domain/budgets.js';
 import { habitSay, habitInfoHTML } from './habit.js';
-import { topbarHTML, wireBack, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState } from './parts.js';
+import { topbarHTML, wireBack, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState, titleLink } from './parts.js';
 
 /** @param {string} id */
 export const catHref = id => `#/mois/categorie?c=${encodeURIComponent(id)}`;
@@ -78,6 +78,31 @@ function budgetBlock(s, { pace = null, next = null } = {}) {
     ${next ? `<span class="bp-next muted">Ensuite : ${money(next.budget.amount, { cur })} ${period(next.window.start, next.window.end)}</span>` : ''}</span>`;
 }
 
+/**
+ * Une habitude dans la page de sa catégorie (2026-12-10, avec l'utilisateur : la page était « terriblement triste » à côté
+ * de celle d'un budget) : la même lecture — en grand d'habitude par mois, la barre épaisse du déjà dépensé ce mois-ci
+ * (orange au-dessus de d'habitude à ce stade, rouge bien au-dessus), « X dépensés · la période », « D'habitude à ce stade :
+ * Y ⓘ » ; un filet, sa règle (« Sans budget »), puis ses actions : Créer un budget (prérempli de l'habitude), Voir les
+ * opérations. @param {any} h ligne de habitView @param {string} id @param {{ start: string, end: string }} w
+ */
+function habitBlock(h, id, w) {
+  const cur = settings().currency, t = today();
+  const tone = h.above ? (h.pace?.tone === 'strong' ? ' over' : ' warn') : '';
+  const line = (/** @type {string} */ l, /** @type {string} */ r) => `<span class="bp-ln">${l}${r ? ` <span class="muted">· ${r}</span>` : ''}</span>`;
+  const usual = approx(h.usual, cur);
+  return `<div class="bp-wrap"><span class="main bp">
+    <span class="bp-k">D’habitude par mois</span>
+    <span class="bp-big">${money(usual, { cur })}</span>
+    <span class="bar thick${tone}"><i style="width:${h.usual ? Math.min(100, (h.spent / h.usual) * 100) : 0}%"></i></span>
+    ${line(`${money(h.spent, { cur })} dépensés`, period(w.start, w.end))}
+    ${h.pace ? `<span class="bp-ln"><span class="muted">D’habitude à ce stade :</span> ${money(approx(h.pace.usual, cur), { cur })}${habitInfoHTML(h.pace, t, cur)}</span>` : ''}</span>
+    <p class="bp-rule">Sans budget</p>
+    <div class="group menu bp-acts">
+      <button type="button" class="row menu-row" data-new><span class="pill acc">${icon('plus')}</span><div class="main"><div class="t">Créer un budget</div><div class="s wrap">Prérempli à ${money(approxUp(h.usual, cur), { cur })}</div></div></button>
+      <button type="button" class="row menu-row" data-hops="${esc(id)}"><span class="pill acc">${icon('list-bullets')}</span><div class="main"><div class="t">Voir les opérations</div><div class="s wrap">${period(w.start, w.end)}</div></div></button>
+    </div></div>`;
+}
+
 /** Les actions d'un budget, sur sa page (2026-12-09, avec l'utilisateur : c'est déjà sa page, plus de petit menu ni de chevron). @param {any} b */
 function budgetActions(b) {
   const p = currentWindow(b, today()) || { start: b.start, end: b.end };
@@ -132,7 +157,9 @@ export function watchRowHTML(w) {
 }
 
 /** Une ligne de planRows. @param {any} l */
-export const planRowHTML = l => (l.kind === 'watch' ? watchRowHTML(l) : catRowHTML(l));
+// une habitude au-dessus de d'habitude se montre comme sur la page Habitudes, faite comme une ligne de budget (2026-12-10,
+// avec l'utilisateur : la phrase « X de plus que d'habitude à ce stade » jurait à côté des budgets)
+export const planRowHTML = l => (l.kind === 'watch' ? habitRowHTML(l) : catRowHTML(l));
 
 /**
  * La ligne ouvre la page de la catégorie (ses budgets s'y modifient).
@@ -198,8 +225,12 @@ export const allScreen = {
       : null;
     const legend = ''; // plus de trait d'habitude sur les lignes (2026-12-09, avec l'utilisateur)
     // « Hors budget, à surveiller » est passée dans la page Habitudes (2026-12-09, avec l'utilisateur) : ici, que des budgets
-    const body = V.rows.length ? `${legend}${sectionHTML({ body: `<div class="group" data-lines>${V.rows.map(catRowHTML).join('')}</div>` })}`
-      : emptyState('Pas encore de budget', { add: ['data-new', 'Créer un budget'] });
+    // en bas, les habitudes au-dessus de d'habitude à ce stade (2026-12-10, avec l'utilisateur : Plan les montrait, la page
+    // non, une perte d'info) ; son titre ouvre la page Habitudes
+    const over = V.watch.length ? sectionHTML({ head: titleLink('Habitudes à surveiller', 'data-habits-go'), body: `<div class="group" data-watch>${V.watch.map(habitRowHTML).join('')}</div>` }) : '';
+    // une ligne par famille (V.list, 2026-12-10) : les sous-catégories se voient depuis la page de leur principale
+    const body = `${V.rows.length ? `${legend}${sectionHTML({ body: `<div class="group" data-lines>${V.list.map(catRowHTML).join('')}</div>` })}`
+      : emptyState('Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}${over}`;
     app.innerHTML = listPageHTML({ title: 'Budgets', intro, fab: 'Créer un budget', body,
       ended: endedHTML('Budgets terminés', done.map(g => {
         const x = g.last, b = x.budget, c = category(g.category), cur = b.currency, w = x.window;
@@ -212,6 +243,8 @@ export const allScreen = {
     wireListPage(app, ctx, () => openBudgetSheet());
     wireCatRows(app, ctx);
     wireDone(app, ctx);
+    const hg = $('[data-habits-go]', app);
+    if (hg) hg.onclick = () => { buzz(6); ctx.go('#/mois/habitudes'); };
   },
 };
 
@@ -272,11 +305,20 @@ export const categoryScreen = {
     const aside = budgets.length ? transactions().filter(o => o.type === 'expense' && family.has(o.categoryId) && !o.planned && !o.void
       && o.date >= w.start && o.date <= w.end && !counted(o)).reduce((n, o) => n + o.amount, 0) : 0;
     const done = finishedOf(id);
-    const suggest = x && x.average ? approxUp(x.average, st.currency) : 0;
+    // d'habitude : celle de la page Habitudes (une principale sur sa famille, fam, 2026-12-10)
+    const usual = x ? (x.fam ? x.fam.average : x.average) : 0;
+    const suggest = usual ? approxUp(usual, st.currency) : 0;
     const cur = st.currency;
     // le repère d'habitude du budget montré (celui des lignes, budgetView) ; un budget qui commence après un autre se dit
     // sous lui (« Ensuite : … », 2026-12-09) au lieu d'avoir son propre bloc
     const pace = budgetView().rows.find(r => r.x.id === id)?.pace || null;
+    // ses sous-catégories qui ont un budget (2026-12-10, avec l'utilisateur) : on y descend d'ici, les listes n'en montrent
+    // qu'une ligne par famille
+    const subRows = budgets.length ? budgetView().rows.filter((/** @type {any} */ r) => r.x.parent === id) : [];
+    // et l'inverse : depuis une sous-catégorie, le budget de sa principale (2026-12-10, avec l'utilisateur : on monte comme on descend)
+    const parentRow = c.parent ? budgetView().rows.find((/** @type {any} */ r) => r.id === c.parent) || null : null;
+    // une habitude (une principale sans budget, 2026-12-10) : sa page se lit comme celle d'un budget
+    const habit = budgets.length ? null : habitView().rows.find((/** @type {any} */ h) => h.id === id) || null;
     const nextOf = (/** @type {any} */ s) => budgets.find(o => o !== s && o.window.start > s.window.end) || null;
     const shown = budgets.filter(s => !budgets.some(o => o !== s && o.window.end < s.window.start));
 
@@ -284,10 +326,13 @@ export const categoryScreen = {
       ${topbarHTML({ title: `<span class="bc-name">${esc(nameOf(id))}</span>`, cls: 'bc-title', attrs: `title="${esc(categoryLabel(id))}"` })}
 
       ${sectionHTML({ body: `
-        ${shown.length ? shown.map(s => `<div class="bp-wrap" style="--c:var(--${c.color || 'c0'})">${budgetBlock(s, { pace: s === x?.main ? pace : null, next: nextOf(s) })}${budgetActions(s.budget)}</div>`).join('')
+        ${!shown.length && habit ? habitBlock(habit, id, w) : shown.length ? shown.map(s => `<div class="bp-wrap" style="--c:var(--${c.color || 'c0'})">${budgetBlock(s, { pace: s === x?.main ? pace : null, next: nextOf(s) })}${budgetActions(s.budget)}</div>`).join('')
           : emptyState(x && x.byParent ? `Elle compte dans le budget de ${esc(category(c.parent)?.name || '')}.`
-            : x && x.average ? `D’habitude, tu y dépenses ${money(approx(x.average, cur), { cur })} par mois.` : 'Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}
-        ${aside ? `<p class="muted b-note">${money(aside, { cur })} payés depuis l’épargne ou un portefeuille hors du total ne comptent pas dans ce budget.</p>` : ''}` })}
+            : usual ? `D’habitude, tu y dépenses ${money(approx(usual, cur), { cur })} par mois.` : 'Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}
+        ${aside ? `<p class="muted b-note">${money(aside, { cur })} payés depuis l’épargne ou un portefeuille hors de ton solde ne comptent pas dans ce budget.</p>` : ''}` })}
+
+      ${parentRow ? sectionHTML({ title: 'Sa catégorie principale', body: `<div class="group" data-parent>${catRowHTML(parentRow)}</div>` }) : ''}
+      ${subRows.length ? sectionHTML({ title: 'Ses sous-catégories', body: `<div class="group" data-subs>${subRows.map(catRowHTML).join('')}</div>` }) : ''}
 
       ${endedHTML('Budgets terminés', done.map(d => {
         const b = d.budget, bcur = b.currency, dw = d.window;
@@ -312,6 +357,8 @@ export const categoryScreen = {
       else if (k === 'stop') askStopBudget(b.id);
       else if (k === 'resume' && (await resumeBudget(b.id))) toast('Budget repris');
     }));
+    $$('[data-hops]', app).forEach(b => (b.onclick = () => { buzz(6); ctx.go(opsHref({ cat: id, exact: false, from: w.start, to: w.end })); }));
+    wireCatRows(app, ctx);
     wireDone(app, ctx);
     fitText(app, '.mrow .v', 13);
     fitText(app, '.bc-name', 18); // le nom seul (unique, D13) ; trop long même à 18 px : coupé par « … »

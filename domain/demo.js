@@ -140,8 +140,9 @@ export function demoCommands(today) {
     return true;
   };
 
-  // l'abonnement d'IA du dernier 10 passé (ce mois-ci, ou le mois d'avant avant le 10) n'est pas encore confirmé
-  const lastTen = (() => { const d = day(today); if (d.getUTCDate() < 10) d.setUTCMonth(d.getUTCMonth() - 1, 10); else d.setUTCDate(10); return iso(d); })();
+  // l'abonnement d'IA du dernier 10 passé (ce mois-ci, ou le mois d'avant jusqu'au 10 compris : le 10 même, celui du jour
+  // n'est pas encore en retard, 2026-12-10) n'est pas encore confirmé — la Démo a toujours une échéance en retard
+  const lastTen = (() => { const d = day(today); if (d.getUTCDate() <= 10) d.setUTCMonth(d.getUTCMonth() - 1, 10); else d.setUTCDate(10); return iso(d); })();
   const salaryOf = (/** @type {number} */ m) => (m >= 19 ? 120000 : m >= 17 ? 100000 : m === 16 ? 65000 : m >= 13 ? 60000 : 0);
   const formation = (/** @type {number} */ m) => m >= 19 && m <= 22;
   const firstDecember = (() => { // le premier décembre entier du premier contrat : un budget de fêtes, terminé depuis
