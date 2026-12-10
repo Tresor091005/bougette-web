@@ -15,7 +15,8 @@ import { chip, buzz, $, $$ } from '../core/ui.js';
 import { accountPill, fillsHTML } from './pickers.js';
 import { openDueSheet, dueHref, endedLabel, dueMoney, dueTitle, dayShort } from './due-page.js';
 import { openOperation } from './history.js';
-import { titleLink, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState } from './parts.js';
+import { titleLink, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState, topbarHTML, wireBack } from './parts.js';
+import { icon } from '../core/icons.js';
 
 /** @typedef {import('../domain/dues.js').DueItem} DueItem */
 /** @typedef {import('../domain/dues.js').EndedDue} EndedDue */
@@ -63,13 +64,25 @@ export function duesSectionHTML(items, { shown, any }) {
  * Toucher ouvre sa page, en lecture seule. Rien quand il n'y en a pas.
  * @param {EndedDue[]} list
  */
-function endedSectionHTML(list) {
-  return endedHTML(`${DUE.Many} ${DUE.adj('terminé')}s`, list.map(x => {
+/** Une échéance terminée, sur une ligne : son nom, ce qui a été réglé, sa fin. @param {EndedDue} x */
+function endedRowHTML(x) {
     const pill = x.kind === 'transfer' ? accountPill(account(x.to || '') || { kind: 'cash' }, 'sm') : chip(x.category ? category(x.category) : null);
-    return `<div class="row mrow"><button type="button" class="mrow-go" data-due-done="${esc(x.head)}" aria-label="${esc(dueTitle(x))} : ses fois">${pill}
-        <span class="main"><span class="l1"><span class="t">${esc(dueTitle(x))}</span><span class="v${x.kind === 'income' ? ' in' : ''}">${x.paidCount && !x.mixed ? dueMoney({ kind: x.kind, amount: x.paid, currency: x.currency }) : ''}</span></span>
-          <span class="l2"><span class="s">${endedLabel(x)}${x.paidCount ? ` · ${x.paidCount} fois` : ''}</span></span></span></button></div>`;
-  }));
+  return `<div class="row mrow"><button type="button" class="mrow-go" data-due-done="${esc(x.head)}" aria-label="${esc(dueTitle(x))} : ses fois">${pill}
+      <span class="main"><span class="l1"><span class="t">${esc(dueTitle(x))}</span><span class="v${x.kind === 'income' ? ' in' : ''}">${x.paidCount && !x.mixed ? dueMoney({ kind: x.kind, amount: x.paid, currency: x.currency }) : ''}</span></span>
+        <span class="l2"><span class="s">${endedLabel(x)}${x.paidCount ? ` · ${x.paidCount} fois` : ''}</span></span></span></button></div>`;
+}
+
+/** Combien une section en montre avant d'ouvrir sa page (2026-12-10, avec l'utilisateur). */
+export const ENDED_SHOWN = 5;
+
+/**
+ * La ligne qui ouvre toute la liste, en bas d'une section de terminées (2026-12-10, avec l'utilisateur : déplier par
+ * année faisait des chevrons dans des chevrons ; au-delà de quelques lignes, une page à elle). @param {number} n @param {string} attrs
+ */
+export const endedMoreHTML = (n, attrs) => `<div class="row mrow b-more"><button type="button" class="mrow-go" ${attrs}><span class="main"><span class="l1"><span class="t">Voir les ${n}</span></span></span>${icon('caret-right')}</button></div>`;
+
+function endedSectionHTML(list) {
+  return endedHTML(`${DUE.Many} ${DUE.adj('terminé')}s`, [...list.slice(0, ENDED_SHOWN).map(endedRowHTML), ...(list.length > ENDED_SHOWN ? [endedMoreHTML(list.length, 'data-dues-ended')] : [])], list.length);
 }
 
 /** Branche la section. @param {HTMLElement} root @param {DueItem[]} items @param {any} ctx */
@@ -86,6 +99,7 @@ export function wireDues(root, items, ctx) {
     if (d.schedule) ctx.go(dueHref(d.head || d.schedule, d.on));
   }));
   $$('[data-due-done]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go(dueHref(b.dataset.dueDone || '')); }));
+  $$('[data-dues-ended]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go('#/mois/echeances/terminees'); }));
   $$('[data-all-dues]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go('#/mois/echeances'); }));
 }
 
@@ -111,5 +125,30 @@ export const allDuesScreen = {
       ended: endedSectionHTML(endedDues()) });
     wireListPage(app, ctx, () => openDueSheet({ openEntry: ctx.openEntry }));
     wireDues(app, items, ctx);
+  },
+};
+
+/**
+ * Toutes les échéances terminées (2026-12-10, avec l'utilisateur : quand la liste grossit, une page à elle plutôt que de
+ * défiler longtemps sous les autres) : par année, la plus récente d'abord, un titre par année ; toucher une ligne ouvre sa
+ * page, en lecture seule.
+ */
+export const endedDuesScreen = {
+  /** @param {HTMLElement} app @param {any} ctx */
+  render(app, ctx) {
+    const list = endedDues();
+    const years = [...new Set(list.map(x => x.endedOn.slice(0, 4)))];
+    // comme le Journal (2026-12-10, avec l'utilisateur) : un bloc par année — l'année à gauche, combien, puis ses lignes
+    // reliées par le trait ; le titre court, sur une ligne (on vient toujours de « Toutes les échéances »)
+    app.innerHTML = `<div class="screen ended no-tabs">
+      ${topbarHTML({ title: 'Terminées' })}
+      ${years.map(y => { const l = list.filter(x => x.endedOn.startsWith(y)); const times = l.reduce((n, x) => n + x.paidCount, 0);
+        return `<section class="catgroup monthblock"><div class="cathead"><span class="daynum mon" aria-hidden="true">${y}</span>
+          <div class="main"><div class="t">${l.length} ${DUE.adj('terminé')}${l.length > 1 ? 's' : ''}</div>${times ? `<div class="s">${times} fois réglée${times > 1 ? 's' : ''}</div>` : ''}</div></div>
+          <div class="group plain-list catitems">${l.map(endedRowHTML).join('')}</div></section>`; }).join('')
+        || sectionHTML({ body: emptyState('Rien de terminé') })}
+    </div>`;
+    wireBack(app, () => ctx.back('#/mois/echeances'));
+    wireDues(app, [], ctx);
   },
 };

@@ -251,6 +251,11 @@ export function demoCommands(today) {
     if (firstDecember && ds === `${firstDecember}-01`) {
       cmds.push({ type: 'budget.create', id: 'budget-xmas-clothes', category: 'shop-clothes', amount: 20000, period: 'custom', start: ds, end: `${firstDecember}-31`, at: at(ds, 19), today: ds });
     }
+    // un budget « chaque semaine » (2026-12-10, avec l'utilisateur : la Démo n'en avait pas) : les boissons, depuis dix
+    // semaines ; ses semaines d'avant se lisent aussi, en gris
+    if (ds === plusDays(today, -70)) {
+      cmds.push({ type: 'budget.create', id: 'budget-drinks-week', category: 'food-drinks', amount: 1500, period: 'week', at: at(ds, 19), today: ds });
+    }
     // et un budget habits sur trois mois, personnalisé, en cours (un seul à la fois : celui des fêtes est fini depuis)
     if (ds === plusDays(today, -30)) {
       cmds.push({ type: 'budget.create', id: 'budget-clothes-3m', category: 'shop-clothes', amount: 20000, period: 'custom', start: ds, end: plusDays(ds, 90), at: at(ds, 19), today: ds });

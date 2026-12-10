@@ -547,6 +547,7 @@
 :is(.month, .ops-dues) .mrow-go > .pill { width: 36px; height: 36px; }
 :is(.month, .ops-dues) .mrow-go > .pill .ic { width: 19px; height: 19px; }
 :is(.month, .ops-dues) .mrow + .mrow::before { left: 48px; }
+.bc .b-done .mrow + .mrow::before { left: 0; } /* les mois passés d’un budget : pas de pastille, le filet part du bord (comme les dépenses prévues terminées) */
 :is(.month, .ops-dues) .mrow .iconbtn { width: 38px; height: 38px; }
 :is(.month, .ops-dues) .mrow .iconbtn::before { inset: -3px; }
 
@@ -602,24 +603,26 @@
 .ops-note { margin: var(--sp-1) 0 0; font-size: var(--fs-meta); color: var(--ink-3); text-align: right; }
 /* par jour ou par catégorie : le jour (son numéro en grand) ou la catégorie (sa pastille), puis ses opérations en
    retrait, reliées par un trait sous le numéro ou la pastille */
-.ops .catgroup { margin-top: var(--sp-9); }
-.ops .cathead { display: flex; align-items: center; gap: var(--sp-6); padding: var(--sp-2) 0 var(--sp-3); }
-.ops .cathead .main { flex: 1; min-width: 0; }
-.ops .cathead .t { font: 600 var(--fs-body)/1.3 var(--sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ops .cathead .s { font-size: var(--fs-2nd); color: var(--ink-2); margin-top: var(--sp-1); } /* le même écart qu'entre les deux lignes d'une opération */
-.ops .cathead .tot { font: 600 var(--fs-body) var(--sans); color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
-.ops .cathead .tot.gain { color: var(--gain); }
-.ops .cathead .tot.loss { color: var(--loss); }
-.ops .cathead .tot.quiet { color: var(--ink-2); }
-.ops .daynum { width: 40px; flex: none; text-align: center; font: 600 28px/1 var(--sans); letter-spacing: -.04em; color: var(--ink); font-variant-numeric: tabular-nums; } /* hors échelle : chiffre */
-.ops .daynum.mon { font-size: 16px; letter-spacing: 0; text-transform: uppercase; } /* hors échelle : chiffre (le mois à la place du jour) */
-.ops .catitems { margin-left: 19px; padding-left: 21px; border-left: 1px solid var(--rule); } /* hors échelle : le filet au milieu de la colonne des jours */
-.ops .catitems .row { min-height: 56px; }
-.ops .catitems .pill { width: 28px; height: 28px; }
-.ops .catitems .row + .row::before { left: 40px; }
-.ops .catitems .pill .ic { width: 15px; height: 15px; }
-.ops .catitems .row .t { color: var(--ink-2); }
-.ops .monthblock .catitems .row .t { color: var(--ink); }
+:is(.ops, .ended) .catgroup { margin-top: var(--sp-9); }
+:is(.ops, .ended) .cathead { display: flex; align-items: center; gap: var(--sp-6); padding: var(--sp-2) 0 var(--sp-3); }
+:is(.ops, .ended) .cathead .main { flex: 1; min-width: 0; }
+:is(.ops, .ended) .cathead .t { font: 600 var(--fs-body)/1.3 var(--sans); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.ops, .ended) .cathead .s { font-size: var(--fs-2nd); color: var(--ink-2); margin-top: var(--sp-1); } /* le même écart qu'entre les deux lignes d'une opération */
+:is(.ops, .ended) .cathead .tot { font: 600 var(--fs-body) var(--sans); color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
+:is(.ops, .ended) .cathead .tot.gain { color: var(--gain); }
+:is(.ops, .ended) .cathead .tot.loss { color: var(--loss); }
+:is(.ops, .ended) .cathead .tot.quiet { color: var(--ink-2); }
+:is(.ops, .ended) .daynum { width: 40px; flex: none; text-align: center; font: 600 28px/1 var(--sans); letter-spacing: -.04em; color: var(--ink); font-variant-numeric: tabular-nums; } /* hors échelle : chiffre */
+:is(.ops, .ended) .daynum.mon { font-size: 16px; letter-spacing: 0; text-transform: uppercase; } /* hors échelle : chiffre (le mois à la place du jour) */
+:is(.ops, .ended) .catitems { margin-left: 19px; padding-left: 21px; border-left: 1px solid var(--rule); } /* hors échelle : le filet au milieu de la colonne des jours */
+:is(.ops, .ended) .catitems .row { min-height: 56px; }
+:is(.ops, .ended) .catitems .pill { width: 28px; height: 28px; }
+:is(.ops, .ended) .catitems .row + .row::before { left: 40px; }
+:is(.ops, .ended) .catitems .pill .ic { width: 15px; height: 15px; }
+:is(.ops, .ended) .catitems .row .t { color: var(--ink-2); }
+:is(.ops, .ended) .monthblock .catitems .row .t { color: var(--ink); }
+.ended .catitems.nopill .row + .row::before { left: 0; } /* les dépenses prévues terminées : pas de pastille */
+.ended .catgroup:first-child { margin-top: var(--sp-4); }
 /* feuille « Période et filtres » */
 .flt { display: flex; flex-direction: column; gap: var(--sp-2); padding-bottom: var(--sp-2); }
 .flt .e-head .sheet-title { margin: 0; }
@@ -808,6 +811,7 @@
 /* la page d'une épargne : l'en-tête qui ouvre les terminées est une cible de 44 px */
 .rs-done summary { min-height: 44px; padding: 0; align-items: center; }
 .b-done .mrow .btn { flex: none; padding: 0 var(--sp-6); }
+
 .rs-hist { margin: var(--sp-2) 0 var(--sp-5); }
 .rs-done .row .main, .rs-hist .row .main { min-width: 0; }
 .rs-done .row .s, .rs-hist .row .s, .rs-sheet .rs-say { white-space: normal; overflow-wrap: anywhere; }
@@ -1295,10 +1299,15 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .rp-bars line.zero { stroke: var(--line); stroke-width: 1; }
 .rp-bars rect.gain { fill: var(--gain); }
 .rp-bars rect.loss { fill: var(--loss); }
+.rp-bars rect.bud { fill: var(--c); }
+.rp-bars rect.nob { fill: var(--ink-3); } /* un mois d'avant ses budgets : dépensé, sans budget */
+.bc-pastacts { margin-top: var(--sp-6); }
+.b-more .t { color: var(--acc); } /* les mois d'un budget, à la couleur de sa catégorie */
 .rp-bars rect.dim { opacity: .35; }
 .rp-bars rect.usual { fill: none; stroke: var(--ink-2); stroke-width: 1.5; stroke-dasharray: 3 2; pointer-events: none; }
 .rp-bars rect.usual.dim { opacity: .35; }
 .rp-bars rect.hit { fill: transparent; cursor: pointer; }
+.rp-bars text.ax.now { fill: var(--ink); } /* la période en cours, plus lumineuse (2026-12-10) */
 .rp-bars text.ax.on { fill: var(--ink); font-weight: 600; }
 .rp-read { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--sp-2) var(--sp-6); margin-top: var(--sp-3); font-size: var(--fs-2nd); color: var(--ink-2); }
 .rp-read > span:not(.rp-readl) { display: flex; flex-direction: column; min-width: 0; }

@@ -27,6 +27,7 @@ import { RES } from '../domain/words.js';
 import { daysBetween, reconductDue } from '../domain/reserves.js';
 import { amountSheet, tapCaret } from './amount-sheet.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML, sheetHead, sheetActions, emptyState } from './parts.js';
+import { ENDED_SHOWN, endedMoreHTML } from './dues-ui.js';
 
 /**
  * De combien une réserve sera prête trop tard (2026-11-20, avec l'utilisateur : « Prête le 2 févr 2028 » seul, personne
@@ -424,9 +425,11 @@ export function render(app, ctx) {
       <div class="group menu bp-acts rs-acts2">${act(`data-aside="${a.id}"`, 'arrow-down', 'Mettre de côté', 'Maintenant ou chaque mois')}${act(`data-vers="${a.id}"`, 'calendar-blank', 'Tes versements', esc(vNote))}${a.emergency ? '' : act(`data-new="${a.id}"`, 'plus', RES.New, '')}${nOps ? act(`data-ops-go="${a.id}"`, 'list-bullets', 'Voir les opérations', `${nOps} opération${nOps > 1 ? 's' : ''}`) : ''}</div>
       ${a.emergency ? `<p class="muted b-note">Pour les coups durs. Il ne compte pas dans ton total et n’a pas ${RES.ofMany}. 3 mois de dépenses suffisent.</p>` : ''}
       ${(() => {
-        const done = closedReserves(a.id).slice(0, 12);
+        // les plus récentes ; au-delà, leur page (2026-12-10, avec l'utilisateur : plus de coupe à 12 qui cachait les plus
+        // anciennes, plus de chevrons dans des chevrons)
+        const done = closedReserves(a.id);
         return done.length ? `<details class="rs-done"><summary>${RES.Many} terminé${RES.e}s <span class="muted">${done.length}</span></summary>
-          <div class="group plain">${done.map(closedRowHTML).join('')}</div></details>` : '';
+          <div class="group plain">${done.slice(0, ENDED_SHOWN).map(closedRowHTML).join('')}${done.length > ENDED_SHOWN ? endedMoreHTML(done.length, `data-res-ended="${a.id}"`) : ''}</div></details>` : '';
       })()}` });
   };
 
@@ -441,6 +444,7 @@ export function render(app, ctx) {
   $$('[data-goal]', app).forEach(b => (b.onclick = () => { buzz(6); openGoalSheet(b.dataset.goal); }));
   $$('[data-new]', app).forEach(b => (b.onclick = () => { buzz(6); openReserveSheet({ wallet: b.dataset.new, openEntry: ctx.openEntry }); }));
   wireReserveRows(app, ctx.openEntry, ctx.go, { atWallet: true });
+  $$('[data-res-ended]', app).forEach(b => (b.onclick = () => { buzz(6); ctx.go(`#/epargne/terminees?w=${encodeURIComponent(b.dataset.resEnded || '')}`); }));
   // la ligne d'état : la liste de ses versements, « Ajouter un versement régulier » ; Mettre de côté : ses trois choix
   wireVersements(app, ctx.go, ctx.openEntry);
   $$('[data-aside]', app).forEach(b => (b.onclick = () => { buzz(6); openAsideMenu(b.dataset.aside || '', ctx.openEntry); }));
@@ -722,3 +726,30 @@ export function openReserveSheet({ id = null, wallet = null, from = null, openEn
     if (onSaved) afterSheets(onSaved);
   };
 }
+
+/**
+ * Toutes les dépenses prévues terminées d'une épargne (2026-12-10, avec l'utilisateur : une page à elle quand la liste
+ * grossit) : par année, la plus récente d'abord ; toucher une ligne ouvre son petit menu.
+ */
+export const closedScreen = {
+  /** @param {HTMLElement} app @param {any} ctx */
+  render(app, ctx) {
+    const w = new URLSearchParams(location.hash.split('?')[1] || '').get('w') || '';
+    const done = closedReserves(w);
+    const years = [...new Set(done.map(r => String(r.closed).slice(0, 4)))];
+    // comme le Journal (2026-12-10, avec l'utilisateur) : un bloc par année — l'année à gauche, combien et ce qui a été
+    // utilisé, puis ses lignes reliées par le trait ; le titre court, sur une ligne (on vient toujours de la page de l'épargne)
+    app.innerHTML = `<div class="screen ended no-tabs">
+      ${topbarHTML({ title: 'Terminées' })}
+      ${years.map(y => { const l = done.filter(r => String(r.closed).startsWith(y)); const cur = l[0].currency;
+        const used = l.every(r => r.currency === cur) ? l.reduce((n, r) => n + (r.used || 0), 0) : 0;
+        return `<section class="catgroup monthblock"><div class="cathead"><span class="daynum mon" aria-hidden="true">${y}</span>
+          <div class="main"><div class="t">${l.length} terminé${RES.e}${l.length > 1 ? 's' : ''}</div></div>
+          ${used ? `<span class="tot quiet">${money(used, { cur })} utilisés</span>` : ''}</div>
+          <div class="group plain-list catitems nopill">${l.map(closedRowHTML).join('')}</div></section>`; }).join('')
+        || sectionHTML({ body: emptyState('Rien de terminé') })}
+    </div>`;
+    wireBack(app, () => ctx.back(`#/epargne?w=${encodeURIComponent(w)}`));
+    wireReserveRows(app, ctx.openEntry, ctx.go);
+  },
+};

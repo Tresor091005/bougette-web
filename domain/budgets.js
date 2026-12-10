@@ -275,7 +275,7 @@ export function periodsOf(b, monthStart, today, n = 12, spends = []) {
  *   couvre tout son premier mois, son début est celui du mois), ni après son arrêt, sa coupe ou sa suppression, ni en
  *   partie tenue par un autre budget. Une période non valide reste listée avec son dépensé.
  * @param {State} s @param {string} categoryId @param {string} today @param {number} [n]
- * @returns {{ start: string, end: string, amount: number, spent: number, budgetId: string, period: Period, cut: boolean, valid: boolean }[]}
+ * @returns {{ start: string, end: string, amount: number, spent: number, budgetId: string, period: Period, currency: string, cut: boolean, valid: boolean }[]}
  */
 export function historyOf(s, categoryId, today, n = 12) {
   const ms = settingsOf(s).monthStart;
@@ -307,7 +307,7 @@ export function historyOf(s, categoryId, today, n = 12) {
       const whole = pieces.length === 1 && pieces[0].start === p.start && pieces[0].end === p.end;
       const lived = whole && full.start >= from && full.end <= ends && !(b.period === 'custom' && cutEnd(b));
       for (const x of pieces) {
-        out.push({ start: x.start, end: x.end, amount: p.amount, spent: spentIn(spends, b, x), budgetId: b.id, period: b.period ?? null,
+        out.push({ start: x.start, end: x.end, amount: p.amount, spent: spentIn(spends, b, x), budgetId: b.id, period: b.period ?? null, currency: b.currency,
           cut: x.start !== full.start || x.end !== full.end || (b.period === 'custom' && cutEnd(b)), valid: lived });
         mine.push(x);
       }
@@ -316,6 +316,35 @@ export function historyOf(s, categoryId, today, n = 12) {
   }
   out.sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
   return out.slice(0, n);
+}
+
+/**
+ * Les mois d'avant ses budgets (2026-12-10, avec l'utilisateur : un budget créé ce mois-ci n'avait aucun passé à montrer,
+ * alors que la catégorie en a un) : les mois de l'app finis avant until (le début de sa première période de budget, ou
+ * aujourd'hui), depuis le mois de sa première dépense — ce qui a été dépensé, sans budget. Une principale compte ses
+ * sous-catégories, comme son budget ; dans la devise de l'app. Les plus récents d'abord, comme historyOf. week : avant un
+ * budget « chaque semaine », des semaines de 7 jours qui finissent la veille de until (les barres restent comparables).
+ * @param {State} s @param {string} categoryId @param {string} until @param {boolean} [week]
+ * @returns {{ start: string, end: string, spent: number, currency: string }[]}
+ */
+export function monthsBefore(s, categoryId, until, week = false) {
+  const ms = settingsOf(s).monthStart, cur = settingsOf(s).currency;
+  const spends = spendsOf(s).filter(x => inFamily(x, categoryId) && x.cur === cur);
+  if (!spends.length) return [];
+  const first = spends.reduce((d, x) => (x.date < d ? x.date : d), spends[0].date);
+  /** @type {ReturnType<typeof monthsBefore>} */
+  const out = [];
+  if (week) {
+    for (let end = shiftDay(until, -1); end >= first; end = shiftDay(end, -7)) {
+      const w = { start: shiftDay(end, -6), end };
+      out.push({ ...w, spent: spentIn(spends, { category: categoryId, currency: cur }, w), currency: cur });
+    }
+    return out;
+  }
+  for (let w = budgetMonth(first, ms); w.end < until; w = budgetMonth(shiftDay(w.end, 1), ms)) {
+    out.push({ start: w.start, end: w.end, spent: spentIn(spends, { category: categoryId, currency: cur }, w), currency: cur });
+  }
+  return out.reverse();
 }
 
 /**

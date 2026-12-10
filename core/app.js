@@ -18,7 +18,7 @@ import * as report from '../screens/report.js';
 import * as reservesScreen from '../screens/reserves.js';
 import { categoryScreen, allScreen, habitsScreen } from '../screens/budget-cats.js';
 import { duePage } from '../screens/due-page.js';
-import { allDuesScreen } from '../screens/dues-ui.js';
+import { allDuesScreen, endedDuesScreen } from '../screens/dues-ui.js';
 import * as accountsScreen from '../screens/accounts.js';
 import * as settingsScreen from '../screens/settings.js';
 import { openUpdateSheet } from '../screens/settings.js';
@@ -58,6 +58,8 @@ const ROUTES = {
   'rapport/operations': { mod: report.opsScreen },
   // Épargne et réserves (D17), ouverte depuis Budget
   epargne: { mod: reservesScreen },
+  // les terminées, quand elles sont trop nombreuses pour leur section (2026-12-10, avec l'utilisateur)
+  'epargne/terminees': { mod: reservesScreen.closedScreen },
   // Plan (ex-Budget), budget par catégorie : la page d'une catégorie (budgets, opérations) et l'arbre entier
   'mois/categorie': { mod: categoryScreen },
   'mois/categories': { mod: allScreen },
@@ -67,6 +69,7 @@ const ROUTES = {
   // depuis Plan
   'mois/echeance': { mod: duePage },
   'mois/echeances': { mod: allDuesScreen },
+  'mois/echeances/terminees': { mod: endedDuesScreen },
   // toute l'épargne (2026-11-12) : la page de la section de Plan, comme « Tous les budgets » ; plus de « Toutes les
   // réserves » (2026-11-25) : le titre de la section ouvre la page de l'épargne ou celle-ci
   'mois/epargne': { mod: month.allSavingsScreen },

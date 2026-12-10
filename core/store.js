@@ -402,6 +402,8 @@ export const resumeBudget = (id, { onError: own = null } = {}) => runOwn([{ type
 export const canResume = id => { const b = budgetById(id); return !!b && B.resumable(B.budgetsOf(S()), b, today()); };
 // L'historique d'une catégorie : ses périodes finies, tous budgets confondus (supprimés compris), la plus récente d'abord.
 export const budgetHistory = (catId, n = 12) => B.historyOf(S(), catId, today(), n);
+/** Les mois d'avant ses budgets, dépensé seul (monthsBefore). @param {string} catId @param {string} until */
+export const monthsBefore = (catId, until, week = false) => B.monthsBefore(S(), catId, until, week);
 // Le rythme imposé à un budget de cette catégorie (une principale et ses sous-catégories ont la même base), ou null.
 export const rhythmRule = (catId, except = null) => B.rhythmRule(S(), catId, today(), except);
 

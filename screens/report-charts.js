@@ -115,12 +115,15 @@ export function badged(parts) {
  * de grille et son montant court tous les pas de l'axe ; les noms des périodes dessous (penchés au-delà de 7).
  * Chaque sous-période se touche (data-i) ; sel : celle qu'on lit, les autres pâlissent. upN / downN : d'habitude (2026-11-28,
  * avec l'utilisateur) : le squelette de la barre en pointillés neutres, sans couleur, sur chaque sous-période.
- * @param {{ short: string, up: number, down?: number, upN?: number|null, downN?: number|null }[]} items @param {{ cur?: string, upCls?: string, downCls?: string, sel?: number|null }} [o]
+ * cls : la couleur d'une barre seule (un mois de budget dépassé) ; min : la largeur minimale d'une sous-période ; sub : une
+ * deuxième ligne sous son nom (l'année sous la première barre de chacune) ; now : la période en cours, son nom plus lumineux.
+ * @param {{ short: string, up: number, down?: number, upN?: number|null, downN?: number|null, cls?: string, sub?: string, now?: boolean }[]} items @param {{ cur?: string, upCls?: string, downCls?: string, sel?: number|null, min?: number }} [o]
  */
-export function barsHTML(items, { cur = undefined, upCls = 'gain', downCls = 'loss', sel = null } = {}) {
+export function barsHTML(items, { cur = undefined, upCls = 'gain', downCls = 'loss', sel = null, min = 46 } = {}) {
   // une largeur minimale par sous-période (2026-11-28, avec l'utilisateur : sur « Tout », tout se serrait, illisible) : au-delà,
   // le dessin défile à l'horizontale et l'axe des montants reste en place à gauche
-  const W = 320, L = 44, top = 8, plotH = 150, H = top + plotH + 26, MIN = 46; // MIN : « 02/11 » et un blanc de chaque côté
+  const two = items.some(x => x.sub);
+  const W = 320, L = 44, top = 8, plotH = 150, H = top + plotH + 26 + (two ? 14 : 0), MIN = min; // MIN : « 02/11 » et un blanc de chaque côté
   const pair = items.some(x => x.down !== undefined);
   const { step, hi, lo } = axisFor(Math.max(0, ...items.map(x => Math.max(x.up, x.down || 0, x.upN || 0, x.downN || 0))), 0);
   const slot = Math.max(MIN, (W - L) / Math.max(1, items.length)), PW = slot * Math.max(1, items.length);
@@ -140,9 +143,12 @@ export function barsHTML(items, { cur = undefined, upCls = 'gain', downCls = 'lo
     const usual = (/** @type {number|null|undefined} */ n, /** @type {number} */ x0) => (n && n > 0
       ? `<rect class="usual${dim}" x="${f1(x0 + 0.75)}" y="${f1(y0 - n * unit + 0.75)}" width="${f1(bw - 1.5)}" height="${f1(Math.max(0, n * unit - 0.75))}" rx="2"/>` : '');
     bars += pair ? bar(x.up, upCls, cx - bw) + bar(x.down || 0, downCls, cx) + usual(x.upN, cx - bw) + usual(x.downN, cx)
-      : bar(x.up, upCls, cx - bw / 2) + usual(x.upN, cx - bw / 2);
+      : bar(x.up, x.cls || upCls, cx - bw / 2) + usual(x.upN, cx - bw / 2);
     bars += `<rect class="hit" data-i="${i}" x="${f1(slot * i)}" y="0" width="${f1(slot)}" height="${H}"/>`;
-    names += `<text class="ax${sel === i ? ' on' : ''}" x="${f1(cx)}" y="${top + plotH + 16}" text-anchor="middle">${esc(x.short)}</text>`;
+    names += `<text class="ax${sel === i ? ' on' : ''}${x.now ? ' now' : ''}" x="${f1(cx)}" y="${top + plotH + 16}" text-anchor="middle">${esc(x.short)}</text>`;
+    // la dernière barre : l'année calée à droite, sinon elle sort du dessin
+    if (x.sub) names += i === items.length - 1 ? `<text class="ax" x="${f1(slot * (i + 1) - 2)}" y="${top + plotH + 31}" text-anchor="end">${esc(x.sub)}</text>`
+      : `<text class="ax" x="${f1(slot * i + 2)}" y="${top + plotH + 31}" text-anchor="start">${esc(x.sub)}</text>`;
   });
   // les deux dessins à la même échelle : l'axe prend L/W de la largeur, le dessin PW/(W-L) du reste
   return `<div class="rp-bars" aria-hidden="true" data-bars><svg class="rp-axis-y" viewBox="0 0 ${L} ${H}" style="flex-basis:${f1((L / W) * 100)}%">${ax}</svg>

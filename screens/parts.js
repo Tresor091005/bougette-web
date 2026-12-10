@@ -80,7 +80,7 @@ export const titleLink = (text, attr) => `<h2><button type="button" class="sh-li
  * Ce qui est terminé, replié en bas d'une page (« Budgets terminés 3 »). Rien sans ligne.
  * @param {string} title @param {string[]} rows
  */
-export const endedHTML = (title, rows) => (rows.length ? `<details class="section b-done"><summary>${title} <span class="muted">${rows.length}</span></summary>
+export const endedHTML = (title, rows, n = rows.length) => (n ? `<details class="section b-done"><summary>${title} <span class="muted">${n}</span></summary>
   <div class="group">${rows.join('')}</div></details>` : '');
 
 /**
