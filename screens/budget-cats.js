@@ -241,9 +241,10 @@ export const allScreen = {
     // sans habitude à surveiller, le lien vers la page Habitudes reste (2026-12-10, avec l'utilisateur : il ne disparaît jamais)
     const over = V.watch.length ? sectionHTML({ head: titleLink('Habitudes à surveiller', 'data-habits-go'), body: `<div class="group" data-watch>${V.watch.map(habitRowHTML).join('')}</div>` })
       : sectionHTML({ head: titleLink('Habitudes', 'data-habits-go'), body: '<p class="muted b-note">Rien à surveiller pour l’instant.</p>' });
-    // une ligne par famille (V.list, 2026-12-10) : les sous-catégories se voient depuis la page de leur principale
+    // une ligne par famille (V.list, 2026-12-10) : les sous-catégories se voient depuis la page de leur principale ; sans
+    // budget, une phrase seule : le + flottant suffit (2026-12-10, avec l'utilisateur : deux +, comme les opérations programmées)
     const body = `${V.rows.length ? `${legend}${sectionHTML({ body: `<div class="group" data-lines>${V.list.map(catRowHTML).join('')}</div>` })}`
-      : emptyState('Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}${over}`;
+      : sectionHTML({ body: emptyState('Pas encore de budget') })}${over}`;
     app.innerHTML = listPageHTML({ title: 'Budgets', intro, fab: 'Créer un budget', body,
       ended: endedHTML('Budgets terminés', done.map(g => {
         const x = g.last, b = x.budget, c = category(g.category), cur = b.currency, w = x.window;

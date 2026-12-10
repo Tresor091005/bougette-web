@@ -321,6 +321,8 @@
 :is(.budget-sheet, .check-sheet, .rs-edit) .bs-id .sheet-title { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 :is(.budget-sheet, .check-sheet) .e-stage { min-height: 96px; flex: none; }
 /* vérifier un solde (D9) : question, écart */
+/* l'étape du pavé garde l'écart de la feuille (question, montant, pavé, bouton) ; l'étape de l'écart a ses marges */
+.check-sheet [data-step]:has(> [data-pad]) { display: flex; flex-direction: column; gap: var(--sp-5); }
 .check-sheet .ck-q { margin: 0; font-size: var(--fs-body); color: var(--ink-2); }
 .check-sheet .e-say b, .e-say.ck b { color: var(--ink); font-weight: 500; }
 /* vérifier un solde depuis la saisie : explication et question au-dessus du montant */

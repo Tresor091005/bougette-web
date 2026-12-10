@@ -96,12 +96,12 @@ export const listPageHTML = ({ title, intro, body, ended = '', fab }) => `<div c
 </div>${fabHTML(fab)}`;
 
 /**
- * Branche une page « Toutes les … » : Retour vers Plan, le + flottant (et le + d'une section vide, [data-new]) ; les
- * grands montants rétrécissent s'ils débordent.
+ * Branche une page « Toutes les … » : Retour vers Plan, le + flottant (son seul +, même vide) ; les grands montants
+ * rétrécissent s'ils débordent.
  * @param {HTMLElement} app @param {any} ctx @param {() => void} add
  */
 export function wireListPage(app, ctx, add) {
   wireBack(app, () => ctx.back('#/mois'));
-  $$('[data-add], [data-new]', app).forEach(b => (b.onclick = () => { buzz(6); add(); }));
+  $$('[data-add]', app).forEach(b => (b.onclick = () => { buzz(6); add(); }));
   fitText(app, '.hero .big, .mrow .v', 13);
 }
