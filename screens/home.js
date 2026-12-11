@@ -152,7 +152,8 @@ export function render(app, { go }) {
   // orange sinon ; rouge sans rentrée attendue (month.js, waitingText)
   const wait = waitingFor();
   const availCls = report.available >= 0 ? '' : !wait ? ' loss' : wait.holds ? '' : ' warn';
-  const run = runway({ base: report.total - report.toPay, moves, today: t, period: p, step: stepOf(main) });
+  // « Ton argent tient » se lit sur le mois seul (inMonth), même avec une date « Faire durer jusqu'au … » (2026-12-11)
+  const run = runway({ base: report.total - report.inMonth.toPay, moves, today: t, period: p, step: stepOf(main) });
   const day = (/** @type {string} */ d) => String(Number(d.slice(8)));
   const end = shortDate(p.end);
 
@@ -188,7 +189,7 @@ export function render(app, { go }) {
     : habitSay(habit, { cur: main, day: t, info: false, bare: true });
   const habitCls = habit.pct == null || same ? '' : gap > 0 ? (habit.tone === 'strong' ? ' loss' : ' warn') : (habit.tone === 'strong' ? ' gain' : '');
 
-  // échéances à payer d'ici la fin du mois
+  // échéances à payer d'ici la fin du mois, ou la date choisie (« Faire durer jusqu'au … », 2026-12-11, avec l'utilisateur)
   const dues = report.dues;
   const next = dues[0];
   const dueName = next ? (next.note || category(next.category || '')?.name || DUE.One) : '';
@@ -230,7 +231,7 @@ export function render(app, { go }) {
 
       <button type="button" class="pf-t" data-go="#/mois/echeances"><span class="pf-l">À payer<i>:</i></span>
         <span class="pf-row"><b class="pf-v">${dues.length}</b><span class="pf-d">/ ${amt(report.toPay)} F</span></span>
-        <span class="pf-s pf-next">${next ? esc(`${dueName} · ${shortDate(next.date)}`) : 'Rien d’ici la fin du mois'}</span></button>
+        <span class="pf-s pf-next">${next ? esc(`${dueName} · ${shortDate(next.date)}`) : (report.held ? `Rien d’ici le ${shortDate(report.until)}` : 'Rien d’ici la fin du mois')}</span></button>
 
       ${wallets.length ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>${wallets.length}</i></span>
         ${wallets.slice(0, 4).map(a => `<span class="pf-wl"><span>${esc(a.name)}</span><span>${amt(bal[a.id] || 0)}</span></span>`).join('')}</button>`

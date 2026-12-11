@@ -169,7 +169,7 @@
 .dq.wrap { flex-wrap: wrap; } /* les raccourcis d'un calendrier passent à la ligne s'ils débordent (2026-11-26) */
 .cal-h { display: flex; align-items: center; justify-content: space-between; margin-bottom: var(--sp-3); }
 .cal-h b { font-weight: 500; font-size: var(--fs-body); }
-.cal-t { display: inline-flex; align-items: center; gap: var(--sp-3); height: 40px; padding: 0 var(--sp-6); border-radius: var(--r-pill); color: var(--ink); }
+.cal-t { display: inline-flex; align-items: center; gap: var(--sp-3); height: 44px; /* hors échelle : l'appui de 44 px du titre qui ouvre les mois */ padding: 0 var(--sp-6); border-radius: var(--r-pill); color: var(--ink); }
 .cal-t .ic { width: 14px; height: 14px; color: var(--ink-3); transition: transform .2s var(--ease-out); }
 .cal-t[aria-expanded="true"] .ic { transform: rotate(180deg); }
 .cal-t:active { background: var(--field); }
@@ -192,7 +192,6 @@
 .cd:active { transform: scale(.94); }
 /* « Quand ? » (D18 revu le 2026-11-18) : plusieurs jours touchés, aujourd'hui d'un point, les jours qui suivront teintés */
 .when-help { margin: 0 0 var(--sp-5); font-size: var(--fs-2nd); }
-.when .cal-t { height: 44px; } /* hors échelle : le titre qui ouvre les mois de l'année (2026-11-27) garde l'appui de 44 px */
 .when-g .cd { position: relative; height: 44px; }
 .when-g .cd.now { box-shadow: none; }
 .when-g .cd.now::after { content: ''; position: absolute; left: 50%; bottom: 5px; width: 4px; height: 4px; margin-left: -2px; border-radius: var(--r-pill); background: var(--accent); }
@@ -474,9 +473,7 @@
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: var(--sp-3); }
 .sw { aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center; position: relative; }
 .sw::before { content: ''; width: 30px; height: 30px; border-radius: 50%; background: var(--c); transition: transform .22s var(--ease-out); }
-.sw.none::before { background: transparent; box-shadow: inset 0 0 0 1.75px var(--ink-3); }
 .sw.on::after { content: ''; position: absolute; width: 38px; height: 38px; border-radius: 50%; box-shadow: 0 0 0 2px var(--c, var(--ink-2)); }
-.sw.none.on::after { box-shadow: 0 0 0 2px var(--ink-2); }
 .sw:active::before { transform: scale(.9); }
 
 .field-btn {
@@ -707,10 +704,6 @@
 .wrow + .wrow::before { left: 50px; }
 .w-bal { flex: none; max-width: 46%; font: 600 var(--fs-body)/1.2 var(--sans); white-space: nowrap; overflow: hidden; letter-spacing: -.01em; text-align: right; }
 .w-bal.loss { color: var(--loss); }
-/* le ⋯ d'une ligne : le même rond doux partout (réserves, portefeuilles) */
-.w-more { position: relative; flex: none; width: 34px; height: 34px; margin-left: var(--sp-2); color: var(--ink-2); }
-.w-more .ic { width: 18px; height: 18px; }
-.w-more::before { content: ''; position: absolute; inset: -5px; } /* l'appui de 44 px */
 /* menu ⋯ (menuSheet) */
 .menu-row[disabled] { opacity: 1; pointer-events: none; }
 .menu-row[disabled] .t, .menu-row[disabled] .pill { opacity: .4; }
@@ -757,7 +750,7 @@
 /* pages de gestion (Portefeuilles, Moi › Catégories, D9) : « Ranger » montre les poignées, + flottant */
 .topbar .right { display: flex; align-items: center; gap: var(--sp-1); margin-right: -8px; }
 .screen:not(.arranging) .handle { display: none; }
-.arranging .w-more, .arranging [data-find] { display: none; }
+.arranging [data-find] { display: none; }
 .arranging .w-id, .arranging .cl-row { cursor: default; }
 .arranging .w-id:active, .arranging .cl-row:active { background: none; box-shadow: none; }
 .fab-add {
@@ -822,11 +815,6 @@
 .rs-done .row .main, .rs-hist .row .main { min-width: 0; }
 .rs-done .row .s, .rs-hist .row .s, .rs-sheet .rs-say { white-space: normal; overflow-wrap: anywhere; }
 
-/* pastille d'une fiche avec pinceau : la couleur se choisit en la touchant */
-.pv-btn { position: relative; display: inline-grid; place-items: center; flex: none; border-radius: var(--r-pill); }
-.pv-btn .brush { position: absolute; right: -4px; bottom: -4px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: var(--r-pill); background: var(--field); color: var(--ink); box-shadow: 0 0 0 2px var(--surface, var(--bg)); }
-.pv-btn .brush .ic { width: 12px; height: 12px; }
-.pv-btn:active { transform: scale(.96); }
 .b-note { font-size: var(--fs-2nd); line-height: 1.4; margin: 0 0 var(--sp-3); }
 /* dépense depuis une épargne : la liste de ses réserves à la place des catégories (D17) */
 .e-sugg.list { flex-direction: column; gap: var(--sp-2); overflow-x: hidden; overflow-y: auto; max-height: 124px; }
@@ -870,6 +858,9 @@
    2026-11-30, il tombait un peu bas : sans changer la hauteur de la ligne) */
 .b-wait { margin: var(--sp-2) 0 var(--sp-6); font-size: var(--fs-2nd); color: var(--ink-2); line-height: 1.4; } /* hors échelle : interligne — en attendant une rentrée (2026-12-01) */
 .b-wait.warn { color: var(--c3); }
+/* « Jusqu'au 31 déc › » sous Disponible (2026-12-11, avec l'utilisateur) : discrète */
+.b-until { display: inline-flex; align-items: center; gap: var(--sp-2); min-height: 44px; margin: calc(-1 * var(--sp-4)) 0 calc(-1 * var(--sp-2)); padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-2nd); color: var(--ink-2); cursor: pointer; } /* hors échelle : l'appui de 44 px, repris en marges */
+.b-until svg, .b-until .ph { width: 12px; height: 12px; opacity: .6; }
 .hb-say.loss { color: var(--loss); }
 .hb-say.warn { color: var(--c3); }
 .hb-say.gain { color: var(--gain); }
@@ -912,8 +903,6 @@
 .sheet-head .head-id .pill.lg { width: 44px; height: 44px; }
 .sheet-head .head-id .pill.lg .ic { width: 22px; height: 22px; }
 .sheet.has-x .sheet-head .sheet-title { padding-right: 0; }
-.sheet-head .pv-btn .brush { width: 18px; height: 18px; right: -3px; bottom: -3px; }
-.sheet-head .pv-btn .brush .ic { width: 10px; height: 10px; }
 /* un virement ne sort ni n'entre : montant pâle et plus léger, à côté des dépenses en rouge */
 .row .amt.move { color: var(--ink-3); font-weight: 500; }
 /* réserve : le nom a toute la ligne du haut ; « 18 000 F sur 30 000 F · 20 déc 2026 » passe à la ligne à « · » plutôt que d'être coupé */

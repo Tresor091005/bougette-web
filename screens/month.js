@@ -2,8 +2,10 @@
 // courant compté dans le total qui n'a pas encore de destination ; jamais l'épargne, D17) et « X restent dans tes budgets,
 // sur Y au total » ; plus de ligne « N budgets dépassés »
 // (2026-11-13 : la section Budgets les montre déjà en tête, en rouge). La barre de Disponible : échéances à payer, budgets, Disponible ; dessous, une
-// soustraction (2026-11-13, visuel A) : ce que tes habitudes sans budget vont encore prendre ce mois (habitsLeft), et au bout « Marge » : Disponible
+// soustraction (2026-11-13, visuel A) : ce que tes habitudes sans budget vont encore prendre d'ici l'horizon (habitsUntil), et au bout « Marge » : Disponible
 // moins ces habitudes, une estimation ; toucher la ligne des habitudes ouvre « Budgets », dont la liste en est le détail.
+// Sous le chiffre, « Jusqu'au 31 déc › » (2026-12-11, avec l'utilisateur : « Faire durer jusqu'au … ») : jusqu'où regarde
+// Disponible (la fin du mois, ou la date choisie) ; la toucher ouvre le calendrier (pickHoldUntil, « Fin du mois » pour revenir).
 // « Budgets » (revu le 2026-11-10, 2026-11-27) : les premières lignes de la page Budgets (budget-cats.js, la même
 // fonction) — ce qui va mal toujours (budget dépassé ou au-dessus de son habitude à ce stade, catégorie « à surveiller »), puis les autres budgets jusqu'à 3 lignes ;
 // « Budgets » ouvre la page entière ; toucher une catégorie ouvre sa page (budgets, opérations). « Réserves » (D17) : toutes les réserves ouvertes,
@@ -29,18 +31,18 @@
 // Tout est une lecture (src/domain/budgets.js) ; posé sur le papier, sans cartes (D0).
 import {
   settings, budgetReport, waitingFor, incoming, savingsAccounts,
-  savingsReport, emergencyAccount, pref, categoryBoard, budgetView, dueItems, schedules,
+  savingsReport, emergencyAccount, pref, habitsAhead, budgetView, dueItems, schedules,
 } from '../core/store.js';
 import { duesSectionHTML, wireDues } from './dues-ui.js';
 import { DUE, RES } from '../domain/words.js';
 import { openReserveSheet, coveredMonths, monthsPct, monthsLabel, reservesRing, openAsideMenu, resTone, savTone, gapText, numDate } from './reserves.js';
 import { today, money, esc, approx } from '../core/format.js';
 import { dayShort, dueTitle } from './due-page.js';
-import { habitsLeft, planRows } from '../domain/budgets.js';
+import { planRows } from '../domain/budgets.js';
 import { icon } from '../core/icons.js';
 import { buzz, fitText, splitAmount, countUp, menuSheet, afterSheets, $, $$ } from '../core/ui.js';
 import { accountPill } from './pickers.js';
-import { openBudgetSheet } from './budget-sheet.js';
+import { openBudgetSheet, pickHoldUntil, untilDate } from './budget-sheet.js';
 import { openAccountSheet } from './accounts.js';
 import { planRowHTML, wireCatRows } from './budget-cats.js';
 import { titleLink, listPageHTML, wireListPage, rowHTML, sectionHTML, emptyState } from './parts.js';
@@ -209,11 +211,10 @@ export function render(app, ctx) {
   // les mêmes lignes que la page Budgets, de la même fonction (2026-11-27, avec l'utilisateur) : ce qui va mal toujours
   // (budget dépassé ou au-dessus de son habitude à ce stade, puis les catégories « à surveiller »), puis les autres
   // budgets dans l'ordre de la page, jusqu'à 3
-  const board = categoryBoard();
   const catItems = planRows(budgetView(), MAX_ROWS);
-  // Marge : Disponible moins ce que les habitudes sans budget vont encore prendre ce mois (une estimation)
+  // Marge : Disponible moins ce que les habitudes sans budget vont encore prendre d'ici l'horizon (une estimation)
   // une estimation : arrondie au pas de la devise (D0) ; la Marge suit, Disponible reste exact
-  const ahead = approx(habitsLeft(board));
+  const ahead = approx(habitsAhead());
   // échéances (D18) : une ligne par échéance, son étape en cours ; ce qui attend une réponse toujours, puis jusqu'à 3
   const dues = dueItems();
   const duesShown = shortList(dues, d => d.state === 'late' || d.state === 'today');
@@ -224,6 +225,7 @@ export function render(app, ctx) {
     <section class="hero b-hero">
       <div class="label">Disponible</div>
       <div class="big${availTone(avail, wait) ? ` ${availTone(avail, wait)}` : ''}">${splitAmount(Math.abs(avail), { key: 'budget-avail', neg: avail < 0 })}</div>
+      <button type="button" class="b-until" data-until>Jusqu’au ${esc(untilDate(r.until))}${icon('caret-right')}</button>
       ${wait ? `<p class="b-wait${wait.holds ? '' : ' warn'}">${esc(waitingText(wait))}</p>` : ''}
       ${splitHTML(r, ahead, incoming().amount)}
     </section>
@@ -243,6 +245,8 @@ export function render(app, ctx) {
   $$('[data-new]', app).forEach(b => (b.onclick = () => { buzz(6); openBudgetSheet(); }));
   wireDues(app, dues, ctx);
   wireCatRows(app, ctx);
+  const until = $('[data-until]', app);
+  if (until) until.onclick = () => { buzz(6); pickHoldUntil(); };
   const all = $('[data-all]', app);
   if (all) all.onclick = () => { buzz(6); ctx.go('#/mois/categories'); };
   const coming = $('[data-coming]', app);
@@ -271,8 +275,8 @@ function splitHTML(r, ahead = 0, coming = 0) {
   const sum = r.toPay + r.inBudgets + free || 1;
   const seg = (/** @type {number} */ v, /** @type {string} */ cls) => (v > 0 ? `<i class="${cls}" style="width:${(v / sum) * 100}%"></i>` : '');
   const key = (/** @type {string} */ cls, /** @type {string} */ text) => `<div class="b-key"><i class="${cls}"></i>${text}</div>`;
-  // la Marge se lit jusqu'à la fin du mois : avec les rentrées attendues d'ici là (2026-12-01, avec l'utilisateur : le 1er,
-  // avant le salaire du 2, elle comptait les habitudes du mois entier sans l'argent qui arrive)
+  // la Marge se lit jusqu'à l'horizon (la fin du mois, ou la date choisie) : avec les rentrées attendues d'ici là (2026-12-01,
+  // avec l'utilisateur : le 1er, avant le salaire du 2, elle comptait les habitudes du mois entier sans l'argent qui arrive)
   const margin = r.available + coming - ahead;
   // plus de « sur X » (2026-12-01, avec l'utilisateur : avec les rentrées attendues, l'argent courant d'aujourd'hui n'en est
   // plus la base ; la soustraction au-dessus dit d'où vient la Marge)

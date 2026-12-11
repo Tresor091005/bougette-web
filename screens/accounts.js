@@ -236,21 +236,19 @@ async function toggleArchive(a) {
   if (ok && (await updateAccount(a.id, { archived: true }))) toast('Portefeuille archivé');
 }
 
-// Menu ⋯ d'un portefeuille (D9) ; toucher la ligne ouvre la fiche (Modifier). Supprimer : seulement sans opération (sinon éteint, la raison dessous : on archive) ;
-// garder au moins un portefeuille actif.
+// Les actions d'un portefeuille (D9) : toucher sa ligne les ouvre, Modifier en tête (2026-12-11, avec l'utilisateur : plus de ⋯
+// à côté d'une ligne qui ouvrait déjà la fiche). Supprimer : seulement sans opération (sinon éteint, la raison dessous :
+// on archive) ; garder au moins un portefeuille actif.
 async function walletMenu(a, { openEntry, go }) {
   const active = accounts();
   const used = accountTxCount(a.id);
   const last = !a.archived && active.length <= 1;
-  // un virement se fait entre deux portefeuilles de la même devise (D10)
-  const peers = active.filter(x => x.id !== a.id && x.currency === a.currency).length;
+  // plus de « Virement depuis ce portefeuille » (2026-12-11, avec l'utilisateur) : la saisie fait déjà les virements
   const k = await menuSheet({
     title: esc(a.name),
     items: [
-      ...(a.archived ? [] : [
-        { key: 'add', icon: 'plus', label: 'Ajouter une opération' },
-        { key: 'move', icon: 'arrows-left-right', label: 'Virement depuis ce portefeuille', off: !peers, note: peers ? '' : `Il faut un autre portefeuille en ${esc(currencyOf(a.currency).long)}.` },
-      ]),
+      { key: 'edit', icon: 'pencil-simple', label: 'Modifier' },
+      ...(a.archived ? [] : [{ key: 'add', icon: 'plus', label: 'Ajouter une opération' }]),
       { key: 'ops', icon: 'clock-counter-clockwise', label: 'Voir ses opérations' },
       { key: 'arch', icon: 'archive', label: a.archived ? 'Désarchiver' : 'Archiver', off: last, note: last ? 'Garde au moins un portefeuille actif.' : '' },
       { key: 'del', icon: 'trash', label: 'Supprimer', danger: true, off: !!used || last, note: used ? 'Il a des opérations : archive-le plutôt.' : last ? 'Garde au moins un portefeuille actif.' : '' },
@@ -258,8 +256,8 @@ async function walletMenu(a, { openEntry, go }) {
   });
   if (!k) return;
   afterSheets(async () => {
-    if (k === 'add') openEntry({ accountId: a.id });
-    else if (k === 'move') openEntry({ type: 'transfer', accountId: a.id });
+    if (k === 'edit') openAccountSheet(a.id);
+    else if (k === 'add') openEntry({ accountId: a.id });
     else if (k === 'ops') go(opsHref({ acc: a.id }));
     else if (k === 'arch') toggleArchive(a);
     else if (k === 'del') {
@@ -279,7 +277,7 @@ export function checkedLabel(at) {
   return n < 365 ? `Vérifié il y a ${Math.floor(n / 30)} mois` : 'Vérifié il y a plus d’un an';
 }
 
-// Ligne (D9) : pastille, nom, son type dessous, solde (toucher = sa fiche, Modifier) ; bouton ⋯ (actions) ; poignée pour
+// Ligne (D9) : pastille, nom, son type dessous, solde (toucher = ses actions, Modifier en tête) ; poignée pour
 // ranger (visible seulement en mode « Ranger »). data-q : texte cherché par la loupe (nom et type, sans accents).
 function walletRow(a, b) {
   // hors du total (D11) : listé quand même, marqué
@@ -296,10 +294,9 @@ function walletRow(a, b) {
   // « mobile money » trouve aussi la monnaie électronique (MTN, Moov…)
   const words = `${a.name} ${KIND_LABEL[a.kind]}${a.kind === 'emoney' ? ' Mobile Money' : ''}`;
   return `<div class="row wrow${a.archived ? ' dim' : ''}"${a.archived ? '' : ` data-rid="${a.id}"`} data-q="${esc(fold(words))}">
-    <button type="button" class="w-id" data-edit="${a.id}" aria-label="Modifier ${esc(a.name)}">${accountPill(a, 'lg')}
+    <button type="button" class="w-id" data-menu="${a.id}" aria-label="${esc(a.name)} : actions">${accountPill(a, 'lg')}
       <span class="main"><span class="t">${esc(a.name)}</span>${sub.length ? `<span class="s">${sub.join(' · ')}</span>` : ''}</span>
       <b class="w-bal${b < 0 ? ' loss' : ''}">${money(b, { cur: a.currency })}</b></button>
-    <button type="button" class="iconbtn soft w-more" data-menu="${a.id}" aria-label="${esc(a.name)} : actions">${icon('dots-three')}</button>
     ${a.archived ? '' : `<span class="handle" aria-label="Glisser pour ranger">${icon('dots-six-vertical')}</span>`}</div>`;
 }
 
@@ -477,8 +474,7 @@ export function render(app, ctx) {
 
   const screen = $('.screen', app);
   const arrange = $('[data-arrange]', app);
-  $$('[data-edit]', app).forEach(b => (b.onclick = () => { if (isArranging('wallets')) return; buzz(6); openAccountSheet(b.dataset.edit); }));
-  $$('[data-menu]', app).forEach(b => (b.onclick = () => { buzz(6); walletMenu(account(b.dataset.menu), ctx); }));
+  $$('[data-menu]', app).forEach(b => (b.onclick = () => { if (isArranging('wallets')) return; buzz(6); walletMenu(account(b.dataset.menu), ctx); }));
   const add = $('[data-add]', app) || $('[data-new-wallet]', app);
   add.onclick = () => { buzz(6); openAccountSheet(null); };
   // page ouverte depuis Moi (D9) : le retour y ramène

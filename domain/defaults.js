@@ -92,6 +92,8 @@ export const DEFAULT_SETTINGS = {
   showVoided: false, // Journal : montrer les opérations annulées (barrées), pour un audit ponctuel
   /** @type {Record<string, number>} */
   steps: {}, // arrondi des estimations choisi, par devise, en plus petite unité (sinon celui de la table des devises)
+  /** @type {string|null} */
+  holdUntil: null, // « Faire durer jusqu'au … » (2026-12-11, avec l'utilisateur) : Disponible regarde jusqu'à cette date (budgets.js horizonOf)
 };
 /**
  * Réglages retirés de l'interface mais encore acceptés : un journal qui en contient reste lisible et rejouable,
@@ -108,7 +110,7 @@ export function initialSettings(currency) {
   // réglages d'affichage ajoutés après la v0.4 : valeur par défaut implicite, jamais écrite au premier lancement
   // (le premier événement d'un journal ne change pas, le journal de référence se régénère à l'identique)
   // theme reste écrit (valeur figée, sans effet) pour la même raison : le premier événement de la v0.4 le contient
-  const { showVoided, steps, ...base } = DEFAULT_SETTINGS;
+  const { showVoided, steps, holdUntil, ...base } = DEFAULT_SETTINGS;
   return { ...base, ...LEGACY_SETTINGS, currency, fmt: { ...DEFAULT_FMT, dec: currencyOf(currency).dec } };
 }
 

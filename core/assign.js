@@ -1,8 +1,9 @@
 // Argent à répartir (D11, 2026-11-09, revu le 2026-11-10) : « Plus tard » sur la feuille d'une rentrée ne veut pas dire
 // « oublié ». C'est le rappel d'une DÉCISION pas encore prise, pas un montant restant (l'argent ne garde pas d'étiquette :
 // on ne peut pas suivre ce qui reste d'une rentrée). Les rentrées laissées pour plus tard se cumulent dans UN message de
-// la cloche (« 200 000 F à répartir · Arrivés le 9 nov. », bouton « Répartir » vers Budget). Le message part de lui-même dès qu'une destination est donnée : un budget créé, ou
-// de l'argent mis de côté (virement vers un portefeuille hors du total). Préférences du téléphone, pas le journal.
+// la cloche (« 200 000 F à répartir · Arrivés le 9 nov. », bouton « Répartir » vers Budget). Le message part de lui-même dès qu'une destination est donnée : un budget créé,
+// de l'argent mis de côté (virement vers un portefeuille hors du total), ou une date « Faire durer jusqu'au … » choisie
+// (2026-12-11, avec l'utilisateur). Préférences du téléphone, pas le journal.
 import { pref } from './store.js';
 import { money, shortDate, today } from './format.js';
 import { notify, resolve } from './inbox.js';

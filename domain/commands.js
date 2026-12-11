@@ -309,6 +309,8 @@ const SETTING_CHECK = {
   haptics: v => typeof v === 'boolean',
   onboarded: v => typeof v === 'boolean',
   showVoided: v => typeof v === 'boolean',
+  // « Faire durer jusqu'au … » (2026-12-11, avec l'utilisateur) : une date, ou null (la fin du mois)
+  holdUntil: v => v === null || (typeof v === 'string' && validDate(v)),
   // arrondi des estimations par devise : un des pas proposés pour elle (D0)
   steps: v => !!v && typeof v === 'object' && !Array.isArray(v)
     && Object.entries(v).every(([code, n]) => CURRENCIES.some(c => c.code === code) && stepChoices(code).includes(/** @type {number} */ (n))),

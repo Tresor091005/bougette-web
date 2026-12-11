@@ -285,20 +285,6 @@ export const monthStartLabel = d => msLabel(d);
 // Teintes proposées (D8) : 10 teintes ; c0 (même teinte que c10, Ardoise) reste lisible mais n'est pas proposé.
 export const COLORS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10'];
 export const COLOR_NAMES = { c1: 'Olive', c2: 'Moutarde', c3: 'Ocre', c4: 'Terre', c5: 'Rose', c6: 'Prune', c7: 'Acier', c8: 'Sarcelle', c9: 'Sable', c10: 'Ardoise', c0: 'Ardoise' };
-// Couleur choisie depuis la pastille de la fiche (2026-11-10) : un petit pinceau sur la pastille ouvre cette feuille ;
-// la rangée de couleurs ne prend plus de place dans la fiche. Résout la couleur ('' = neutre) ou undefined (fermée).
-/** @param {{ current: string|null, none?: boolean, title?: string }} o @returns {Promise<string|undefined>} */
-export function pickColor({ current, none = false, title = 'Couleur' }) {
-  return new Promise(resolve => {
-    let picked;
-    const s = openSheet(`${sheetHead({ title })}${swatches(current, { none })}`, { label: title, onClose: () => resolve(picked) });
-    s.el.querySelectorAll('[data-color]').forEach(b => (b.onclick = () => { picked = /** @type {HTMLElement} */ (b).dataset.color || ''; buzz(8); s.close(); }));
-  });
-}
-/** Pinceau posé sur une pastille (bouton de la couleur). */
-export const brushHTML = () => `<span class="brush" aria-hidden="true">${icon('paint-brush')}</span>`;
-
-// Rangée de pastilles de couleur ; none : première pastille « neutre » (valeur vide).
-export const swatches = (current, { none = false } = {}) => `<div class="swatches" role="radiogroup">${none
-  ? `<button type="button" class="sw none${!current ? ' on' : ''}" data-color="" aria-label="Neutre"></button>` : ''}${COLORS
+// Rangée de pastilles de couleur (la teinte d'une catégorie principale).
+export const swatches = current => `<div class="swatches" role="radiogroup">${COLORS
   .map(c => `<button type="button" class="sw${c === current || (c === 'c10' && current === 'c0') ? ' on' : ''}" data-color="${c}" style="--c:var(--${c})" aria-label="${COLOR_NAMES[c]}"></button>`).join('')}</div>`;

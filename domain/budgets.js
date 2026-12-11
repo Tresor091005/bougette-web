@@ -385,36 +385,38 @@ export function inProgress(budgets, spends, date) {
 }
 
 /**
- * Ce qu'un budget retient dans Disponible pour le mois de l'app (2026-12-01, avec l'utilisateur, comme D22 : Disponible
- * ne retient que ce dont le mois a besoin) ; promIn : ce qui y est promis (échéances) sur une période, déjà compté à part.
- * - chaque mois (et un ancien budget) : le reste de sa période en cours ;
- * - chaque semaine : le reste de la semaine en cours, plus, pour chaque semaine suivante qui commence avant la fin du
- *   mois, son montant au prorata de ses jours dans le mois ;
- * - personnalisé qui déborde la fin du mois : max(0, min(reste, montant × jours de sa période jusqu'à la fin du mois ÷ sa
- *   durée − déjà dépensé)) — le même prorata pour toute analyse du mois qui lit les budgets.
+ * Ce qu'un budget retient dans Disponible jusqu'à l'horizon (2026-12-01, avec l'utilisateur, comme D22 : Disponible ne
+ * retient que ce dont le mois a besoin ; 2026-12-11, avec l'utilisateur : « Faire durer jusqu'au … », l'horizon peut aller
+ * au-delà de la fin du mois) ; month : le mois de l'app, ou du début du mois à la date choisie ; promIn : ce qui est
+ * promis (opérations programmées) sur une période, déjà compté à part.
+ * - chaque mois (et un ancien budget) : le reste de sa période en cours ; avec une date choisie (full), plus le montant
+ *   plein de chaque période suivante qui commence au plus tard à cette date ;
+ * - chaque semaine : le reste de la semaine en cours, plus chaque semaine suivante qui commence avant l'horizon : sans
+ *   date choisie, au prorata de ses jours dans le mois ; avec une date choisie (full), son montant plein ;
+ * - personnalisé qui déborde l'horizon : max(0, min(reste, montant × jours de sa période jusqu'à l'horizon ÷ sa durée −
+ *   déjà dépensé)) — le même prorata pour toute analyse du mois qui lit les budgets.
  * Une part au prorata s'arrondit au pas de la devise, vers le haut (2026-12-01, avec l'utilisateur : « 59 907 F » ne
  * se lisait pas ; on retient un peu plus plutôt qu'un peu moins) ; jamais plus que le reste, jamais moins de zéro.
- * @param {BudgetStatus} st @param {Span} month @param {(w: Span) => number} [promIn]
+ * @param {BudgetStatus} st @param {Span} month @param {(w: Span) => number} [promIn] @param {boolean} [full]
  */
-export function monthShare(st, month, promIn = () => 0) {
+export function monthShare(st, month, promIn = () => 0, full = false) {
   const b = st.budget, w = st.window;
   const now = Math.max(0, st.remaining - promIn(w));
   const p = stepOf(b.currency), up = (/** @type {number} */ v) => Math.ceil(v / p) * p;
-  if (b.period === 'week') {
-    let n = now;
-    for (let k = shiftDay(w.end, 1); k <= month.end; k = shiftDay(k, 7)) {
-      if (!b.repeat && k > b.end) break;
-      const wk = { start: k, end: !b.repeat && shiftDay(k, 6) > b.end ? b.end : shiftDay(k, 6) };
-      const days = daysBetween(k, wk.end < month.end ? wk.end : month.end) + 1;
-      n += Math.max(0, Math.min(periodAmount(b, wk), up(periodAmount(b, wk) * days / 7)) - promIn(wk));
-    }
-    return n;
-  }
-  if (b.period === 'custom' && w.end > month.end && w.start <= month.end) {
+  if (b.period === 'custom') {
+    if (w.end <= month.end || w.start > month.end) return now;
     const part = up(st.amount * (daysBetween(w.start, month.end) + 1) / (daysBetween(w.start, w.end) + 1));
     return Math.max(0, Math.min(st.remaining, part - st.spent) - promIn(w));
   }
-  return now;
+  if (!full && b.period !== 'week') return now;
+  let n = now;
+  // les périodes suivantes, telles que le budget les découpe (currentWindow), tant qu'elles commencent avant l'horizon
+  for (let k = shiftDay(w.end, 1), wk = currentWindow(b, k); k <= month.end && wk && wk.start === k; k = shiftDay(wk.end, 1), wk = currentWindow(b, k)) {
+    const amt = periodAmount(b, wk);
+    const part = full ? amt : Math.min(amt, up(amt * (daysBetween(k, wk.end < month.end ? wk.end : month.end) + 1) / 7));
+    n += Math.max(0, part - promIn(wk));
+  }
+  return n;
 }
 
 /**
@@ -432,13 +434,14 @@ export function monthShare(st, month, promIn = () => 0) {
  * sous-catégories pour une principale, dont la date tombe dans sa période) ; puis les règles d'avant (plus petit des
  * restes qui se recouvrent, famille). Confirmer une échéance à sa date retire la même somme de l'argent, de ce qui est
  * promis et du reste des budgets qui la comptent : Disponible ne bouge jamais.
- * month (2026-12-01, avec l'utilisateur) : le mois de l'app ; chaque budget n'y retient alors que ce dont le mois a
- * besoin (monthShare : une semaine au prorata, un personnalisé qui déborde au prorata) ; sans lui, le reste de sa période.
+ * month (2026-12-01, avec l'utilisateur) : le mois de l'app, ou du début du mois à la date choisie (2026-12-11, avec
+ * l'utilisateur, full) ; chaque budget n'y retient alors que ce dont cette durée a besoin (monthShare) ; sans lui, le reste
+ * de sa période.
  * @param {BudgetStatus[]} statuses @param {string} cur @param {(id: string) => string|null|undefined} [parentOf]
  * @param {{ kind: string, category: string|null, date: string, amount: number, currency: string }[]} [dues]
- * @param {Span|null} [month]
+ * @param {Span|null} [month] @param {boolean} [full]
  */
-export function reserved(statuses, cur, parentOf = () => null, dues = [], month = null) {
+export function reserved(statuses, cur, parentOf = () => null, dues = [], month = null, full = false) {
   const mine = statuses.filter(st => st.budget.currency === cur);
   // chaque échéance compte une fois dans le total
   let promised = 0;
@@ -454,9 +457,9 @@ export function reserved(statuses, cur, parentOf = () => null, dues = [], month 
     return n;
   };
   // ce que chaque budget retient librement : le reste de sa période moins ce qui y est promis ; avec le mois de l'app
-  // (2026-12-01, avec l'utilisateur), seulement ce dont le mois a besoin (monthShare)
+  // (2026-12-01, avec l'utilisateur), seulement ce dont le mois (ou la durée choisie) a besoin (monthShare)
   /** @type {Map<BudgetStatus, number>} */
-  const freeOf = new Map(mine.map(st => [st, month ? monthShare(st, month, promIn(st)) : Math.max(0, st.remaining - promIn(st)(st.window))]));
+  const freeOf = new Map(mine.map(st => [st, month ? monthShare(st, month, promIn(st), full) : Math.max(0, st.remaining - promIn(st)(st.window))]));
   // par famille (une principale et ses sous-catégories ; une catégorie seule est une famille d'une catégorie)
   /** @type {Map<string, BudgetStatus[]>} */
   const byFam = new Map();
@@ -672,14 +675,28 @@ export function countedTotal(s, cur) {
 export const parentOfIn = s => (/** @type {string} */ id) => s.accounts.get(id)?.parent_id || null;
 
 /**
- * Les rentrées attendues d'ici la fin du mois de budget (2026-12-01, avec l'utilisateur) : les rentrées programmées vers
- * l'argent courant, pas encore là, d'aujourd'hui à la fin du mois (une en retard ne compte pas : rien n'est confirmé ;
- * celles du mois d'après non plus). La Marge les ajoute (elle se lit jusqu'à la fin du mois, comme les habitudes estimées).
+ * Jusqu'où regarde Disponible (2026-12-11, avec l'utilisateur : « Faire durer jusqu'au … », un salaire reçu en avance, un
+ * revenu irrégulier qui doit tenir trois mois) : la date choisie (réglage holdUntil) si elle tombe après la fin du mois de
+ * budget en cours ; sinon (aucune, ou déjà passée) la fin du mois. Le début du mois, le Rapport, les périodes des budgets
+ * et l'analyse mois par mois ne changent pas.
+ * @param {State} s @param {string} today @returns {string}
+ */
+export function horizonOf(s, today) {
+  const st = settingsOf(s);
+  const end = budgetMonth(today, st.monthStart).end;
+  const h = /** @type {unknown} */ (st.holdUntil);
+  return typeof h === 'string' && DAY.test(h) && h > end ? h : end;
+}
+
+/**
+ * Les rentrées attendues d'ici l'horizon (2026-12-01, avec l'utilisateur ; la fin du mois de budget, ou la date choisie :
+ * horizonOf, 2026-12-11) : les rentrées programmées vers l'argent courant, pas encore là, d'aujourd'hui à l'horizon (une
+ * en retard ne compte pas : rien n'est confirmé ; celles d'après non plus). La Marge les ajoute (elle se lit jusqu'à
+ * l'horizon, comme les habitudes estimées).
  * @param {State} s @param {string} today @param {string} cur
  */
 export function incomingOf(s, today, cur) {
-  const month = budgetMonth(today, settingsOf(s).monthStart);
-  const incomes = duesOf(s, today, month.end).filter(d => d.kind === 'income' && !d.paused && d.date >= today && d.currency === cur
+  const incomes = duesOf(s, today, horizonOf(s, today)).filter(d => d.kind === 'income' && !d.paused && d.date >= today && d.currency === cur
     && isCurrent(s.accounts.get(d.wallet)));
   return { incomes, amount: incomes.reduce((n, d) => n + d.amount, 0) };
 }
@@ -687,8 +704,8 @@ export function incomingOf(s, today, cur) {
 /**
  * En attendant une rentrée (2026-12-01, avec l'utilisateur : le 1er du mois, avant le salaire du 2, Disponible criait en
  * rouge alors que tout allait bien). Seulement quand Disponible est sous zéro : les rentrées programmées vers l'argent
- * courant, pas encore là, attendues d'aujourd'hui à la fin du mois de budget (une rentrée en retard ne compte pas : rien
- * n'est confirmé ; celle du mois d'après non plus). null sans elles, ou si même avec elles Disponible reste sous zéro
+ * courant, pas encore là, attendues d'aujourd'hui à l'horizon (incomingOf : la fin du mois de budget ou la date choisie ;
+ * une rentrée en retard ne compte pas : rien n'est confirmé ; celle d'après non plus). null sans elles, ou si même avec elles Disponible reste sous zéro
  * (le rouge reste). holds : l'argent courant tient-il jusqu'à la première d'entre elles ? Ce qui est à payer avant elle
  * (échéances) et ce que tu dépenses d'habitude entre aujourd'hui et ce jour-là (la valeur du milieu des 3 mêmes fenêtres
  * des mois d'avant, sans les opérations programmées, déjà comptées) ne doivent pas dépasser l'argent courant.
@@ -714,9 +731,10 @@ export function waitingFor(s, today, r) {
 /**
  * Tout ce que montrent l'écran Budget et l'accueil, à une date : budgets en cours, réservé, total des portefeuilles
  * comptés (« X restent dans tes budgets, sur Y au total »), Disponible, dépassés (monnaie principale pour les totaux).
- * Échéances (D18) : dues, celles à payer jusqu'à la fin du mois de budget (retards compris) qui font sortir de l'argent
- * courant ; toPay, leur total ; inBudgets, le reste de Réservé (ce qui reste dans les budgets, échéances à part) ;
- * Disponible = total − Réservé.
+ * Échéances (D18) : dues, celles à payer jusqu'à l'horizon (retards compris) qui font sortir de l'argent courant ; toPay,
+ * leur total ; inBudgets, le reste de Réservé (ce qui reste dans les budgets, échéances à part) ; Disponible = total −
+ * Réservé. L'horizon (until, 2026-12-11, avec l'utilisateur) : la fin du mois de budget, ou la date choisie (horizonOf ;
+ * held : une date est choisie ; inMonth : toPay et inBudgets jusqu'à la fin du mois seulement).
  * @param {State} s @param {string} today
  */
 export function budgetReport(s, today) {
@@ -724,14 +742,25 @@ export function budgetReport(s, today) {
   const cur = st.currency;
   const list = inProgress(budgetsOf(s), spendsOf(s), today);
   const month = budgetMonth(today, st.monthStart);
-  const dues = duesOf(s, today, month.end).filter(d => d.currency === cur && drawsCurrent(s, d));
-  // un budget qui commence après ce mois ne retient rien encore (2026-11-13) : il se paiera avec l'argent de ses mois,
-  // comme une échéance ne compte que jusqu'à la fin du mois ; il reste dans la liste (« à partir du … »). Les autres ne
-  // retiennent que ce dont le mois a besoin (2026-12-01, avec l'utilisateur : monthShare)
-  const res = reserved(list.filter(x => x.window.start <= month.end), cur, parentOfIn(s), dues, month);
+  const until = horizonOf(s, today), held = until > month.end;
+  const dues = duesOf(s, today, until).filter(d => d.currency === cur && drawsCurrent(s, d));
+  // un budget qui commence après l'horizon ne retient rien encore (2026-11-13) : il se paiera avec l'argent de ses mois,
+  // comme une échéance ne compte que jusqu'à l'horizon ; il reste dans la liste (« à partir du … »). Les autres ne
+  // retiennent que ce dont la durée a besoin (2026-12-01, avec l'utilisateur : monthShare ; jusqu'à la date choisie, le
+  // 2026-12-11)
+  const res = reserved(list.filter(x => x.window.start <= until), cur, parentOfIn(s), dues, { start: month.start, end: until }, held);
   const total = countedTotal(s, cur);
   const toPay = dues.reduce((n, d) => n + d.amount, 0);
-  return { cur, list, reserved: res, total, available: available(total, res), over: overBudgets(list), dues, toPay, inBudgets: res - toPay };
+  // les mêmes chiffres pour le mois seul (inMonth) : ce que lisent les pages du mois (« Reste dans tes budgets », « Encore à
+  // payer ce mois-ci ») et « Ton argent tient » de l'accueil, qui ne regardent pas plus loin que la fin du mois
+  let inMonth = { toPay, inBudgets: res - toPay };
+  if (held) {
+    const mDues = dues.filter(d => d.date <= month.end);
+    const mRes = reserved(list.filter(x => x.window.start <= month.end), cur, parentOfIn(s), mDues, month);
+    const mPay = mDues.reduce((n, d) => n + d.amount, 0);
+    inMonth = { toPay: mPay, inBudgets: mRes - mPay };
+  }
+  return { cur, list, reserved: res, total, available: available(total, res), over: overBudgets(list), dues, toPay, inBudgets: res - toPay, until, held, inMonth };
 }
 
 /** « Plus que d'habitude » : une dépense du mois au-delà de cette fois sa moyenne (bout de la barre de l'habitude). */
@@ -866,6 +895,38 @@ export const habitsLeft = board => board.reduce((n, x) => {
   // ce qui dépasse aussi les opérations programmées encore à payer ce mois (toPay, déjà dans Disponible ; 2026-12-10)
   return n + (!(x.covered ?? x.budgets.length > 0) && f.habit ? Math.max(0, f.average - f.spent - (f.toPay || 0)) : 0);
 }, 0);
+
+/**
+ * Les habitudes estimées jusqu'à l'horizon (2026-12-11, avec l'utilisateur : « Faire durer jusqu'au … », la Marge) : ce
+ * mois, habitsLeft (ce qu'elles vont encore prendre) ; puis, pour chaque mois de budget suivant qui commence au plus tard
+ * à l'horizon, les mêmes catégories (sans budget, avec une habitude : la même condition que habitsLeft) comptent leur
+ * habitude d'un mois entier, moins ce que leurs opérations programmées prendront ce mois-là (comme toPay), jamais moins de
+ * zéro ; un mois coupé par l'horizon compte au prorata de ses jours jusqu'à l'horizon (règle simple : la dépense
+ * d'habitude se répartit également sur les jours du mois). Sans date choisie : habitsLeft seul.
+ * @param {State} s @param {string} today @param {ReturnType<typeof categoryBoard>} [board]
+ */
+export function habitsUntil(s, today, board = categoryBoard(s, today)) {
+  const st = settingsOf(s), cur = st.currency;
+  const until = horizonOf(s, today);
+  let n = habitsLeft(board);
+  const month = budgetMonth(today, st.monthStart);
+  if (until <= month.end) return n;
+  const dues = duesOf(s, today, until).filter(d => d.kind === 'expense' && d.category && d.currency === cur && drawsCurrent(s, d) && d.date > month.end);
+  const tops = board.filter(x => !x.parent && !x.covered && (x.fam || x.own || x).habit);
+  let more = 0;
+  for (let m = budgetMonth(shiftDay(month.end, 1), st.monthStart); m.start <= until; m = budgetMonth(shiftDay(m.end, 1), st.monthStart)) {
+    const last = m.end < until ? m.end : until;
+    const share = (daysBetween(m.start, last) + 1) / (daysBetween(m.start, m.end) + 1);
+    for (const x of tops) {
+      const f = /** @type {{ average: number, skip?: Set<string> }} */ (x.fam || x.own || x);
+      // les opérations programmées de ce mois dans sa famille (sauf les sous-catégories tenues par leur budget)
+      const toPay = dues.filter(d => d.date >= m.start && d.date <= m.end && (d.category === x.id || (parentOfIn(s)(/** @type {string} */ (d.category)) === x.id && !f.skip?.has(/** @type {string} */ (d.category)))))
+        .reduce((k, d) => k + d.amount, 0);
+      more += Math.max(0, f.average - toPay) * share;
+    }
+  }
+  return n + Math.round(more);
+}
 
 /**
  * Les 3 périodes de même longueur juste avant une période, la plus récente d'abord (2026-11-27, avec l'utilisateur : un

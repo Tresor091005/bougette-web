@@ -205,10 +205,15 @@ export const transactions = () => lazy('tx', Q.txList);
 // Budgets (D11 revu) : tout est une lecture, recalculée quand l'état ou le jour change. budgetReport : budgets en cours
 // (période, dépensé, reste), réservé, total des portefeuilles comptés, Disponible, dépassés.
 export const budgetReport = () => lazy('budgetReport:' + today(), s => B.budgetReport(s, today()));
-/** Disponible sous zéro en attendant une rentrée programmée du mois (null sinon : le rouge reste). */
-/** Les rentrées attendues d'ici la fin du mois (la Marge les ajoute). */
+/** Les rentrées attendues d'ici l'horizon : la fin du mois, ou la date choisie (la Marge les ajoute). */
 export const incoming = () => lazy('incoming:' + today(), s => B.incomingOf(s, today(), settings().currency));
+/** Disponible sous zéro en attendant une rentrée programmée d'ici l'horizon (null sinon : le rouge reste). */
 export const waitingFor = () => lazy('waitingFor:' + today(), s => B.waitingFor(s, today(), budgetReport()));
+// « Faire durer jusqu'au … » (2026-12-11, avec l'utilisateur) : jusqu'où regarde Disponible (la fin du mois, ou la date
+// choisie), les habitudes estimées jusque-là (la Marge), et le réglage (null : la fin du mois).
+export const horizon = () => lazy('horizon:' + today(), s => B.horizonOf(s, today()));
+export const habitsAhead = () => lazy('habitsAhead:' + today(), s => B.habitsUntil(s, today(), categoryBoard()));
+export const setHoldUntil = date => setSettings({ holdUntil: date || null });
 // Disponible = argent des portefeuilles comptés dans le total − réservé.
 export const available = () => budgetReport().available;
 // Budget par identifiant (résolu ; un ancien budget mensuel a les dates de son mois), ou undefined.

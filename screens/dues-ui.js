@@ -120,7 +120,7 @@ export const allDuesScreen = {
     const inflow = duesUntil(end).filter(d => d.kind === 'income' && !d.paused && d.currency === cur).reduce((n, d) => n + d.amount, 0);
     const sub = [late ? `<span class="loss">dont ${late} en retard</span>` : '', inflow ? `${money(inflow, { cur })} à recevoir` : ''].filter(Boolean).join(' · ');
     app.innerHTML = listPageHTML({ title: DUE.Many, fab: DUE.New,
-      intro: items.length ? { label: 'Encore à payer ce mois-ci', big: money(rep.toPay, { cur }), sub } : null,
+      intro: items.length ? { label: 'Encore à payer ce mois-ci', big: money(rep.inMonth.toPay, { cur }), sub } : null,
       body: sectionHTML({ cls: 'b-dues', body: items.length ? `<div class="group">${items.map(d => rowHTML(d)).join('')}</div>` : emptyState('Rien à régler pour l’instant') }),
       ended: endedSectionHTML(endedDues()) });
     wireListPage(app, ctx, () => openDueSheet({ openEntry: ctx.openEntry }));

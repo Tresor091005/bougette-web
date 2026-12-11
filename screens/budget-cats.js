@@ -232,7 +232,7 @@ export const allScreen = {
     // sous le chiffre, une phrase courte et seulement s'il y a un souci, comme « dont 1 en retard » des opérations
     // programmées (2026-12-09, avec l'utilisateur : « … iront sans doute dans tes habitudes » parlait d'autre chose)
     const overN = V.rows.filter((/** @type {any} */ x) => x.over).length;
-    const intro = V.rows.length ? { label: 'Reste dans tes budgets', big: money(r.inBudgets, { cur }), sub: overN ? `<span class="loss">dont ${overN} dépassé${overN > 1 ? 's' : ''}</span>` : '' }
+    const intro = V.rows.length ? { label: 'Reste dans tes budgets', big: money(r.inMonth.inBudgets, { cur }), sub: overN ? `<span class="loss">dont ${overN} dépassé${overN > 1 ? 's' : ''}</span>` : '' }
       : null;
     const legend = ''; // plus de trait d'habitude sur les lignes (2026-12-09, avec l'utilisateur)
     // « Hors budget, à surveiller » est passée dans la page Habitudes (2026-12-09, avec l'utilisateur) : ici, que des budgets

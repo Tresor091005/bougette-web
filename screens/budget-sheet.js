@@ -15,12 +15,12 @@
 // budget seulement, jamais ses opérations ; ses périodes finies restent dans l'historique). Un refus du domaine (fin passée, chevauchement…)
 // s'affiche dans la feuille. Écrit par les commandes budget.create / budget.update / budget.stop / budget.delete (via le
 // magasin).
-import { settings, category, budgetById, budgetClash, createBudget, updateBudget, stopBudget, deleteBudget, subsOver, rhythmRule, savingsAccounts, savingsReport, categoryBoard } from '../core/store.js';
+import { settings, category, budgetById, budgetClash, createBudget, updateBudget, stopBudget, deleteBudget, subsOver, rhythmRule, savingsAccounts, savingsReport, budgetReport, habitsAhead, horizon, setHoldUntil } from '../core/store.js';
 import { remindLater, assigned } from '../core/assign.js';
-import { today, esc, shortDate, money, approx } from '../core/format.js';
+import { today, esc, shortDate, yearDate, money, approx } from '../core/format.js';
 import { icon, catIcon } from '../core/icons.js';
 import { openSheet, keypad, exprHTML, exprCharsHTML, buzz, toast, fitText, noticeHTML, confirmSheet, afterSheets, $, $$ } from '../core/ui.js';
-import { currentWindow, monthEnd, budgetMonth, habitsLeft, switchDay } from '../domain/budgets.js';
+import { currentWindow, monthEnd, budgetMonth, switchDay } from '../domain/budgets.js';
 import { asideTarget, asideAmount } from '../domain/aside.js';
 import { shiftDay } from '../domain/pace.js';
 import { pickCategory, pickDate } from './pickers.js';
@@ -288,40 +288,74 @@ export async function askStopBudget(id) {
   return !!ok;
 }
 
+/** Une date courte, avec l'année quand ce n'est pas celle d'aujourd'hui : « 15 mars », « 15 mars 2027 ». @param {string} d */
+export const untilDate = d => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDate(d));
+
+/**
+ * « Faire durer jusqu'au … » (2026-12-11, avec l'utilisateur ; ROADMAP « Faire durer jusqu'à une date ») : le calendrier,
+ * sur la date choisie (sinon la fin du mois) ; seules les dates après la fin du mois en cours se choisissent, « Fin du
+ * mois » revient au réglage par défaut. Pose le réglage (holdUntil, null pour la fin du mois). Résout la date où regarde
+ * maintenant Disponible, ou null si la feuille est fermée sans choix.
+ * @returns {Promise<string|null>}
+ */
+export async function pickHoldUntil() {
+  const end = monthEnd(today(), settings().monthStart);
+  const d = await pickDate({ current: horizon(), future: true, min: shiftDay(end, 1), title: 'Faire durer jusqu’au', quick: [{ label: 'Fin du mois', date: end }] });
+  if (!d) return null;
+  const until = d > end ? d : null;
+  if (await setHoldUntil(until) === null) return null;
+  return until || end;
+}
+
 // Après une rentrée (D11 : le moment clé, quand l'argent arrive ; parcours 4, revu le 2026-11-25 avec l'utilisateur) :
 // « 200 000 F arrivés · Disponible passe à 235 000 F ». « Mettre X de côté » n'est proposé que si des réserves manquent
-// d'argent pour être prêtes à temps ET que la marge de Plan après ce revenu (Disponible − habitudes estimées) est
-// positive ; X = le plus petit du revenu, de la marge et de ce qui manque, arrondi au-dessous (src/domain/aside.js) ; il
-// ouvre le virement vers l'épargne à qui il manque le plus, depuis le portefeuille qui vient de recevoir, X prérempli et
-// modifiable. Sinon, pas de proposition : « Créer un budget » et « Plus tard ». Rien n'est imposé. openEntry : passé par
-// la saisie (pas d'import circulaire) ; openAccountSheet reste dans la signature des appelants (il ne sert plus ici :
-// sans épargne, pas de réserve qui manque, donc pas de proposition).
+// d'argent pour être prêtes à temps ET que la marge de Plan après ce revenu (Disponible − habitudes estimées jusqu'à
+// l'horizon) est positive ; X = le plus petit du revenu, de la marge et de ce qui manque, arrondi au-dessous
+// (src/domain/aside.js) ; il ouvre le virement vers l'épargne à qui il manque le plus, depuis le portefeuille qui vient de
+// recevoir, X prérempli et modifiable. « Faire durer jusqu'au… » (2026-12-11, avec l'utilisateur, à la place de « Créer un
+// budget » : un budget se répète déjà) ouvre le calendrier de Plan (pickHoldUntil) par-dessus la feuille : la date posée,
+// la phrase se recalcule (« Jusqu'au 15 mars, Disponible passe à … ») et le rappel « à répartir » part (une destination).
+// Il est le bouton principal sans mise de côté proposée ; « Plus tard » reste. Rien n'est imposé. openEntry : passé par la
+// saisie (pas d'import circulaire) ; openAccountSheet reste dans la signature des appelants (il ne sert plus ici : sans
+// épargne, pas de réserve qui manque, donc pas de proposition).
 /**
  * @param {{ amount: number, cur: string, available: number, walletId: string, openEntry: (o: any) => any, openAccountSheet?: (id: any, o?: any) => any }} o
  */
 export function openIncomeSheet({ amount, cur, available, walletId, openEntry }) {
   const target = asideTarget(savingsAccounts().filter(a => !a.archived && a.currency === cur).map(a => savingsReport(a.id)));
-  const margin = available - approx(habitsLeft(categoryBoard()), cur);
+  const margin = available - approx(habitsAhead(), cur);
   const put = target ? asideAmount({ amount, margin, missing: target.missing, cur }) : 0;
+  const say = (/** @type {number} */ v) => {
+    const r = budgetReport();
+    return `${r.held ? `Jusqu’au ${esc(untilDate(r.until))}, d` : 'D'}isponible passe à <b>${money(v)}</b>`;
+  };
   const s = openSheet(`<div class="income-sheet">
     ${sheetHead({ title: `${money(amount, { cur })} arrivés` })}
-    <p class="in-say">Disponible passe à <b>${money(available)}</b></p>
+    <p class="in-say" data-say>${say(available)}</p>
     <div class="in-acts">
       ${put ? `<button type="button" class="btn primary" data-act="aside">${icon('hand-coins')}Mettre ${money(put, { cur })} de côté</button>` : ''}
-      <button type="button" class="btn${put ? '' : ' primary'}" data-act="budget">${icon('target')}Créer un budget</button>
+      <button type="button" class="btn${put ? '' : ' primary'}" data-act="hold">${icon('calendar-blank')}Faire durer jusqu’au…</button>
       <button type="button" class="btn ghost" data-act="later">Plus tard</button>
     </div>
   </div>`, { label: 'Rentrée', onClose: () => { if (!chosen) remindLater(amount); } });
   // « Plus tard », ou la feuille fermée sans choix : un rappel dans la cloche (src/core/assign.js)
   let chosen = false;
-  $$('[data-act]', s.el).forEach(b => (b.onclick = () => {
+  $$('[data-act]', s.el).forEach(b => (b.onclick = async () => {
     const act = b.dataset.act;
     buzz(8);
+    if (act === 'hold') {
+      // par-dessus la feuille : une date choisie est une destination (le rappel part), la phrase suit
+      const until = await pickHoldUntil();
+      if (!until) return;
+      chosen = true;
+      assigned();
+      $('[data-say]', s.el).innerHTML = say(budgetReport().available);
+      return;
+    }
     chosen = act !== 'later';
     s.close();
     if (act === 'later') return;
     afterSheets(() => {
-      if (act === 'budget') return openBudgetSheet();
       if (target) openEntry({ type: 'transfer', accountId: walletId, toAccountId: target.wallet, amount: put });
     });
   }));
