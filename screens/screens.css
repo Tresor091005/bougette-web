@@ -1381,8 +1381,8 @@ button.rp-aside .rp-line { display: flex; }
 .ck-big.gain { color: var(--gain); }
 .ck-say { margin: 0; font-size: var(--fs-2nd); color: var(--ink-2); line-height: 1.5; }
 .ck-say b { color: var(--ink); }
-.ck-acts { margin: var(--sp-6) 0; }
-.ck-note { margin: var(--sp-3) 0 0; text-align: center; font-size: var(--fs-meta); color: var(--ink-3); }
+.ck-acts { margin: var(--sp-5) 0; }
+.ck-later { width: 100%; }
 
 /* Portefeuilles : où en est la vérification (2026-12-10) */
 .wrow .s .loss { color: var(--loss); }

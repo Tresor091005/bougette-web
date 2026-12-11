@@ -9,7 +9,7 @@
 // nouveau portefeuille. Même modèle que Moi › Catégories. Soldes négatifs toujours refusés : pas de réglage ici.
 import {
   accounts, allAccounts, account, balances, totalBalance, otherTotals, addAccount, updateAccount, reorderAccounts, checkWallet,
-  deleteAccount, accountTxCount, currencyLockCount, settings, KIND_LABEL, openReserves, openCheck, setOpenCheck, checkedOn, transactions,
+  deleteAccount, accountTxCount, currencyLockCount, settings, KIND_LABEL, openReserves, setOpenCheck, closeCheck, checkedOn, transactions,
 } from '../core/store.js';
 import { RES } from '../domain/words.js';
 import { money, esc, symbol, readAmount, currencyOf, today, parse, iso, yearDate } from '../core/format.js';
@@ -160,7 +160,8 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
   $('[data-bal]', el).onclick = async () => {
     buzz(6);
     // son solde se vérifie dans Mes soldes (2026-12-11, avec l'utilisateur : un seul endroit où ça se règle)
-    if (a) { s.close(); afterSheets(() => { location.hash = '#/soldes'; }); return; }
+    // et sa vérification s'ouvre tout de suite, sur lui (2026-12-11, avec l'utilisateur)
+    if (a) { s.close(); afterSheets(() => import('./soldes.js').then(m => m.checkOnArrival(a.id))); return; }
     const res = await amountSheet({ title: 'Solde de départ', question: 'Combien as-tu dessus aujourd’hui ?', value: balance, cur: f.currency, zero: true,
       button: v => (v ? `Partir de ${money(v, { cur: f.currency })}` : 'Partir de zéro') });
     if (res && 'amount' in res) { balance = res.amount; paint(); }
@@ -309,7 +310,8 @@ export function checkSayHTML(a, actual) {
 // opération, le solde de départ se corrige ; sinon l'écart (2026-12-10, avec l'utilisateur) — ne pas le noter d'office
 // mais aider à le retrouver : voir ce qui s'est passé depuis le dernier compte juste (la vérification reste ouverte, le
 // Journal la suit), noter l'oubli, ou « Je ne sais pas » : l'écart en « Non suivi », après confirmation.
-// Résout 'ok', 'fixed', 'open' (on cherche) ou null (feuille fermée).
+// Résout 'ok', 'fixed', 'open' (on part chercher), 'kept' (l'écart reste ouvert), 'later' (dans la boucle : plus tard,
+// au suivant), 'skip' ou null (fermée avant l'écart).
 // step (Mes soldes, « Vérifier mes soldes ») : où on en est d'un portefeuille à l'autre (i sur n), le suivant ; « Passer
 // celui-ci » résout 'skip'.
 export function openCheckSheet(a, { counted = null, step = /** @type {{ i: number, n: number, next: string|null }|null} */ (null) } = {}) {
@@ -375,7 +377,7 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
     $('[data-close]', s.el).onclick = () => { buzz(6); s.close(); };
     const skip = $('[data-skip]', s.el);
     if (skip) skip.onclick = () => { buzz(6); out = 'skip'; s.close(); };
-    const done = () => { const o = openCheck(); if (o && o.wallet === a.id) setOpenCheck(null); };
+    const done = () => closeCheck(a.id);
     ok.onclick = async () => {
       if (pad.hasOp()) pad.resolve();
       const gap = actual - real;
@@ -391,30 +393,42 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
       buzz(8);
       gapStep(gap);
     };
-    /** L'écart : le retrouver avant de le noter. @param {number} gap ce qu'on a compté − le solde de l'app */
+    /**
+     * L'écart (2026-12-11, avec l'utilisateur : « ce sheet parle beaucoup trop », et on doit pouvoir ne rien décider) : le
+     * montant, ce qu'on a compté face à Bougette, trois issues — revoir les opérations, noter l'oubli, corriger — et
+     * « Plus tard ». Dès qu'il se montre, l'écart reste ouvert (Mes soldes, le point rouge) : « Plus tard » ou fermer la
+     * feuille le laissent tel quel ; dans « Vérifier mes soldes », « Plus tard » passe au suivant.
+     * @param {number} gap ce qu'on a compté − le solde de l'app
+     */
     function gapStep(gap) {
       const since = checkedOn(a.id);
       const n = transactions().filter(t => !t.void && !t.planned && (t.accountId === a.id || t.toAccountId === a.id) && (!since || t.date >= since)).length;
       const miss = gap < 0;
+      const keep = () => setOpenCheck({ wallet: a.id, counted: actual, since });
+      keep();
+      out = 'kept';
+      const row = (/** @type {string} */ attr, /** @type {string} */ ic, /** @type {string} */ t, /** @type {string} */ sub) =>
+        `<button type="button" class="row menu-row" ${attr}><span class="pill acc">${icon(ic)}</span><div class="main"><div class="t">${t}</div><div class="s wrap">${sub}</div></div></button>`;
       $('[data-step]', s.el).innerHTML = `
         <p class="ck-big ${miss ? 'loss' : 'gain'}">${miss ? `Il manque ${amt(-gap)}` : `${amt(gap)} de plus`}</p>
-        <p class="ck-say">Tu as compté <b>${amt(actual)}</b>, Bougette attendait ${amt(real)}.${since ? `<br>Le <b>${shortDay(since)}</b>, ton compte tombait juste : l’écart vient de ce qui s’est passé depuis.` : ''}</p>
+        <p class="ck-say">Compté ${amt(actual)} · Bougette ${amt(real)}</p>
         <div class="group menu bp-acts ck-acts">
-          <button type="button" class="row menu-row" data-gap-see><span class="pill acc">${icon('list-bullets')}</span><div class="main"><div class="t">${since ? `Voir ce qui s’est passé depuis le ${shortDay(since)}` : `Voir les opérations de ${esc(a.name)}`}</div><div class="s wrap">${n} opération${n > 1 ? 's' : ''}, pour repérer une erreur</div></div></button>
-          <button type="button" class="row menu-row" data-gap-add><span class="pill acc">${icon('plus')}</span><div class="main"><div class="t">${miss ? 'J’ai oublié une dépense' : 'J’ai oublié une entrée d’argent'}</div><div class="s wrap">La noter maintenant, ${amt(Math.abs(gap))}</div></div></button>
+          ${n ? row('data-gap-see', 'list-bullets', `Revoir ${n > 1 ? `les ${n} opérations` : 'l’opération'}`, since ? `Depuis le ${shortDay(since)}, ton dernier compte juste` : esc(a.name)) : ''}
+          ${row('data-gap-add', 'plus', miss ? 'J’ai oublié une dépense' : 'J’ai oublié une entrée', `La noter : ${amt(Math.abs(gap))}`)}
+          ${row('data-gap-fix', 'check', `Corriger à ${amt(actual)}`, 'L’écart passe en « Non suivi »')}
         </div>
-        <button type="button" class="btn primary" data-gap-fix>${icon('check')}Je ne sais pas · corriger à ${amt(actual)}</button>
-        <p class="ck-note">Les ${amt(Math.abs(gap))} seront notés comme ${miss ? 'dépense' : 'revenu'} inconnu${miss ? 'e' : ''}.</p>`;
-      const keep = () => setOpenCheck({ wallet: a.id, counted: actual, since });
-      $('[data-gap-see]', s.el).onclick = () => { buzz(6); keep(); out = 'open'; s.close(); afterSheets(() => { location.hash = opsHref({ acc: a.id, from: since, to: since ? today() : null }); }); };
+        <button type="button" class="btn secondary ck-later" data-gap-later>Plus tard${step?.next ? `, passer à ${esc(step.next)}` : ''}</button>`;
+      $('[data-gap-later]', s.el).onclick = () => { buzz(6); out = step ? 'later' : 'kept'; s.close(); };
+      const see = $('[data-gap-see]', s.el);
+      if (see) see.onclick = () => { buzz(6); out = 'open'; s.close(); afterSheets(() => { location.hash = opsHref({ acc: a.id, from: since, to: since ? today() : null }); }); };
       $('[data-gap-add]', s.el).onclick = () => {
-        buzz(6); keep(); out = 'open'; s.close();
+        buzz(6); out = 'open'; s.close();
         afterSheets(() => import('./entry.js').then(m => m.openEntry({ type: miss ? 'expense' : 'income', accountId: a.id, amount: Math.abs(gap) })));
       };
       $('[data-gap-fix]', s.el).onclick = async () => {
         buzz(6);
-        const yes = await confirmSheet({ title: `Noter ${amt(Math.abs(gap))} comme ${miss ? 'dépense' : 'revenu'} inconnu${miss ? 'e' : ''} ?`,
-          text: `Le solde de ${esc(a.name)} passe à ${amt(actual)}. L’écart se lit en « Non suivi ».`, yes: 'Noter' });
+        const yes = await confirmSheet({ title: `Corriger ${esc(a.name)} à ${amt(actual)} ?`,
+          text: `Les ${amt(Math.abs(gap))} sont notés comme ${miss ? 'dépense inconnue' : 'revenu inconnu'}, en « Non suivi ».`, yes: 'Corriger' });
         if (!yes || !(await checkWallet(a.id, actual))) return;
         done();
         out = 'fixed';
