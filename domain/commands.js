@@ -16,7 +16,7 @@ import { budgetsOf, meet, currentWindow, budgetMonth, periodOfDates, periodAmoun
 import { isMonthStart, byOptions } from './month-start.js';
 import {
   scheduleById, isDateOf, isPending, reserveFor, adjustedOn, rootOf, EVERY, MAX_INTERVAL, datesOf, addDays, doneOf, handledDates, dateAfter, schedulesOf, indexAt, nthDate,
-  chainOf, ownCount, continueAt, confirmRange, nextOpenDate, settledIn, nextPending, stopErases, movedOn, moveBounds, staleMoves,
+  chainOf, ownCount, continueAt, confirmRange, nextOpenDate, settledIn, nextPending, stopErases, movedOn, moveBounds, staleMoves, pendingIn,
 } from './dues.js';
 
 /** @typedef {import('./projection.js').State} State */
@@ -92,7 +92,8 @@ const catOfKind = kind => (kind === 'income' ? 'Choisis une catégorie de revenu
 /** Une date qui ne peut pas être passée (« La fin », « La première date »…). @param {string} what */
 const notPast = what => `${what} ne peut pas être passée.`;
 
-const COLORS = /^c(10|[0-9])$/;
+// une teinte (c1…c10, c0 l'ancien neutre) et, depuis le 2026-12-11, une de ses nuances (-1, -2, -4, -5 ; la teinte est -3)
+const COLORS = /^c(10|[0-9])(-[1245])?$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const IDENT = /^[\p{L}\p{N} .\-/]*$/u;
 // texte saisi : sans caractères de contrôle, espaces resserrés
@@ -1084,6 +1085,17 @@ const DECIDERS = {
     if (!validDate(on) || !isDateOf(r, on)) fail(M.notDateOf, 'date');
     if (!isPending(s, r, on)) fail(M.settled, 'done');
     return [{ type: 'schedule.skipped', payload: { id, on } }];
+  },
+
+  // Passer plusieurs fois d'un coup (2026-12-10, avec l'utilisateur : un congé, « du 24 déc au 3 janv ») : toutes les fois
+  // encore à régler entre deux dates comprises, chacune passée comme « Passer cette fois » ; la règle ne change pas.
+  'due.skipRange'(s, { id, from, to }) {
+    scheduleById(s, id) || fail(M.noDue, 'not_found');
+    if (!validDate(from) || !validDate(to)) fail(M.badDate, 'date');
+    if (from > to) fail('La fin ne peut pas venir avant le début.', 'date');
+    const list = pendingIn(s, id, from, to);
+    if (!list.length) fail('Aucune fois à passer entre ces dates.', 'empty');
+    return list.map(x => ({ type: 'schedule.skipped', payload: { id: x.r.id, on: x.date } }));
   },
 
   // Un autre montant pour une seule fois encore à régler — à venir, du jour ou en retard (2026-11-24, avec l'utilisateur :

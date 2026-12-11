@@ -28,7 +28,7 @@ import { confirmWeekOr } from './week-sheet.js';
 import { DUE, RES } from '../domain/words.js';
 import {
   account, accounts, category, scheduleById, scheduleNext, schedules, createDue, updateDue, stopDue, dueStopErases,
-  dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, adjustDue, dueMoveBounds, budgetReport, settings,
+  dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, skipDueRange, pendingCount, adjustDue, dueMoveBounds, budgetReport, settings,
   available, endedDues, transactions, dueMerge, mergeDues,
 } from '../core/store.js';
 import { assigned } from '../core/assign.js';
@@ -276,6 +276,7 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
       <button type="button" class="row" data-goreserve>${chip(category(fill.category || ''))}<div class="main"><div class="t">${RES.The}</div>${fillsHTML(fill.id)}</div></button></div>` : ''}
     ${editable ? `<div class="group plain rs-more due-acts">
       ${rowHTML({ attrs: 'data-edit-go', pill: `<span class="pill acc">${icon('pencil-simple')}</span>`, title: 'Modifier', sub: 'Ce qui est déjà réglé ne change pas' })}
+      ${r.every ? rowHTML({ attrs: 'data-skip-range', pill: `<span class="pill">${icon('calendar-blank')}</span>`, title: 'Passer du … au …', sub: 'Un congé, une absence' }) : ''}
       ${rowHTML({ attrs: 'data-stop', pill: `<span class="pill">${icon('pause')}</span>`, title: 'Arrêter', sub: 'Plus de dates à partir d’aujourd’hui' })}
     </div>` : ''}
     ${merge ? `<div class="group plain rs-more">
@@ -334,6 +335,23 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
     // préremplie de sa règle ; enregistrée, la page se redessine ; fermée sans enregistrer, rien ne change
     const editGo = $('[data-edit-go]', el);
     if (editGo) editGo.onclick = () => { buzz(6); openDueSheet({ r, onSaved: () => done('saved') }); };
+    // Passer du … au … (2026-12-10, avec l'utilisateur : un congé du 24 déc au 3 janv faisait arrêter et recréer chaque
+    // trajet) : deux dates, puis toutes les fois à régler entre elles sont passées d'un coup, la règle reste
+    const range = $('[data-skip-range]', el);
+    if (range) range.onclick = () => afterSheets(async () => {
+      buzz(6);
+      // pas avant sa première fois encore à régler (2026-12-10, avec l'utilisateur) : ce qui est réglé ou déjà passé est décidé
+      const first = dueOccurrences(r.id).find(o => o.state !== 'done' && o.state !== 'skipped')?.date || today();
+      const from = await pickDate({ current: first, title: 'Passer à partir du', future: true, min: first, ...(first > today() ? { quick: [] } : {}) });
+      if (!from) return;
+      const to = await pickDate({ current: from, title: 'Jusqu’au', future: true, min: from });
+      if (!to) return;
+      const n = pendingCount(r.id, from, to);
+      const when = from === to ? `le ${dayShort(from)}` : `du ${dayShort(from)} au ${dayShort(to)}`;
+      if (!n) { toast(`Rien à passer ${when}`); return; }
+      const yes = await confirmSheet({ title: `Passer ${n} fois ${when} ?`, text: `${esc(dueTitle(r))} ne comptera pas ces jours-là. La règle ne change pas : ${DUE.she} reprend ensuite.`, yes: 'Passer' });
+      if (yes && await skipDueRange(r.id, from, to)) { toast(`${dueTitle(r)} : ${n} fois passée${n > 1 ? 's' : ''}`); occ.refresh(); }
+    });
     const stop = $('[data-stop]', el);
     if (stop) stop.onclick = () => afterSheets(async () => {
       const late = occ.current().filter(o => o.state === 'late').length;

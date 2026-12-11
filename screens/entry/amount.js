@@ -1,5 +1,6 @@
 // Le montant et ce qui le suit : calcul écrit en clair avec son résultat, phrase dessous (problème, conséquence, budget
 // dépassé), suggestions par début de montant ou montants habituels, et le bouton qui dit ce qui sera enregistré.
+import { paintFee, feeToSave } from './fee.js';
 import { account, category, transactions, accCur, balances, checkBalance, plannedWarning } from '../../core/store.js';
 import { exprHTML, exprCharsHTML, buzz, fitText, shake, setSeg, $ } from '../../core/ui.js';
 import { icon, catIcon } from '../../core/icons.js';
@@ -49,6 +50,7 @@ async function fixProblem(E, p) {
 /** @param {Entry} E @param {string|null} [key] la touche du pavé qui vient d'être touchée */
 export function paintAmount(E, key = null) {
   if (checking(E)) return paintCheck(E, key);
+  paintFee(E);
   const { st, el, pad, exprEl, resEl, sayEl } = E;
   // pré-choix (ROADMAP 1a) : tant que la catégorie n'a pas été choisie à la main, celle qui domine nettement pour ce
   // montant s'allume « proposée » (rien sinon) ; le bouton « Ajouter 800 F · Zem » dit ce qui sera enregistré
@@ -80,7 +82,8 @@ export function paintAmount(E, key = null) {
     const a = account(st.accountId);
     const over = overText(impact(E), cur(E));
     if (planning(E)) sayEl.innerHTML = `<span>${planSay(E)}</span>`;
-    else sayEl.innerHTML = consequence({ amount: st.amount, wallet: a, type: st.type, planned: st.planned, date: st.date, today: today(), after: a ? after(E, a.id) : 0 })
+    // les frais d'un virement sortent aussi du portefeuille (2026-12-11, avec l'utilisateur)
+    else sayEl.innerHTML = consequence({ amount: st.amount, wallet: a, type: st.type, planned: st.planned, date: st.date, today: today(), after: a ? after(E, a.id) - (feeToSave(E)?.amount || 0) : 0 })
       + (over ? `<span class="e-over">${over}</span>` : '');
   }
   // erreur : le montant tremble une fois (seulement au passage dans l'état, en tapant)
@@ -145,7 +148,11 @@ function paintGo(E) {
   if (short) goLbl.textContent = 'Solde insuffisant';
   else if (problem && problem.label) goLbl.textContent = problem.label;
   else if (st.amount && noCat) goLbl.textContent = 'Choisis une catégorie';
-  else goLbl.innerHTML = `${icon('check')}<span class="go-t">${st.amount ? `${verb} <small>${m(st.amount, cur(E))}</small>` : verb}</span>${st.amount && c ? `<span class="go-c">· ${esc(c.name)}</span>` : ''}`;
+  else {
+    // et le bouton les dit (« Virer 10 000 F · + 100 F de frais »)
+    const fee = feeToSave(E);
+    goLbl.innerHTML = `${icon('check')}<span class="go-t">${st.amount ? `${verb} <small>${m(st.amount, cur(E))}</small>` : verb}</span>${st.amount && c ? `<span class="go-c">· ${esc(c.name)}</span>` : ''}${fee ? `<span class="go-c">· + ${m(fee.amount, cur(E))} de frais</span>` : ''}`;
+  }
   goBtn.disabled = !st.amount || noCat || !!(problem && problem.block);
   goBtn.classList.toggle('need', !short && !!st.amount && noCat);
 }

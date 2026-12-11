@@ -10,6 +10,7 @@ import { DomainError, preview } from '../domain/commands.js';
 import * as Q from '../domain/queries.js';
 import * as R from '../domain/rules.js';
 import * as B from '../domain/budgets.js';
+import * as Fe from '../domain/fees.js';
 import * as V from '../domain/reserves.js';
 import * as D from '../domain/dues.js';
 import { simulate } from '../domain/engine.js';
@@ -202,6 +203,16 @@ export function categoryLabel(id) {
   return c.parent ? `${category(c.parent)?.name || ''} › ${c.name}` : c.name;
 }
 export const transactions = () => lazy('tx', Q.txList);
+/** Les frais proposés pour un virement depuis ce portefeuille, de ce montant (l'habitude, 2026-12-11) ; null : pas de frais ici. @param {string} walletId @param {number} amount */
+export function suggestedFee(walletId, amount) {
+  const a = account(walletId);
+  if (!a || a.savings || (a.kind !== 'emoney' && a.kind !== 'bank')) return null;
+  const fees = Fe.feeCategories(cats());
+  const fallback = a.kind === 'emoney' ? 'fees-momo' : 'fees-bank';
+  const r = Fe.learnedFee(transactions(), fees, walletId, amount, fallback);
+  const c = category(r.categoryId);
+  return c && !c.archived ? r : category(fallback) && !category(fallback)?.archived ? { ...r, categoryId: fallback } : null;
+}
 // Budgets (D11 revu) : tout est une lecture, recalculée quand l'état ou le jour change. budgetReport : budgets en cours
 // (période, dépensé, reste), réservé, total des portefeuilles comptés, Disponible, dépassés.
 export const budgetReport = () => lazy('budgetReport:' + today(), s => B.budgetReport(s, today()));
@@ -303,12 +314,15 @@ export const plannedWarning = (oldTx, newTx) => R.plannedWarning(S(), stored(old
 // --- écriture : opérations ---
 // t.reserve : la dépense utilise cette réserve (D17) ; le domaine relie les deux. split : la répartition enregistrée avec
 // une mise de côté (virement vers une épargne) : [{ id, delta }].
-export async function addTx(t, { split = null } = {}) {
+// fee : les frais d'un virement (2026-12-11), une dépense à part enregistrée avec lui, tout ou rien : { amount, categoryId, note }.
+export async function addTx(t, { split = null, fee = null } = {}) {
   const id = uid();
   const changes = (split || []).filter(c => c.delta);
   const ok = await run([
     { type: 'entry.record', id, tx: { note: '', planned: false, date: today(), ...t } },
     ...(changes.length ? [{ type: 'reserve.allocate', wallet: t.toAccountId, changes, entry: id }] : []),
+    ...(fee && fee.amount > 0 ? [{ type: 'entry.record', id: uid(), tx: { type: 'expense', amount: fee.amount, accountId: t.accountId, categoryId: fee.categoryId,
+      date: t.date || today(), note: fee.note || '', planned: false } }] : []),
   ]);
   return ok ? Q.txById(S(), id) : null;
 }
@@ -526,6 +540,10 @@ export function addToDue(id, data, { onError: own = null } = {}) {
 export const confirmDue = (d, tx = {}, { onError: own = null } = {}) => runOwn([{ type: 'due.confirm', id: d.schedule, on: d.on ?? d.date, entry: d.entry, tx }], own);
 /** Passer une échéance (une ancienne opération prévue est annulée). @param {{ schedule: string|null, entry: string|null, date: string, on?: string }} d */
 export const skipDue = d => run([{ type: 'due.skip', id: d.schedule, on: d.on ?? d.date, entry: d.entry }]);
+/** Passer toutes les fois entre deux dates (un congé, 2026-12-10). @param {string} id @param {string} from @param {string} to */
+export const skipDueRange = (id, from, to, { onError: own = null } = {}) => runOwn([{ type: 'due.skipRange', id, from, to }], own);
+/** Combien de fois à régler entre deux dates. @param {string} id @param {string} from @param {string} to */
+export const pendingCount = (id, from, to) => D.pendingIn(S(), id, from, to).length;
 /**
  * Confirmer la semaine (D18 revu le 2026-11-18) : plusieurs fois d'une échéance d'un seul enregistrement ; chacune
  * confirmée (tx : son montant changé) ou passée. Tout ou rien.

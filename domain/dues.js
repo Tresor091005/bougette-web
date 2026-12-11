@@ -474,6 +474,24 @@ function* chainDates(chain) {
     }
   }
 }
+/**
+ * Les fois encore à régler d'une échéance entre deux dates comprises (2026-12-10, avec l'utilisateur : un congé, une
+ * absence — « Passer du … au … ») : chacune avec sa règle ; une fois déplacée compte à sa nouvelle date.
+ * @param {State} s @param {string} id @param {string} from @param {string} to @returns {{ r: Schedule, date: string }[]}
+ */
+export function pendingIn(s, id, from, to) {
+  const chain = chainOf(s, id);
+  if (!chain.length) return [];
+  const done = doneOf(s), mv = chain[0].dates;
+  /** @type {{ r: Schedule, date: string }[]} */
+  const out = [];
+  for (const x of chainDates(chain)) {
+    const shown = mv[x.date] ?? x.date;
+    if (x.date > to && shown > to) break;
+    if (shown >= from && shown <= to && isPending(s, x.r, x.date, done)) out.push({ r: x.r, date: x.date });
+  }
+  return out;
+}
 /** Le nombre de fois d'une échéance qui se fait en un nombre de fois (sa tête a times), sinon null. @param {Schedule[]} chain */
 function chainTotal(chain) {
   if (chain[chain.length - 1].times == null) return null;

@@ -1,7 +1,8 @@
 // Moi → Catégories : onglets Dépenses / Revenus, puis la liste des catégories partagée (catlist.js, la même que
 // « Toutes »), sans recherche ; « Ranger » montre les poignées pour ranger les catégories et, dans leur groupe, les
 // sous-catégories (l'ordre se retrouve partout) ; + flottant pour en créer une ; créer / modifier (nom, « Ranger dans », teinte D8, icône du catalogue Phosphor avec recherche en français et
-// rubriques, D7), archiver, supprimer (seulement sans sous-catégorie ni opération : sinon on archive).
+// rubriques, D7) ; toucher une catégorie ouvre ses actions (2026-12-11 : Modifier, sa page, ses opérations, une
+// sous-catégorie, archiver, supprimer — seulement sans sous-catégorie ni opération : sinon on archive).
 // Sous-catégories (deux niveaux) : dans la fiche d'une catégorie, liste de ses sous-catégories et « Ajouter une
 // sous-catégorie ». Une sous-catégorie a un nom et une icône ; sa teinte est celle de sa catégorie.
 import {
@@ -9,7 +10,8 @@ import {
 } from '../core/store.js';
 import { esc } from '../core/format.js';
 import { icon, catIcon, searchIcons } from '../core/icons.js';
-import { openSheet, seg, wireSeg, buzz, toast, confirmSheet, chip, noticeHTML, enableReorder, afterSheets, wireArrange, arrangeBtnHTML, isArranging, fabHTML, $, $$ } from '../core/ui.js';
+import { openSheet, seg, wireSeg, buzz, toast, confirmSheet, menuSheet, chip, noticeHTML, enableReorder, afterSheets, wireArrange, arrangeBtnHTML, isArranging, fabHTML, $, $$ } from '../core/ui.js';
+import { opsHref } from './transactions.js';
 import { swatches } from './pickers.js';
 import { catTreeHTML, paintTree, catSearchHTML, wireCatSearch } from './catlist.js';
 import { editNote } from './entry/sheets.js';
@@ -39,16 +41,10 @@ export function openCategorySheet(id, type, { parent = null, name = '', onSaved 
   const f = { name: c?.name || name, icon: c?.icon || searchIcons('')[0]?.icons[0]?.name || 'dots-three', own: c?.color || 'c1', /* devenue principale, elle garde la teinte qu'elle affichait */ q: '', parent: c ? c.parent || null : parent || null };
   const par = () => category(f.parent) || null;
   const color = () => par()?.color || f.own;
-  const used = c ? categoryTxCount(c.id) : 0;
-  const activeSame = categories(type);
-  const lastActive = c && !c.parent && !c.archived && activeSame.length <= 1;
   const subs = c && !c.parent ? subcategories(c.id, { all: true }) : [];
   // une principale qui a des sous-catégories ne peut pas devenir sous-catégorie (deux niveaux) ; son budget, lui, la suit
   const stayTop = c && !c.parent && subs.length ? `« ${esc(c.name)} » a des sous-catégories : elle reste une catégorie principale.` : '';
   const what = was ? 'la sous-catégorie' : 'la catégorie';
-  // supprimer : seulement sans sous-catégorie ni opération ; sinon le bouton est éteint et la raison écrite dessous
-  const noDelete = !c ? '' : subs.length ? `« ${esc(c.name)} » a des sous-catégories : supprime-les d’abord, ou archive-la.`
-    : used ? `« ${esc(c.name)} » a des opérations : archive-la, elles sont gardées.` : '';
   const s = openSheet(`<div class="cat-sheet">
     <div class="sheet-head"><div class="head-id cat-pv"><span class="cat-pvic" data-pv></span><span class="cat-pvname" data-pvname></span></div></div>
     ${fieldHTML({ label: 'Nom', attrs: 'data-namef', control: '<button type="button" class="field-btn" data-name></button>' })}
@@ -63,13 +59,7 @@ export function openCategorySheet(id, type, { parent = null, name = '', onSaved 
       <div data-icons role="radiogroup" aria-label="Icônes"></div>` })}
     <div data-err></div>
     ${sheetActions(`<button class="btn primary" data-save>${icon('check')}<span data-savel></span></button>`)}
-    <div class="sheet-more">
-      ${c && !lastActive ? `<div class="cat-links">
-        <button type="button" class="link" data-arch>${c.archived ? 'Désarchiver' : 'Archiver'}</button>
-        <button type="button" class="link cat-del" data-del${noDelete ? ' disabled' : ''}>Supprimer</button></div>
-        ${noDelete ? `<p class="hint">${noDelete}</p>` : ''}` : ''}
-      ${lastActive ? `<p class="hint">Garde au moins une catégorie de ${type === 'income' ? 'revenus' : 'dépenses'}.</p>` : ''}
-    </div></div>`, { label: c ? `Modifier ${what}` : 'Nouvelle catégorie' });
+    </div>`, { label: c ? `Modifier ${what}` : 'Nouvelle catégorie' });
   const el = s.el, nameBtn = $('[data-name]', el), errEl = $('[data-err]', el), iconsEl = $('[data-icons]', el);
 
   function paint() {
@@ -117,7 +107,10 @@ export function openCategorySheet(id, type, { parent = null, name = '', onSaved 
   /** @type {HTMLElement} */ ($('[data-tints]', el)).onclick = e => {
     const b = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest('[data-color]'));
     if (!b || par()) return;
-    f.own = b.dataset.color || f.own;
+    // une teinte de la première rangée garde la nuance déjà choisie (c3-4 → c7-4) ; une nuance se prend telle quelle
+    const v = b.dataset.color || f.own;
+    const shade = String(f.own).split('-')[1];
+    f.own = !b.closest('.shades') && shade ? `${v}-${shade}` : v;
     buzz(6); paint();
   };
   iconsEl.onclick = e => { const b = e.target.closest('[data-icon]'); if (!b) return; f.icon = b.dataset.icon; buzz(8); paint(); };
@@ -158,22 +151,45 @@ export function openCategorySheet(id, type, { parent = null, name = '', onSaved 
   const addSub = $('[data-add-sub]', el);
   if (addSub) addSub.onclick = () => { buzz(6); s.close(); afterSheets(() => openCategorySheet(null, type, { parent: c.id })); };
 
-  const arch = $('[data-arch]', el);
-  if (arch) arch.onclick = () => {
+}
+
+/**
+ * Les actions d'une catégorie (2026-12-11, avec l'utilisateur ; comme Portefeuilles) : toucher sa ligne les ouvre —
+ * Modifier (la fiche), Voir sa page (dépense : sa page de budget ou d'habitude ; revenu : sa page du Rapport), Voir ses
+ * opérations, Ajouter une sous-catégorie (une principale), Archiver ou Désarchiver, Supprimer (éteint, la raison dessous,
+ * s'il y a des opérations ou des sous-catégories). @param {string} id @param {'expense'|'income'} type
+ */
+export async function openCategoryMenu(id, type) {
+  const c = category(id);
+  if (!c) return;
+  const was = category(c.parent) || null;
+  const subs = !c.parent ? subcategories(c.id, { all: true }) : [];
+  const used = categoryTxCount(c.id);
+  const all = used + subs.reduce((n, x) => n + categoryTxCount(x.id), 0);
+  const lastActive = !c.parent && !c.archived && categories(type).length <= 1;
+  const noDelete = subs.length ? 'Elle a des sous-catégories : supprime-les d’abord, ou archive-la.' : used ? `${used} opération${used > 1 ? 's' : ''} : archive-la, elles sont gardées.` : lastActive ? `Garde au moins une catégorie de ${type === 'income' ? 'revenus' : 'dépenses'}.` : '';
+  const k = await menuSheet({ title: esc(categoryLabel(c.id)), items: [
+    { key: 'edit', icon: 'pencil-simple', label: 'Modifier', note: 'Nom, icône, teinte, rangement' },
+    { key: 'page', icon: 'caret-right', label: 'Voir sa page', note: type === 'income' ? 'Dans le Rapport' : 'Son budget ou son habitude' },
+    // une principale : ses opérations et celles de ses sous-catégories (le Journal les montre ensemble)
+    { key: 'ops', icon: 'list-bullets', label: 'Voir ses opérations', note: all ? `${all} opération${all > 1 ? 's' : ''}` : 'Aucune pour l’instant' },
+    ...(!c.parent && !c.archived ? [{ key: 'sub', icon: 'plus', label: 'Ajouter une sous-catégorie' }] : []),
+    { key: 'arch', icon: 'archive', label: c.archived ? 'Désarchiver' : 'Archiver', off: !c.archived && lastActive, note: !c.archived && lastActive ? noDelete : c.archived ? '' : 'Elle quitte les listes, ses opérations restent' },
+    { key: 'del', icon: 'trash', label: 'Supprimer', danger: true, off: !!noDelete, note: noDelete },
+  ] });
+  if (k === 'edit') afterSheets(() => openCategorySheet(c.id, type));
+  else if (k === 'page') afterSheets(() => { location.hash = type === 'income' ? `#/rapport/categorie?cat=${encodeURIComponent(c.id)}&type=income` : `#/mois/categorie?c=${encodeURIComponent(c.id)}`; });
+  else if (k === 'ops') afterSheets(() => { location.hash = opsHref({ cat: c.id }); });
+  else if (k === 'sub') afterSheets(() => openCategorySheet(null, type, { parent: c.id }));
+  else if (k === 'arch') {
     const to = !c.archived;
-    updateCategory(c.id, { archived: to });
-    s.close();
+    if (!(await updateCategory(c.id, { archived: to }))) return;
     const W = was ? 'Sous-catégorie' : 'Catégorie';
     toast(to ? `${W} archivée` : `${W} désarchivée`, to ? { label: 'Annuler', run: () => updateCategory(c.id, { archived: false }) } : null);
-  };
-  const del = $('[data-del]', el);
-  if (del && !noDelete) del.onclick = async () => {
-        const ok = await confirmSheet({ title: `Supprimer « ${esc(c.name)} » ?`, text: `Elle n’a aucune opération.${hasBudget(c.id) ? ' Son budget sera retiré.' : ''}`, yes: 'Supprimer', danger: true });
-    if (!ok) return;
-    if (!(await deleteCategory(c.id))) return;
-    s.close();
-    toast('Catégorie supprimée');
-  };
+  } else if (k === 'del') afterSheets(async () => {
+    const ok = await confirmSheet({ title: `Supprimer « ${esc(c.name)} » ?`, text: `Elle n’a aucune opération.${hasBudget(c.id) ? ' Son budget sera retiré.' : ''}`, yes: 'Supprimer', danger: true });
+    if (ok && (await deleteCategory(c.id))) toast('Catégorie supprimée');
+  });
 }
 
 // « Ranger dans » : aucune (catégorie principale) ou une catégorie principale active du même type, dans l'ordre choisi ;
@@ -199,7 +215,7 @@ export function render(app, { back }) {
   const archived = allCategories(tab).filter(c => !c.parent).flatMap(c => [c, ...subcategories(c.id, { all: true })]).filter(c => c.archived);
   app.innerHTML = `<div class="screen cats no-tabs has-fab">
     ${topbarHTML({ title: 'Catégories', right: `<button class="iconbtn" data-find aria-label="Chercher une catégorie" aria-pressed="false">${icon('magnifying-glass')}</button>${arrangeBtnHTML()}` })}
-    <p class="screen-help">Touche une catégorie pour la modifier. L’ordre choisi ici se retrouve partout.</p>
+    <p class="screen-help">Touche une catégorie pour ses actions. L’ordre choisi ici se retrouve partout.</p>
     <div data-findbox hidden>${catSearchHTML()}</div>
     ${seg(TAB_SEG, tab, 'tab-seg')}
     ${sectionHTML({ cls: 'cl-sec', body: `
@@ -216,7 +232,8 @@ export function render(app, { back }) {
   wireSeg($('.tab-seg', app), v => { tab = v; setTimeout(() => render(app, { back }), 160); });
   $$('[data-cat]', app).forEach(b => (b.onclick = e => {
     if (e.target.closest('.handle') || isArranging('categories')) return;
-    openCategorySheet(b.dataset.cat, tab);
+    buzz(6);
+    openCategoryMenu(b.dataset.cat || '', /** @type {'expense'|'income'} */ (tab));
   }));
   $('[data-add]', app).onclick = () => openCategorySheet(null, tab);
   // loupe (comme Portefeuilles) : filtre l'arbre par nom ; une sous-catégorie trouvée garde sa catégorie comme repère

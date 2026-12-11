@@ -102,6 +102,7 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
       </div>
     </div>
     <div class="e-sugg" data-cats role="radiogroup" aria-label="Catégorie"></div>
+    <div class="e-fee" data-fee hidden></div>
     <div class="e-meta">
       ${canPlan ? '' : `<button type="button" class="mp ic-only" data-dprev aria-label="Jour précédent">${icon('caret-left')}</button>`}
       <button type="button" class="mp" data-datep>${icon('calendar-blank')}<b data-date></b></button>

@@ -354,6 +354,14 @@ export const gapText = (v, cur, short = false) => (!v.list.length ? `Aucun verse
  */
 function verdictHTML(a, rep) {
   const v = rep.versement, cur = a.currency;
+  // le fonds d'urgence (2026-12-11, avec l'utilisateur) : pousser doucement, comme une épargne — en orange, jamais en rouge
+  if (a.emergency) {
+    const e = emergencyState(a);
+    if (e.refill) return `<p class="bp-ln rs-warn rs-say2">À reconstituer : il manque ${money(e.refill, { cur })} pour revenir où il était</p>`;
+    if (e.months === null) return '';
+    return e.missing ? `<p class="bp-ln rs-warn rs-say2">Pour l’avoir en un an : ${money(e.perMonth, { cur })} par mois</p>`
+      : '<p class="bp-ln muted rs-say2">Il couvre 3 mois de dépenses : c’est assez</p>';
+  }
   if (v.gap === null) return '';
   if (v.gap > 0) return `<p class="bp-ln rs-warn rs-say2">${esc(gapText(v, cur, true))}</p>`;
   const behind = rep.reserves.some((/** @type {any} */ x) => ['later', 'short', 'none', 'overdue'].includes(x.status));
@@ -415,7 +423,7 @@ export function render(app, ctx) {
       <div class="rs-head"><div class="rs-top"><div class="main"><div class="t">Solde</div><div class="bp-big rs-big">${money(r.balance, { cur })}</div></div>
         ${a.emergency || r.reserves.length ? '' : `<button type="button" class="iconbtn soft" data-goal="${a.id}" aria-label="Objectif de ${esc(a.name)}">${icon('pencil-simple')}</button>`}</div>
         ${bar}
-        <div class="s wrap">${a.emergency ? monthsLabel(m) : r.goal ? (r.goal.need && !r.goal.reached && !r.goal.passed ? `Objectif ${money(r.goal.amount, { cur })} : ` : '') + goalLine(r.goal, cur) : r.reserves.length ? `<span class="bp-ln">${RES.count(r.reserves.length)}</span><span class="bp-ln">${cap(restHTML(reservesRing(r), cur))}</span>` : '<span class="b-aside">Fixer un objectif</span>'}</div></div>
+        <div class="s wrap">${a.emergency ? emergencyHeadHTML(a) : r.goal ? (r.goal.need && !r.goal.reached && !r.goal.passed ? `Objectif ${money(r.goal.amount, { cur })} : ` : '') + goalLine(r.goal, cur) : r.reserves.length ? `<span class="bp-ln">${RES.count(r.reserves.length)}</span><span class="bp-ln">${cap(restHTML(reservesRing(r), cur))}</span>` : '<span class="b-aside">Fixer un objectif</span>'}</div></div>
       ${verdictHTML(a, r)}
       ${a.emergency ? '' : `<div class="group rs-list" data-wallet="${a.id}">${rows}
         ${!r.reserves.length || !r.free ? '' : rowHTML({ tag: 'div', cls: 'rs-free', title: 'Épargne libre',
@@ -423,7 +431,7 @@ export function render(app, ctx) {
       </div>`}
       <div class="bp-rule rs-norule"></div>
       <div class="group menu bp-acts rs-acts2">${act(`data-aside="${a.id}"`, 'arrow-down', 'Mettre de côté', 'Maintenant ou chaque mois')}${act(`data-vers="${a.id}"`, 'calendar-blank', 'Tes versements', esc(vNote))}${a.emergency ? '' : act(`data-new="${a.id}"`, 'plus', RES.New, '')}${nOps ? act(`data-ops-go="${a.id}"`, 'list-bullets', 'Voir les opérations', `${nOps} opération${nOps > 1 ? 's' : ''}`) : ''}</div>
-      ${a.emergency ? `<p class="muted b-note">Pour les coups durs. Il ne compte pas dans ton total et n’a pas ${RES.ofMany}. 3 mois de dépenses suffisent.</p>` : ''}
+      ${a.emergency ? `<p class="muted b-note">Pour les coups durs. Il ne compte pas dans ton solde et n’a pas ${RES.ofMany}. 3 mois de dépenses suffisent.</p>` : ''}
       ${(() => {
         // les plus récentes ; au-delà, leur page (2026-12-10, avec l'utilisateur : plus de coupe à 12 qui cachait les plus
         // anciennes, plus de chevrons dans des chevrons)
@@ -461,6 +469,38 @@ export function render(app, ctx) {
 export function coveredMonths(a) {
   const spend = monthlySpend();
   return spend > 0 ? Math.floor((savingsReport(a.id).balance * 10) / spend) / 10 : null;
+}
+/**
+ * Le fonds d'urgence en argent (2026-12-11, avec l'utilisateur : « il est là pour rien ») — où il en est : son solde sur
+ * 3 mois de dépenses (d'habitude, arrondi au-dessus), les mois couverts, ce qui manque ; ce qu'il faut par mois pour
+ * l'avoir en un an ; refill : ce qui manque pour revenir au niveau d'avant un coup dur (on y a pris), 0 sinon.
+ * @param {any} a
+ */
+export function emergencyState(a) {
+  const cur = a.currency, spend = monthlySpend();
+  const balance = savingsReport(a.id).balance;
+  const r = pref('emergencyRefill');
+  const refill = r && r.wallet === a.id && balance < r.level ? r.level - balance : 0;
+  if (r && r.wallet === a.id && !refill) pref('emergencyRefill', null);
+  if (!(spend > 0)) return { balance, target: 0, months: null, missing: 0, perMonth: 0, refill };
+  const target = approxUp(spend * 3, cur);
+  const missing = Math.max(0, target - balance);
+  return { balance, target, months: Math.floor((Math.max(0, balance) * 10) / spend) / 10, missing, perMonth: missing ? approxUp(missing / 12, cur) : 0, refill };
+}
+/** En tête de sa page : sur combien, et les mois couverts. @param {any} a */
+function emergencyHeadHTML(a) {
+  const e = emergencyState(a), cur = a.currency;
+  if (e.months === null) return 'Pas encore de dépenses à couvrir';
+  return `<span class="bp-ln">Sur ${money(e.target, { cur })} : 3 mois de dépenses</span><span class="bp-ln">${fmtMonths(e.months)} mois couverts</span>`;
+}
+/** « 0,2 » @param {number} m */
+const fmtMonths = m => String(m).replace('.', ',');
+/** Sa ligne (Plan, Toutes les épargnes) : où il en est, et ce qui manque, en orange. @param {any} a */
+export function emergencyLineHTML(a) {
+  const e = emergencyState(a), cur = a.currency;
+  if (e.refill) return `<span class="rs-warn">À reconstituer : il manque ${money(e.refill, { cur })}</span>`;
+  if (e.months === null) return 'Pas encore de dépenses à couvrir';
+  return e.missing ? `${fmtMonths(e.months)} mois sur 3 · <span class="rs-warn">il manque ${money(e.missing, { cur })}</span>` : `${fmtMonths(e.months)} mois de dépenses couverts`;
 }
 /** Les mois couverts, en % des 3 mois qui suffisent (sa barre, son anneau). @param {number|null} m */
 export const monthsPct = m => (m === null ? 0 : Math.max(0, Math.min(100, Math.round((m * 100) / 3))));

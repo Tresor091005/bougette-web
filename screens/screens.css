@@ -1169,6 +1169,7 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .cat-tints .swatches { display: flex; gap: var(--sp-3); overflow-x: auto; scrollbar-width: none; margin: 0 var(--bleed); padding: 0 var(--gutter); }
 .cat-tints .swatches::-webkit-scrollbar { display: none; }
 .cat-tints .sw { flex: none; width: 44px; }
+.cat-tints .shades { margin-top: var(--sp-3); } /* les nuances de la teinte choisie, sous elle */
 .cat-tints.inherit { opacity: .45; pointer-events: none; }
 /* l'aperçu d'une catégorie : sa pastille et son nom, comme elle se lira partout (2026-11-26) ; pas un titre, pas un champ */
 .cat-pvic { display: inline-grid; flex: none; }
@@ -1376,3 +1377,19 @@ button.rp-aside .rp-line { display: flex; }
 .wrow .s .loss { color: var(--loss); }
 .wrow .s .gain { color: var(--gain); }
 .wrow .s .w-warn { color: var(--c3); }
+
+/* la feuille « la semaine » : un jour décoché dit ce qu'il devient (2026-12-10) */
+.wk-off { font-size: var(--fs-2nd); color: var(--ink-3); }
+
+/* Plan : prendre dans le fonds d'urgence quand Disponible passe sous zéro (2026-12-11) */
+.b-take { display: inline-flex; align-items: center; gap: var(--sp-2); margin-top: var(--sp-3); font-size: var(--fs-2nd); font-weight: 600; color: var(--acc); }
+
+/* la saisie d'un virement : ses frais (2026-12-11) */
+.e-fee { display: flex; align-items: center; justify-content: center; gap: var(--sp-4); min-height: 44px; font-size: var(--fs-2nd); color: var(--ink-2); }
+.e-fee[hidden] { display: none; }
+.e-fee-t { display: inline-flex; align-items: center; gap: var(--sp-3); min-height: 44px; color: var(--ink-2); }
+.e-fee-t.on { color: var(--ink); }
+.e-fee-t.on .wk-box { background: var(--accent); box-shadow: none; }
+.e-fee-t.on .wk-box .ic { opacity: 1; }
+.e-fee-a { height: 38px; padding: 0 var(--sp-6); border-radius: var(--r-pill); background: var(--field); color: var(--ink); font-variant-numeric: tabular-nums; }
+.e-fee-c { color: var(--ink-3); font-size: var(--fs-meta); }

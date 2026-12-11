@@ -1,8 +1,9 @@
 // Confirmer la semaine (D18 revu le 2026-11-18, avec l'utilisateur) : une échéance qui revient plusieurs fois par semaine
 // (le zem lundi, mardi, vendredi) se confirme par semaine, pas jour par jour. Une feuille montre ses jours de la semaine
 // jusqu'à aujourd'hui, plus celui qu'on confirme d'avance, tous cochés ; on décoche celui qui n'a pas eu lieu, on touche un montant pour le changer, le total
-// suit ; « Confirmer N jours » (les décochés sont passés), tout décoché : « Passer cette semaine ». Un seul
-// enregistrement, tout ou rien.
+// suit ; « Confirmer N jours ». Un jour décoché (revu le 2026-12-10, avec l'utilisateur : décocher aujourd'hui, pas encore
+// prêt, le passait — perdu) : un jour d'avant n'a pas eu lieu, il est passé ; aujourd'hui ou plus tard reste à régler
+// (« Plus tard »). Un seul enregistrement, tout ou rien.
 import { DUE } from '../domain/words.js';
 import { dueOccurrences, scheduleById, settleDues } from '../core/store.js';
 import { money, esc, today } from '../core/format.js';
@@ -46,10 +47,13 @@ export function confirmWeekOr(d, fallback) {
 function openWeekSheet(list) {
   const cur = list[0].currency;
   const rows = list.map(o => ({ o, on: true, amount: o.amount }));
+  // un jour d'avant (en retard) décoché n'a pas eu lieu ; aujourd'hui ou plus tard décoché attend
+  const t0 = today();
+  const past = (/** @type {{ o: any }} */ x) => x.o.date < t0;
   const name = list[0].note || DUE.One;
   const s = openSheet(`<div class="wk">
     ${sheetHead({ title: `${esc(name)} · la semaine` })}
-    <p class="muted wk-help">Décoche le jour qui n’a pas eu lieu. Touche un montant pour le changer.</p>
+    <p class="muted wk-help">Décoche un jour d’avant qui n’a pas eu lieu : il est passé. Aujourd’hui décoché reste à régler. Touche un montant pour le changer.</p>
     <div class="group wk-list" data-list></div>
     <p class="wk-total" data-total></p>
     <div data-err></div>
@@ -59,11 +63,12 @@ function openWeekSheet(list) {
   const paint = () => {
     listEl.innerHTML = rows.map((x, i) => `<div class="row wk-row${x.on ? ' on' : ''}">
       <button type="button" class="wk-tick" data-i="${i}" role="checkbox" aria-checked="${x.on}"><span class="wk-box">${icon('check')}</span><span>${esc(cap(DAY.format(new Date(`${x.o.date}T12:00:00`))))}</span></button>
-      <button type="button" class="wk-amt${x.amount !== x.o.amount ? ' changed' : ''}" data-a="${i}"${x.on ? '' : ' disabled'}>${money(x.amount, { cur })}</button></div>`).join('');
-    const n = rows.filter(x => x.on).length;
+      ${x.on ? `<button type="button" class="wk-amt${x.amount !== x.o.amount ? ' changed' : ''}" data-a="${i}">${money(x.amount, { cur })}</button>`
+        : `<span class="wk-off">${past(x) ? 'Passé' : 'Plus tard'}</span>`}</div>`).join('');
+    const n = rows.filter(x => x.on).length, skip = rows.filter(x => !x.on && past(x)).length, later = rows.length - n - skip;
     const total = rows.reduce((a, x) => a + (x.on ? x.amount : 0), 0);
-    $('[data-total]', s.el).innerHTML = n ? `Total <b>${money(total, { cur })}</b>${n < rows.length ? ` · ${rows.length - n} passé${rows.length - n > 1 ? 's' : ''}` : ''}` : 'Rien cette semaine.';
-    $('[data-go]', s.el).innerHTML = n ? `${icon('check')}Confirmer ${n} jour${n > 1 ? 's' : ''}` : 'Passer cette semaine';
+    $('[data-total]', s.el).innerHTML = [n ? `Total <b>${money(total, { cur })}</b>` : '', skip ? `${skip} passé${skip > 1 ? 's' : ''}` : '', later ? `${later} plus tard` : ''].filter(Boolean).join(' · ') || 'Rien cette semaine.';
+    $('[data-go]', s.el).innerHTML = n ? `${icon('check')}Confirmer ${n} jour${n > 1 ? 's' : ''}` : skip ? `Passer ${skip} jour${skip > 1 ? 's' : ''}` : 'Plus tard';
   };
   paint();
   listEl.onclick = async e => {
@@ -81,13 +86,16 @@ function openWeekSheet(list) {
   };
   $('[data-go]', s.el).onclick = async () => {
     const n = rows.filter(x => x.on).length;
-    const ok = await settleDues(rows.map(x => ({ d: x.o, ok: x.on, ...(x.on && x.amount !== x.o.amount ? { tx: { amount: x.amount } } : {}) })), {
+    // aujourd'hui ou plus tard, décoché : on n'y touche pas, il reste à régler
+    const todo = rows.filter(x => x.on || past(x));
+    if (!todo.length) { s.close(); return; }
+    const ok = await settleDues(todo.map(x => ({ d: x.o, ok: x.on, ...(x.on && x.amount !== x.o.amount ? { tx: { amount: x.amount } } : {}) })), {
       onError: (/** @type {string} */ m) => { $('[data-err]', s.el).innerHTML = noticeHTML(esc(m)); buzz(14); },
     });
     if (!ok) return;
     buzz(12);
     s.close();
-    afterSheets(() => toast(n ? `${name} : ${n} jour${n > 1 ? 's' : ''} noté${n > 1 ? 's' : ''}` : `${name} : semaine passée`));
+    afterSheets(() => toast(n ? `${name} : ${n} jour${n > 1 ? 's' : ''} noté${n > 1 ? 's' : ''}` : `${name} : ${todo.length} jour${todo.length > 1 ? 's' : ''} passé${todo.length > 1 ? 's' : ''}`));
   };
   return s;
 }

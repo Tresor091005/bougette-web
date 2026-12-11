@@ -285,6 +285,15 @@ export const monthStartLabel = d => msLabel(d);
 // Teintes proposées (D8) : 10 teintes ; c0 (même teinte que c10, Ardoise) reste lisible mais n'est pas proposé.
 export const COLORS = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6', 'c7', 'c8', 'c9', 'c10'];
 export const COLOR_NAMES = { c1: 'Olive', c2: 'Moutarde', c3: 'Ocre', c4: 'Terre', c5: 'Rose', c6: 'Prune', c7: 'Acier', c8: 'Sarcelle', c9: 'Sable', c10: 'Ardoise', c0: 'Ardoise' };
-// Rangée de pastilles de couleur (la teinte d'une catégorie principale).
-export const swatches = current => `<div class="swatches" role="radiogroup">${COLORS
-  .map(c => `<button type="button" class="sw${c === current || (c === 'c10' && current === 'c0') ? ' on' : ''}" data-color="${c}" style="--c:var(--${c})" aria-label="${COLOR_NAMES[c]}"></button>`).join('')}</div>`;
+/** La teinte d'une case (c3-4 → c3 ; c0 → c10). @param {string} c */
+export const hueOf = c => { const h = String(c || '').split('-')[0]; return h === 'c0' ? 'c10' : h; };
+const SHADES = [['-1', 'très claire'], ['-2', 'claire'], ['', ''], ['-4', 'foncée'], ['-5', 'très foncée']];
+// La teinte d'une catégorie principale (revu le 2026-12-11, avec l'utilisateur : plus de teintes) : une rangée des 10
+// teintes, puis les 5 nuances de celle choisie ; on garde la case (c3-4), pas un code couleur.
+export const swatches = current => {
+  const hue = hueOf(current), on = current === 'c0' ? 'c10' : current;
+  return `<div class="swatches" role="radiogroup" aria-label="Teinte">${COLORS
+    .map(c => `<button type="button" class="sw${c === hue ? ' on' : ''}" data-color="${c}" style="--c:var(--${c})" aria-label="${COLOR_NAMES[c]}"></button>`).join('')}</div>
+    <div class="swatches shades" role="radiogroup" aria-label="Nuance">${SHADES
+    .map(([k, n]) => `<button type="button" class="sw${hue + k === on ? ' on' : ''}" data-color="${hue + k}" style="--c:var(--${hue + k})" aria-label="${COLOR_NAMES[hue]}${n ? ` ${n}` : ''}"></button>`).join('')}</div>`;
+};

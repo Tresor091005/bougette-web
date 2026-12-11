@@ -22,6 +22,7 @@ import { budgetMonth, currentWindow, habitsLeft, rhythmWords } from '../domain/b
 import { habitSay, habitInfoHTML } from './habit.js';
 import { topbarHTML, wireBack, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState, titleLink } from './parts.js';
 import { barsHTML } from './report-charts.js';
+import { openCategorySheet } from './categories.js';
 
 /** @param {string} id */
 export const catHref = id => `#/mois/categorie?c=${encodeURIComponent(id)}`;
@@ -109,6 +110,7 @@ function habitBlock(h, id, w) {
     <p class="bp-rule">Sans budget</p>
     <div class="group menu bp-acts">
       <button type="button" class="row menu-row" data-new><span class="pill acc">${icon('plus')}</span><div class="main"><div class="t">Créer un budget</div><div class="s wrap">Prérempli à ${money(approxUp(h.usual, cur), { cur })}</div></div></button>
+      <button type="button" class="row menu-row" data-cat-edit><span class="pill acc">${icon('tag')}</span><div class="main"><div class="t">Modifier la catégorie</div><div class="s wrap">Nom, icône, teinte</div></div></button>
     </div></div>`;
 }
 
@@ -123,6 +125,8 @@ function budgetActions(b) {
     ['edit', 'pencil-simple', 'Modifier', b.period === 'custom' ? '' : 'Le passé garde son montant'],
     // plus de « Voir les opérations » ici (2026-12-10, avec l'utilisateur : les barres dessous le font, pour la période lue)
     ...(b.repeat ? [['stop', 'pause', 'Arrêter', `Il finit le ${shortDate(p.end)}`]] : canResume(b.id) ? [['resume', 'arrows-clockwise', 'Reprendre', b.period === 'week' ? 'Il continue chaque semaine' : 'Il continue chaque mois']] : []),
+    // la catégorie elle-même (2026-12-11, avec l'utilisateur)
+    ['cat', 'tag', 'Modifier la catégorie', 'Nom, icône, teinte'],
   ];
   // dans une autre devise que la monnaie principale (2026-12-10) : il ne compte pas dans Disponible, on le dit
   const other = b.currency !== settings().currency ? `<p class="muted b-note">En ${esc(currencyOf(b.currency).long || b.currency)} : ne compte pas dans Disponible.</p>` : '';
@@ -405,7 +409,7 @@ export const categoryScreen = {
       ${sectionHTML({ body: `
         ${!shown.length && habit ? habitBlock(habit, id, w) : shown.length ? shown.map(s => `<div class="bp-wrap" style="--c:var(--${c.color || 'c0'})">${budgetBlock(s, { pace: s === x?.main ? pace : null, next: nextOf(s) })}${budgetActions(s.budget)}</div>`).join('')
           : emptyState(x && x.byParent ? `Elle compte dans le budget de ${esc(category(c.parent)?.name || '')}.`
-            : usual ? `D’habitude, tu y dépenses ${money(approx(usual, cur), { cur })} par mois.` : 'Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}
+            : usual ? `D’habitude, tu y dépenses ${money(approx(usual, cur), { cur })} par mois.` : 'Pas encore de budget', { add: ['data-new', 'Créer un budget'] })}${!shown.length && !habit ? `<div class="group menu bp-acts bc-catedit"><button type="button" class="row menu-row" data-cat-edit><span class="pill acc">${icon('tag')}</span><div class="main"><div class="t">Modifier la catégorie</div><div class="s wrap">Nom, icône, teinte</div></div></button></div>` : ''}
         ${aside ? `<p class="muted b-note">${money(aside, { cur })} payés depuis l’épargne ou un portefeuille hors de ton solde ne comptent pas dans ce budget.</p>` : ''}` })}
 
       ${parentRow ? sectionHTML({ title: 'Sa catégorie principale', body: `<div class="group" data-parent>${catRowHTML(parentRow)}</div>` }) : ''}
@@ -417,8 +421,10 @@ export const categoryScreen = {
     wireBack(app, () => ctx.back('#/mois'));
     $$('[data-new], [data-add]', app).forEach(b => (b.onclick = () => { buzz(6); openBudgetSheet({ category: id, amount: budgets.length ? 0 : suggest, fixed: true }); }));
     // ses actions, sur la page (2026-12-09, avec l'utilisateur)
+    $$('[data-cat-edit]', app).forEach(b => (b.onclick = () => { buzz(6); openCategorySheet(id, 'expense'); }));
     $$('[data-act]', app).forEach(btn => (btn.onclick = async () => {
       buzz(6);
+      if (btn.dataset.act === 'cat') { openCategorySheet(id, 'expense'); return; }
       const b = budgets.find(y => y.budget.id === btn.dataset.b)?.budget;
       if (!b) return;
       const p = currentWindow(b, t) || { start: b.start, end: b.end };

@@ -35,7 +35,7 @@ import {
 } from '../core/store.js';
 import { duesSectionHTML, wireDues } from './dues-ui.js';
 import { DUE, RES } from '../domain/words.js';
-import { openReserveSheet, coveredMonths, monthsPct, monthsLabel, reservesRing, openAsideMenu, resTone, savTone, gapText, numDate } from './reserves.js';
+import { openReserveSheet, coveredMonths, monthsPct, monthsLabel, reservesRing, openAsideMenu, resTone, savTone, gapText, numDate, emergencyLineHTML } from './reserves.js';
 import { today, money, esc, approx } from '../core/format.js';
 import { dayShort, dueTitle } from './due-page.js';
 import { planRows } from '../domain/budgets.js';
@@ -84,7 +84,7 @@ function savingsRowHTML({ a, rep }) {
   const cur = a.currency;
   const row = (/** @type {string} */ pill, /** @type {string} */ sub) => rowHTML({ attrs: `data-sav="${a.id}"`, pill, title: esc(a.name), sub, subCls: 'wrap',
     end: `<span class="amt">${money(rep.balance, { cur })}</span>` });
-  if (a.emergency) return row(accountPill(a), monthsLabel(coveredMonths(a)));
+  if (a.emergency) return row(accountPill(a), emergencyLineHTML(a));
   const late = rep.reserves.filter((/** @type {any} */ v) => resTone(v) === 'loss');
   const due = late.length;
   const next = byDue(rep).find(v => v.reserve.due && v.reserve.due >= today());
@@ -149,7 +149,7 @@ function savingsCardHTML({ a, rep }) {
     return `<div class="row mrow sav-card"><button type="button" class="mrow-go" data-sav="${a.id}" aria-label="${esc(a.name)} : sa page">
       <span class="main bp"><span class="bp-k">${esc(a.name)}</span><span class="bp-big">${money(rep.balance, { cur })}</span>
         <span class="bar"><i style="width:${monthsPct(m)}%"></i></span>
-        <span class="bp-l muted">${monthsLabel(m)}</span></span></button></div>`;
+        <span class="bp-l muted">${emergencyLineHTML(a)}</span></span></button></div>`;
   }
   const ring = reservesRing(rep) || rep.goal;
   // par date (en pause : en dernier) ; au-delà de 4, « et N autres »
@@ -218,6 +218,11 @@ export function render(app, ctx) {
   // échéances (D18) : une ligne par échéance, son étape en cours ; ce qui attend une réponse toujours, puis jusqu'à 3
   const dues = dueItems();
   const duesShown = shortList(dues, d => d.state === 'late' || d.state === 'today');
+  // servir quand ça tombe (2026-12-11, avec l'utilisateur) : Disponible sous zéro, un fonds d'urgence qui a de l'argent —
+  // en prendre ce qu'il faut (pas plus qu'il n'a), un virement qu'on confirme dans la saisie
+  const em = emergencyAccount();
+  const emBal = em && !em.archived && em.currency === main ? savingsReport(em.id).balance : 0;
+  const take = avail < 0 && emBal > 0 ? Math.min(emBal, -avail) : 0;
 
   app.innerHTML = `<div class="screen month">
     <div class="topbar m-top"><h1 class="title">Plan</h1></div>
@@ -227,6 +232,7 @@ export function render(app, ctx) {
       <div class="big${availTone(avail, wait) ? ` ${availTone(avail, wait)}` : ''}">${splitAmount(Math.abs(avail), { key: 'budget-avail', neg: avail < 0 })}</div>
       <button type="button" class="b-until" data-until>Jusqu’au ${esc(untilDate(r.until))}${icon('caret-right')}</button>
       ${wait ? `<p class="b-wait${wait.holds ? '' : ' warn'}">${esc(waitingText(wait))}</p>` : ''}
+      ${take ? `<button type="button" class="b-take" data-take>Prendre ${money(take, { cur: main })} dans ton fonds d’urgence${icon('caret-right')}</button>` : ''}
       ${splitHTML(r, ahead, incoming().amount)}
     </section>
 
@@ -245,6 +251,14 @@ export function render(app, ctx) {
   $$('[data-new]', app).forEach(b => (b.onclick = () => { buzz(6); openBudgetSheet(); }));
   wireDues(app, dues, ctx);
   wireCatRows(app, ctx);
+  const takeBtn = $('[data-take]', app);
+  if (takeBtn && em) takeBtn.onclick = () => {
+    buzz(6);
+    // enregistré, il est « à reconstituer » jusqu'à revenir où il était
+    const before = pref('emergencyRefill');
+    ctx.openEntry({ type: 'transfer', accountId: em.id, amount: take,
+      onSaved: () => pref('emergencyRefill', { wallet: em.id, level: Math.max(emBal, before && before.wallet === em.id ? before.level : 0) }) });
+  };
   const until = $('[data-until]', app);
   if (until) until.onclick = () => { buzz(6); pickHoldUntil(); };
   const all = $('[data-all]', app);

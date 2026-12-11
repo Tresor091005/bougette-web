@@ -11,6 +11,7 @@ import { assigned } from '../../core/assign.js';
 import { checking, cur, savingsSpend, usableReserves, planning } from './state.js';
 import { savePlan } from './plan.js';
 import { chooseTo } from './wallets.js';
+import { feeToSave } from './fee.js';
 
 /** @param {import('./state.js').Entry} E @param {(o: any) => any} openEntry pour la feuille d'une rentrée (« Mettre de côté ») */
 export async function save(E, openEntry) {
@@ -51,7 +52,9 @@ export async function save(E, openEntry) {
   goBtn.classList.add('done');
   // la confirmation, c'est ce mouvement (pas de bandeau) ; un refus d'écriture s'affiche par le message d'erreur du magasin
   if (savingsSpend(E) && st.reserveId && usableReserves(E).some(v => v.reserve.id === st.reserveId)) data.reserve = st.reserveId;
-  const write = editing ? updateTx(tx.id, data) : due ? confirmDue(due, data) : addTx(data);
+  // les frais d'un virement, enregistrés avec lui (2026-12-11)
+  const fee = feeToSave(E);
+  const write = editing ? updateTx(tx.id, data) : due ? confirmDue(due, data) : addTx(data, { fee });
   const closeIn = reducedMotion() ? 0 : 320;
   setTimeout(() => s.close(), closeIn);
   const done = await write;
