@@ -34,9 +34,12 @@ export function daysLeftIn(p, today) {
  * États : 'empty' (rien ne reste), 'unknown' (aucune dépense récente : pas de rythme), 'whole' (tient toute la période,
  * leftover : ce qui restera, arrondi au pas en dessous), 'short' (until : le dernier jour couvert ; cut : de combien
  * baisser par jour pour tenir jusqu'au bout, arrondi au pas au-dessus). ratio : part de la période restante couverte (0…1).
- * @param {{ base: number, moves: Move[], today: string, period: Period, window?: number, step?: number }} o
+ * events (2026-12-11, avec l'utilisateur : « Faire durer jusqu'au 4 févr », un salaire attendu le 2 janv) : les opérations
+ * programmées d'ici la fin, chacune à son jour (négatif : à payer ; positif : une rentrée attendue) ; base est alors
+ * l'argent qu'on a, sans rien retirer d'avance, et on suit les jours un à un : l'argent tient tant qu'il en reste au matin.
+ * @param {{ base: number, moves: Move[], today: string, period: Period, window?: number, step?: number, events?: { date: string, amount: number }[] }} o
  */
-export function runway({ base, moves, today, period, window = 14, step = 1 }) {
+export function runway({ base, moves, today, period, window = 14, step = 1, events }) {
   const daysLeft = Math.max(1, daysLeftIn(period, today));
   const spends = moves.filter(m => m.type === 'expense' && !m.planned && !m.schedule && m.date <= today);
   let from = shiftDay(today, -(window - 1));
@@ -46,6 +49,23 @@ export function runway({ base, moves, today, period, window = 14, step = 1 }) {
   const sum = spends.filter(m => m.date >= from).reduce((n, m) => n + m.amount, 0);
   const rate = sum / days;
   const out = { state: /** @type {'empty'|'unknown'|'whole'|'short'} */ ('unknown'), rate, daysLeft, until: today, ratio: 0, leftover: 0, cut: 0 };
+  if (events) {
+    // ce qui tombe aujourd'hui ou est en retard compte dès ce matin
+    const on = /** @type {Map<string, number>} */ (new Map());
+    for (const e of events) { const d = e.date < today ? today : e.date; on.set(d, (on.get(d) || 0) + e.amount); }
+    let money = base + (on.get(today) || 0);
+    if (money <= 0) return { ...out, state: 'empty' };
+    if (!sum) return { ...out, state: 'unknown', ratio: 1 };
+    let d = today;
+    for (;;) {
+      money -= rate;
+      const next = shiftDay(d, 1);
+      if (next > period.end) return { ...out, state: 'whole', until: period.end, ratio: 1, leftover: Math.max(0, Math.floor(money / step) * step) };
+      money += on.get(next) || 0;
+      if (money <= 0) return { ...out, state: 'short', until: d, ratio: Math.min(1, (daysBetween(today, d) + 1) / daysLeft) };
+      d = next;
+    }
+  }
   if (base <= 0) return { ...out, state: 'empty' };
   if (!sum) return { ...out, state: 'unknown', ratio: 1 };
   const covered = base / rate;

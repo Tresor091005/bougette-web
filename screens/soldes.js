@@ -3,7 +3,7 @@
 // courant pas vérifié depuis plus de 7 jours, ou jamais), ou un écart à retrouver — et « Vérifier mes soldes », qui passe
 // d'un portefeuille courant à l'autre (la feuille de vérification, « 2 sur 3 », « Passer celui-ci ») ; dessous, un
 // portefeuille par ligne, son solde et où il en est (la toucher le vérifie seul) ; les épargnes à part, plus bas.
-import { soldesState, openCheckOf } from '../core/store.js';
+import { soldesState, openCheckOf, staleAfter } from '../core/store.js';
 import { money, esc, today, shortDate, yearDate } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { buzz, afterSheets, $, $$ } from '../core/ui.js';
@@ -19,7 +19,7 @@ function stateHTML(x, saving) {
   const amt = (/** @type {number} */ v) => money(v, { cur: x.a.currency });
   if (x.gap !== null) return x.gap ? `<span class="loss">${x.gap < 0 ? `Il manque ${amt(-x.gap)}` : `${amt(x.gap)} de plus`} · Reprendre</span>` : '<span class="gain">Ça tombe juste : à valider</span>';
   if (x.days === null) return saving ? 'Jamais vérifiée' : '<span class="rs-warn">Jamais vérifié</span>';
-  if (!saving && x.days > 7) return `<span class="rs-warn">Pas vérifié depuis ${x.days} jours</span>`;
+  if (!saving && x.days > staleAfter(x.a)) return `<span class="rs-warn">Pas vérifié depuis ${x.days} jours</span>`;
   return `✓ Juste le ${day(x.since)}`;
 }
 

@@ -1368,7 +1368,7 @@ button.rp-aside .rp-line { display: flex; }
 .upd-p { margin: 0 0 var(--sp-3); }
 
 /* la vérification sous le solde d'un portefeuille (2026-12-10) : une ligne discrète, l'écart en couleur */
-.ops-chk { display: block; margin: var(--sp-4) auto 0; font-size: var(--fs-2nd); color: var(--ink-2); text-align: center; }
+.ops-chk { display: flex; align-items: center; gap: var(--sp-2); width: max-content; margin: var(--sp-4) auto 0; font-size: var(--fs-2nd); color: var(--ink-2); white-space: nowrap; }
 .ops-chk b { color: var(--ink); font-weight: 600; }
 .ops-chk .dot { color: var(--ink-3); }
 .ops-chk.loss { color: var(--loss); }

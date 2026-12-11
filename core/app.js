@@ -285,7 +285,10 @@ document.addEventListener('click', e => {
   const b = /** @type {HTMLElement} */ (e.target).closest?.('[data-go-soldes]');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
-  if (sheetOpen()) { closeAllSheets(); afterSheets(() => go('#/soldes')); } else go('#/soldes');
+  // un portefeuille nommé (data-go-soldes="id") : sa vérification s'ouvre tout de suite (2026-12-11, avec l'utilisateur)
+  const id = /** @type {HTMLElement} */ (b).dataset.goSoldes;
+  const open = () => (id ? import('../screens/soldes.js').then(m => m.checkOnArrival(id)) : go('#/soldes'));
+  if (sheetOpen()) { closeAllSheets(); afterSheets(open); } else open();
 }, true);
 // Toute modification des données redessine l'écran courant (en gardant le défilement).
 subscribe(keys => {

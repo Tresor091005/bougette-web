@@ -689,7 +689,7 @@ export function openGap(id) {
  * Mes soldes (2026-12-11, avec l'utilisateur : « avant toute analyse, il faut être sûr de la donnée ») : chaque portefeuille
  * actif, courant puis épargne, avec son solde, son dernier compte juste (since, days : depuis combien de jours ; null :
  * jamais) et l'écart d'une vérification ouverte (gap). L'état d'ensemble, sur les portefeuilles courants : 'loss' (un
- * écart ouvert), 'warn' (un pas vérifié depuis plus de 7 jours, ou jamais), 'ok' ; worst : celui qui le dit.
+ * écart ouvert), 'warn' (un pas vérifié depuis plus de 7 jours — 30 s'il ne compte pas dans le solde — ou jamais), 'ok' ; worst : celui qui le dit.
  */
 export function soldesState() {
   const bal = balances(), t = today(), opens = openChecks();
@@ -701,7 +701,7 @@ export function soldesState() {
   });
   const current = rows.filter(x => !x.a.savings), savings = rows.filter(x => x.a.savings);
   const open = current.find(x => x.gap !== null) || savings.find(x => x.gap !== null) || null;
-  const stale = current.filter(x => x.days === null || x.days > 7).sort((p, q) => (q.days ?? 1e9) - (p.days ?? 1e9));
+  const stale = current.filter(x => x.days === null || x.days > staleAfter(x.a)).sort((p, q) => (q.days ?? 1e9) - (p.days ?? 1e9));
   const state = open ? 'loss' : stale.length ? 'warn' : 'ok';
   const oldest = current.reduce((m, x) => (x.since && (!m || x.since < m) ? x.since : m), /** @type {string|null} */ (null));
   const gaps = rows.filter(x => x.gap !== null).length;
@@ -725,8 +725,13 @@ export function walletFlag(id) {
   const since = checkedOn(id);
   const days = since ? Math.round((Date.parse(today()) - Date.parse(since)) / 864e5) : null;
   if (days === null) return { tone: 'warn', text: 'jamais vérifié' };
-  return days > 7 ? { tone: 'warn', text: `pas vérifié depuis ${days} j` } : { tone: '', text: '' };
+  return days > staleAfter(a) ? { tone: 'warn', text: `pas vérifié depuis ${days} j` } : { tone: '', text: '' };
 }
+/**
+ * Au bout de combien de jours un portefeuille courant est « à vérifier » (2026-12-11, avec l'utilisateur) : 7 s'il compte
+ * dans le solde, 30 sinon (on le regarde moins, il pèse moins sur ce qu'on lit). @param {any} a
+ */
+export const staleAfter = a => (a?.excluded ? 30 : 7);
 /** Le jour du dernier compte juste d'un portefeuille (toute vérification finie le laisse juste), ou null. @param {string} id */
 export const checkedOn = id => { const a = account(id); return a?.checkedAt ? String(a.checkedAt).slice(0, 10) : null; };
 

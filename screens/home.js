@@ -2,8 +2,7 @@
 // dans « Protofinance ») : une grille de tuiles, un chiffre par tuile (« 26 / 30 nov ») ; chaque style y garde ses
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
-import { dayShort } from './due-page.js';
-import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState } from '../core/store.js';
+import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf, approx } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
@@ -153,14 +152,22 @@ export function render(app, { go }) {
   // orange sinon ; rouge sans rentrée attendue (month.js, waitingText)
   const wait = waitingFor();
   const availCls = report.available >= 0 ? '' : !wait ? ' loss' : wait.holds ? '' : ' warn';
-  // « Ton argent tient » se lit sur le mois seul (inMonth), même avec une date « Faire durer jusqu'au … » (2026-12-11)
-  const run = runway({ base: report.total - report.inMonth.toPay, moves, today: t, period: p, step: stepOf(main) });
+  // « Ton argent tient » jusqu'à la date du Disponible (2026-12-11, avec l'utilisateur : « Faire durer jusqu'au 4 févr »
+  // et la tuile disait « 28 / 31 déc », elle mentait) : la fin du mois, ou la date choisie ; les opérations programmées
+  // d'ici là sont promises et les rentrées attendues comptent, chacune à son jour
+  const span = report.held ? { ...p, end: report.until, days: daysBetween(p.start, report.until) + 1 } : p;
+  const run = report.held
+    ? runway({ base: report.total, moves, today: t, period: span, step: stepOf(main),
+      events: [...report.dues.map(d => ({ date: d.date, amount: -d.amount })), ...incoming().incomes.map(i => ({ date: i.date, amount: i.amount }))] })
+    : runway({ base: report.total - report.inMonth.toPay, moves, today: t, period: span, step: stepOf(main) });
   const day = (/** @type {string} */ d) => String(Number(d.slice(8)));
-  const end = shortDate(p.end);
+  const end = shortDate(span.end);
+  // un autre mois que la fin, le jour seul ne suffit plus : « 28 janv / 4 févr »
+  const upTo = (/** @type {string} */ d) => (d.slice(0, 7) !== span.end.slice(0, 7) ? `${shortDate(d).replace(/^\d+\s*/, '')} / ${end}` : `/ ${end}`);
 
   // tuile bleue : jusqu'où tient l'argent
-  const hold = run.state === 'whole' ? { v: day(p.end), d: `/ ${end}` }
-    : run.state === 'short' ? { v: day(run.until), d: `/ ${end}` }
+  const hold = run.state === 'whole' ? { v: day(span.end), d: upTo(span.end) }
+    : run.state === 'short' ? { v: day(run.until), d: upTo(run.until) }
       : run.state === 'empty' ? { v: '0', d: 'rien de libre' }
         : { v: '—', d: 'note tes dépenses' };
 
@@ -218,7 +225,7 @@ export function render(app, { go }) {
       <button type="button" class="pf-t blue" data-go="#/mois"><span class="pf-l">Ton argent tient<i>:</i></span>
         <span class="pf-row"><b class="pf-v">${hold.v}</b><span class="pf-d">${hold.d}</span></span></button>
       <button type="button" class="pf-t" data-go="#/mois"><span class="pf-l">Disponible<i>:</i></span>
-        <span class="pf-row"><span class="pf-col">${wait ? `<span class="pf-s">en attendant le ${esc(dayShort(wait.date))}</span>` : ''}<b class="pf-v ${amt(report.available).length > 7 ? 'md' : 'sm'}${availCls}">${amt(report.available)}</b></span><span class="pf-d pf-u">F</span></span></button>
+        <span class="pf-row"><span class="pf-col"><b class="pf-v ${amt(report.available).length > 7 ? 'md' : 'sm'}${availCls}">${amt(report.available)}</b></span><span class="pf-d pf-u">F</span></span></button>
 
       <button type="button" class="pf-t w tall" data-go="#/rapport"><span class="pf-l">Dépenses · ${esc(p.label)}<i>${perWeek.map((_, i) => `<em class="${i === nowWeek ? 'on' : ''}">S${i + 1}</em>`).join(' ')}</i></span>
         <span class="pf-row"><span class="pf-col"><span class="pf-s">${esc(shortDate(t))}</span><b class="pf-v">${amt(spent)}</b></span>
