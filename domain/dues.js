@@ -749,8 +749,13 @@ export function renewalOf(r, today, last = null) {
   const from = r.every && last && last >= today ? addDays(last, 1) : today;
   return {
     kind: r.kind, amount: r.amount, accountId: r.wallet, toAccountId: r.kind === 'transfer' ? r.to : null,
-    categoryId: r.kind === 'transfer' ? null : r.category, note: r.note, start: firstDateFrom(r, from),
+    categoryId: r.kind === 'transfer' ? null : r.category, note: r.note,
+    // à plusieurs jours : la prochaine date d'ancrage (le premier jour de la règle, le lundi du zem), pas la prochaine fois
+    start: firstDateFrom(r.every && r.days?.length ? { ...r, days: [] } : r, from),
     every: r.every, interval: r.every ? r.interval : 1, ...(r.every && r.by ? { by: r.by } : {}),
+    // ses jours (2026-12-11 : reconduire le zem du lundi au vendredi ne gardait que le lundi) : start reste au même jour
+    // d'ancrage que l'ancienne (firstDateFrom), les décalages des autres jours valent donc tels quels
+    ...(r.every && r.days?.length ? { days: [...r.days] } : {}),
   };
 }
 

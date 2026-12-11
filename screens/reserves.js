@@ -116,7 +116,7 @@ function goalLine(g, cur) {
   if (g.reached) return g.over ? `Objectif atteint, ${money(g.over, { cur })} de plus` : 'Objectif atteint';
   if (g.passed) return `Date passée, objectif atteint à ${g.pct} %`;
   // ce qu'il faut faire d'abord (le pourcentage est dans la barre, ou l'anneau autour de l'icône dans Plan)
-  return g.need ? `${money(approxUp(g.need, cur), { cur })} par mois jusqu’au ${yearDate(g.on)}` : `Objectif ${money(g.amount, { cur })}`;
+  return `Objectif ${money(g.amount, { cur })}${g.on ? ` pour le ${yearDate(g.on)}` : ''}`;
 }
 /**
  * Où en est une épargne à réserves (l'anneau de sa ligne dans Plan, la barre de sa carte et de sa page) : calculé, ce qui
@@ -354,6 +354,13 @@ export const gapText = (v, cur, short = false) => (!v.list.length ? `Aucun verse
  */
 function verdictHTML(a, rep) {
   const v = rep.versement, cur = a.currency;
+  // une épargne à objectif (2026-12-11, avec l'utilisateur : elle ne poussait à rien) : ce qu'il faut par mois, en orange
+  if (rep.goal && !rep.reserves.length) {
+    const g = rep.goal;
+    if (g.reached) return '';
+    if (g.passed) return `<p class="bp-ln rs-warn rs-say2">Date passée : il manque ${money(g.amount - rep.balance, { cur })}</p>`;
+    return g.need ? `<p class="bp-ln rs-warn rs-say2">Pour l’avoir ${g.on ? `le ${yearDate(g.on)}` : 'en un an'} : ${money(approxUp(g.need, cur), { cur })} par mois</p>` : '';
+  }
   // le fonds d'urgence (2026-12-11, avec l'utilisateur) : pousser doucement, comme une épargne — en orange, jamais en rouge
   if (a.emergency) {
     const e = emergencyState(a);
@@ -423,7 +430,7 @@ export function render(app, ctx) {
       <div class="rs-head"><div class="rs-top"><div class="main"><div class="t">Solde</div><div class="bp-big rs-big">${money(r.balance, { cur })}</div></div>
         ${a.emergency || r.reserves.length ? '' : `<button type="button" class="iconbtn soft" data-goal="${a.id}" aria-label="Objectif de ${esc(a.name)}">${icon('pencil-simple')}</button>`}</div>
         ${bar}
-        <div class="s wrap">${a.emergency ? emergencyHeadHTML(a) : r.goal ? (r.goal.need && !r.goal.reached && !r.goal.passed ? `Objectif ${money(r.goal.amount, { cur })} : ` : '') + goalLine(r.goal, cur) : r.reserves.length ? `<span class="bp-ln">${RES.count(r.reserves.length)}</span><span class="bp-ln">${cap(restHTML(reservesRing(r), cur))}</span>` : '<span class="b-aside">Fixer un objectif</span>'}</div></div>
+        <div class="s wrap">${a.emergency ? emergencyHeadHTML(a) : r.goal ? goalLine(r.goal, cur) : r.reserves.length ? `<span class="bp-ln">${RES.count(r.reserves.length)}</span><span class="bp-ln">${cap(restHTML(reservesRing(r), cur))}</span>` : '<span class="b-aside">Fixer un objectif</span>'}</div></div>
       ${verdictHTML(a, r)}
       ${a.emergency ? '' : `<div class="group rs-list" data-wallet="${a.id}">${rows}
         ${!r.reserves.length || !r.free ? '' : rowHTML({ tag: 'div', cls: 'rs-free', title: 'Épargne libre',
@@ -500,7 +507,8 @@ export function emergencyLineHTML(a) {
   const e = emergencyState(a), cur = a.currency;
   if (e.refill) return `<span class="rs-warn">À reconstituer : il manque ${money(e.refill, { cur })}</span>`;
   if (e.months === null) return 'Pas encore de dépenses à couvrir';
-  return e.missing ? `${fmtMonths(e.months)} mois sur 3 · <span class="rs-warn">il manque ${money(e.missing, { cur })}</span>` : `${fmtMonths(e.months)} mois de dépenses couverts`;
+  // ce qui manque sur sa ligne à lui (2026-12-11, avec l'utilisateur : après un point, il se coupait)
+  return e.missing ? `${fmtMonths(e.months)} mois sur 3<br><span class="rs-warn">Il manque ${money(e.missing, { cur })}</span>` : `${fmtMonths(e.months)} mois de dépenses couverts`;
 }
 /** Les mois couverts, en % des 3 mois qui suffisent (sa barre, son anneau). @param {number|null} m */
 export const monthsPct = m => (m === null ? 0 : Math.max(0, Math.min(100, Math.round((m * 100) / 3))));

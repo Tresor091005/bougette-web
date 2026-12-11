@@ -36,7 +36,7 @@ import {
 import { duesSectionHTML, wireDues } from './dues-ui.js';
 import { DUE, RES } from '../domain/words.js';
 import { openReserveSheet, coveredMonths, monthsPct, monthsLabel, reservesRing, openAsideMenu, resTone, savTone, gapText, numDate, emergencyLineHTML } from './reserves.js';
-import { today, money, esc, approx } from '../core/format.js';
+import { today, money, esc, approx, approxUp } from '../core/format.js';
 import { dayShort, dueTitle } from './due-page.js';
 import { planRows } from '../domain/budgets.js';
 import { icon } from '../core/icons.js';
@@ -97,7 +97,9 @@ function savingsRowHTML({ a, rep }) {
     : rep.reserves.some((/** @type {any} */ v) => resTone(v) === 'warn') ? `<span class="rs-warn">${plural(rep.reserves.filter((/** @type {any} */ v) => resTone(v) === 'warn').length, 'pas prête à temps', 'pas prêtes à temps')}</span>`
     : next ? `Dans les temps · ${esc(next.reserve.name)} le ${dayShort(next.reserve.due)}`
     : names.length ? 'Dans les temps'
-    : rep.goal ? `${rep.goal.pct} % de l’objectif` : RES.None;
+    // une épargne à objectif (2026-12-11) : ce qu'il faut par mois, court (le % seul sinon)
+    // sur sa ligne à lui, pas après un point qui le coupe (2026-12-11, avec l'utilisateur)
+    : rep.goal ? `${rep.goal.pct} % de l’objectif${rep.goal.need && !rep.goal.reached && !rep.goal.passed ? `<br><span class="rs-warn">Il faut ${money(approxUp(rep.goal.need, cur), { cur })} par mois</span>` : ''}` : RES.None;
   return row(accountPill(a), sub);
 }
 /**

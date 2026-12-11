@@ -15,7 +15,7 @@ import * as V from '../domain/reserves.js';
 import * as D from '../domain/dues.js';
 import { simulate } from '../domain/engine.js';
 import { txLines } from '../domain/ledger.js';
-import { detectCurrency, configureFormat, currencyOf, inPeriod, today } from './format.js';
+import { detectCurrency, configureFormat, currencyOf, inPeriod, today, money } from './format.js';
 import { currentSpace, storageOf, MAIN } from './spaces.js';
 import { parseFont, fontStack, DEFAULT_FONT } from './fonts.js';
 export { KINDS, KIND_LABEL } from '../domain/defaults.js';
@@ -665,6 +665,46 @@ export const setOpenCheck = o => pref('openCheck', o);
 export function openGap(id) {
   const o = openCheck();
   return o && o.wallet === id ? o.counted - (balances()[id] || 0) : null;
+}
+/**
+ * Mes soldes (2026-12-11, avec l'utilisateur : « avant toute analyse, il faut être sûr de la donnée ») : chaque portefeuille
+ * actif, courant puis épargne, avec son solde, son dernier compte juste (since, days : depuis combien de jours ; null :
+ * jamais) et l'écart d'une vérification ouverte (gap). L'état d'ensemble, sur les portefeuilles courants : 'loss' (un
+ * écart ouvert), 'warn' (un pas vérifié depuis plus de 7 jours, ou jamais), 'ok' ; worst : celui qui le dit.
+ */
+export function soldesState() {
+  const bal = balances(), t = today(), o = openCheck();
+  const rows = accounts().filter(a => !a.archived).map(a => {
+    const since = checkedOn(a.id);
+    const days = since ? Math.round((Date.parse(t) - Date.parse(since)) / 864e5) : null;
+    return { a, balance: bal[a.id] || 0, since, days, gap: o && o.wallet === a.id ? o.counted - (bal[a.id] || 0) : null };
+  });
+  const current = rows.filter(x => !x.a.savings), savings = rows.filter(x => x.a.savings);
+  const open = current.find(x => x.gap !== null) || savings.find(x => x.gap !== null) || null;
+  const stale = current.filter(x => x.days === null || x.days > 7).sort((p, q) => (q.days ?? 1e9) - (p.days ?? 1e9));
+  const state = open ? 'loss' : stale.length ? 'warn' : 'ok';
+  const oldest = current.reduce((m, x) => (x.since && (!m || x.since < m) ? x.since : m), /** @type {string|null} */ (null));
+  return { current, savings, state, worst: open || stale[0] || null, stale, oldest };
+}
+/**
+ * Le signe d'un portefeuille (2026-12-11, avec l'utilisateur : partout où il se montre avec son solde, on doit voir qu'il
+ * n'est pas sûr, sans avoir à cliquer) : 'loss' (un écart ouvert), 'warn' (un portefeuille courant pas vérifié depuis plus
+ * de 7 jours, ou jamais), '' ; text : ce qu'il dit, en court. Tout se règle dans Mes soldes.
+ * @param {string} id @returns {{ tone: ''|'warn'|'loss', text: string }}
+ */
+export function walletFlag(id) {
+  const a = account(id);
+  if (!a || a.archived) return { tone: '', text: '' };
+  const o = openCheck();
+  if (o && o.wallet === id) {
+    const gap = o.counted - (balances()[id] || 0);
+    return { tone: 'loss', text: !gap ? 'à valider' : gap < 0 ? `il manque ${money(-gap, { cur: a.currency })}` : `${money(gap, { cur: a.currency })} de plus` };
+  }
+  if (a.savings) return { tone: '', text: '' };
+  const since = checkedOn(id);
+  const days = since ? Math.round((Date.parse(today()) - Date.parse(since)) / 864e5) : null;
+  if (days === null) return { tone: 'warn', text: 'jamais vérifié' };
+  return days > 7 ? { tone: 'warn', text: `pas vérifié depuis ${days} j` } : { tone: '', text: '' };
 }
 /** Le jour du dernier compte juste d'un portefeuille (toute vérification finie le laisse juste), ou null. @param {string} id */
 export const checkedOn = id => { const a = account(id); return a?.checkedAt ? String(a.checkedAt).slice(0, 10) : null; };

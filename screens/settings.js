@@ -2,7 +2,8 @@
 // verrouillage, mises à jour, données et sauvegarde). Chaque ligne ouvre son écran ou sa feuille. Pas de compte : tout
 // reste sur le téléphone. La page Développeur est cachée (2026-11-21) : sept touchers sur la version (Moi › À propos)
 // l'ouvrent ; ensuite, sur ce téléphone, sa ligne apparaît dans « Outils ».
-import { settings, setSettings, totalBalance, uiStyle } from '../core/store.js';
+import { settings, setSettings, totalBalance, uiStyle, soldesState } from '../core/store.js';
+import { soldesSay } from './soldes.js';
 import { currency, money, ordinal, esc } from '../core/format.js';
 import { currentSpace } from '../core/spaces.js';
 import { icon } from '../core/icons.js';
@@ -108,6 +109,7 @@ export function render(app, { go }) {
     ${sectionHTML({ title: 'Mon argent', body: `
       <div class="group">
         ${row('data-go="#/portefeuilles"', 'wallet', 'Portefeuilles', money(totalBalance()))}
+        ${row('data-go="#/soldes"', 'check-circle', 'Mes soldes', esc(soldesSay(soldesState())))}
         ${row('data-go="#/reglages/categories"', 'tag', 'Catégories', 'Ranger, créer, archiver')}
         ${row('data-start', 'calendar-blank', 'Début du mois', `${monthStartLabel(st.monthStart)} de chaque mois`)}
         ${row('data-go="#/reglages/monnaie"', 'coin', 'Monnaie et format', `${cur.long} · ${money(1234567)}`)}

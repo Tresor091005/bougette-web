@@ -541,6 +541,8 @@ export function savingsReport(s, walletId, today, { monthlySpend = 0 } = {}) {
       const months = Math.max(1, Math.ceil(daysBetween(today, g.on) / 30.44));
       need = Math.ceil((g.amount - balance) / months);
     }
+    // sans date (2026-12-11, avec l'utilisateur : une épargne à objectif ne poussait à rien) : pour l'avoir en un an
+    if (!reached && !g.on) need = Math.ceil((g.amount - balance) / 12);
     goal = { ...g, pct, reached, passed, over: reached ? balance - g.amount : 0, need };
     if (targets > g.amount) signals.push({ kind: 'goal', text: 'targets_over_goal', amount: targets - g.amount });
   }

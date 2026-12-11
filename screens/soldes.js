@@ -1,0 +1,79 @@
+// Mes soldes (2026-12-11, avec l'utilisateur : « avant toute analyse, il faut être sûr de la donnée qu'on manipule » ; la
+// vérification était éparpillée) : la page de la vérification. En tête, la réponse — sûrs, à vérifier (un portefeuille
+// courant pas vérifié depuis plus de 7 jours, ou jamais), ou un écart à retrouver — et « Vérifier mes soldes », qui passe
+// d'un portefeuille courant à l'autre (la feuille de vérification, « 2 sur 3 », « Passer celui-ci ») ; dessous, un
+// portefeuille par ligne, son solde et où il en est (la toucher le vérifie seul) ; les épargnes à part, plus bas.
+import { soldesState, openCheck } from '../core/store.js';
+import { money, esc, today, shortDate, yearDate } from '../core/format.js';
+import { icon } from '../core/icons.js';
+import { buzz, afterSheets, $, $$ } from '../core/ui.js';
+import { accountPill } from './pickers.js';
+import { openCheckSheet } from './accounts.js';
+import { topbarHTML, wireBack, rowHTML, sectionHTML } from './parts.js';
+
+/** « 6 déc » (l'année si ce n'est pas celle-ci). @param {string} d */
+const day = d => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDate(d));
+
+/** Où en est un portefeuille, sur sa ligne. @param {any} x @param {boolean} saving */
+function stateHTML(x, saving) {
+  const amt = (/** @type {number} */ v) => money(v, { cur: x.a.currency });
+  if (x.gap !== null) return x.gap ? `<span class="loss">${x.gap < 0 ? `Il manque ${amt(-x.gap)}` : `${amt(x.gap)} de plus que Bougette`} · Reprendre</span>` : '<span class="gain">Ça tombe juste : à valider</span>';
+  if (x.days === null) return saving ? 'Jamais vérifiée' : '<span class="rs-warn">Jamais vérifié</span>';
+  if (!saving && x.days > 7) return `<span class="rs-warn">Pas vérifié depuis ${x.days} jours</span>`;
+  return `✓ Juste le ${day(x.since)}`;
+}
+
+/** Ce que dit la tuile de l'accueil (et l'en-tête) : l'état, en court. @param {ReturnType<typeof soldesState>} st */
+export function soldesSay(st) {
+  const w = st.worst;
+  if (st.state === 'loss' && w) return w.gap < 0 ? `${w.a.name} : il manque ${money(-w.gap, { cur: w.a.currency })}` : `${w.a.name} : un écart à retrouver`;
+  if (st.state === 'warn' && w) return w.days === null ? `${w.a.name} : jamais vérifié` : `${w.a.name} : pas vérifié depuis ${w.days} j`;
+  if (!st.oldest) return 'Pas encore vérifiés';
+  const n = Math.round((Date.parse(today()) - Date.parse(st.oldest)) / 864e5);
+  return n <= 0 ? 'Vérifiés aujourd’hui' : n === 1 ? 'Vérifiés hier' : `Vérifiés il y a ${n} jours`;
+}
+
+/** @param {HTMLElement} app @param {any} ctx */
+export function render(app, ctx) {
+  const st = soldesState();
+  const big = st.state === 'loss' ? `<div class="big loss sd-big">Un écart à retrouver</div>`
+    : st.state === 'warn' ? `<div class="big warn sd-big">À vérifier</div>` : `<div class="big gain sd-big">Sûrs</div>`;
+  const row = (/** @type {any} */ x, /** @type {boolean} */ saving) => rowHTML({ attrs: `data-check="${x.a.id}"`, pill: accountPill(x.a), title: esc(x.a.name),
+    sub: stateHTML(x, saving), subCls: 'wrap', end: `<span class="amt">${money(x.balance, { cur: x.a.currency })}</span>` });
+  app.innerHTML = `<div class="screen soldes no-tabs">
+    ${topbarHTML({ title: 'Mes soldes' })}
+    <section class="hero b-hero b-all">
+      <div class="label">Tes soldes</div>
+      ${big}
+      <div class="b-res${st.state === 'ok' ? '' : st.state === 'loss' ? ' loss' : ' rs-warn'}">${esc(soldesSay(st))}</div>
+      <p class="muted sd-why">Avant de regarder tes chiffres, assure-toi qu’ils disent vrai : compte ce que tu as, Bougette le compare.</p>
+      ${st.current.length ? `<button type="button" class="btn primary sd-go" data-all>${icon('check')}Vérifier mes soldes</button>` : ''}
+    </section>
+    ${st.current.length ? sectionHTML({ title: 'Portefeuilles', body: `<div class="group">${st.current.map(x => row(x, false)).join('')}</div>` }) : ''}
+    ${st.savings.length ? sectionHTML({ title: 'Épargnes', body: `<div class="group">${st.savings.map(x => row(x, true)).join('')}</div>
+      <p class="muted b-note">On les vérifie moins souvent : elles bougent peu.</p>` }) : ''}
+  </div>`;
+  wireBack(app, () => ctx.back('#/'));
+  // une ligne : vérifier ce portefeuille seul (une vérification ouverte : ce qu'on avait compté revient)
+  $$('[data-check]', app).forEach(b => (b.onclick = async () => {
+    buzz(6);
+    const x = [...st.current, ...st.savings].find(y => y.a.id === b.dataset.check);
+    if (!x) return;
+    const o = openCheck();
+    await openCheckSheet(x.a, { counted: o && o.wallet === x.a.id ? o.counted : null });
+    ctx.refresh();
+  }));
+  // tous, d'un portefeuille courant à l'autre ; on s'arrête si on ferme, ou si on part chercher un écart
+  const all = $('[data-all]', app);
+  if (all) all.onclick = async () => {
+    buzz(6);
+    const list = st.current;
+    for (let i = 0; i < list.length; i++) {
+      const o = openCheck();
+      const r = await openCheckSheet(list[i].a, { counted: o && o.wallet === list[i].a.id ? o.counted : null, step: { i: i + 1, n: list.length, next: list[i + 1]?.a.name || null } });
+      if (r === null || r === 'open') break;
+      await new Promise(done => afterSheets(done));
+    }
+    ctx.refresh();
+  };
+}

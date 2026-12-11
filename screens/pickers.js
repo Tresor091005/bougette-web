@@ -1,6 +1,6 @@
 // Feuilles de choix réutilisables : catégorie (la liste partagée de catlist.js), portefeuille (liste), devise, date, jour de
 // début du mois.
-import { accounts, balances, blocksNegative, reserveById, reserveChain, savingsReport, openReserves } from '../core/store.js';
+import { accounts, balances, blocksNegative, reserveById, reserveChain, savingsReport, openReserves, walletFlag, soldesState } from '../core/store.js';
 import { openSheet, buzz, onSwipe, seg, wireSeg, $, $$ } from '../core/ui.js';
 import { monthStartLabel as msLabel } from '../domain/month-start.js';
 import { icon } from '../core/icons.js';
@@ -51,6 +51,13 @@ export function fillsHTML(id) {
 // une épargne qui a des réserves : la boîte à tiroirs (l'argent rangé par réserve) ; vide ou avec un objectif : la tirelire
 // (2026-11-20, avec l'utilisateur : le type suit ce qu'elle contient, personne ne le choisit)
 const savingsIcon = (/** @type {any} */ a) => (a?.id && openReserves(a.id).length ? 'archive' : 'piggy-bank');
+/** Le point d'un portefeuille pas sûr (rouge : un écart ; ocre : pas vérifié depuis plus de 7 jours), ou ''. @param {string} id */
+export const flagDot = id => { const f = walletFlag(id); return f.tone ? `<i class="wflag ${f.tone}" role="img" aria-label="${esc(f.text)}"></i>` : ''; };
+/**
+ * La ligne qui mène à Mes soldes, là où des portefeuilles se montrent ensemble (Portefeuilles, le Journal sur tous) :
+ * seulement s'il y a quelque chose à voir. say : le texte de l'état (soldesSay). @param {(st: any) => string} say
+ */
+export const soldesLineHTML = say => { const st = soldesState(); return st.state === 'ok' ? '' : `<button type="button" class="sd-line ${st.state}" data-go-soldes><i class="wflag ${st.state}"></i><span>${esc(say(st))}</span>${icon('caret-right')}</button>`; };
 export const accountPill = (a, size = '') => `<span class="pill ${size}" style="--c:var(--${defaultTint(a)})"${a?.savings ? ' aria-label="Épargne"' : ''}>${icon(a?.emergency ? 'lifebuoy' : a?.savings ? savingsIcon(a) : ACCOUNT_ICON[a?.kind] || 'wallet')}</span>`;
 // Petit badge « négatif » (solde sous zéro alors que le négatif est refusé).
 export const negBadge = (a, bal) => (bal < 0 && blocksNegative(a) ? '<span class="badge-neg">négatif</span>' : '');
@@ -99,7 +106,7 @@ export function pickAccount({ current = null, exclude = null, currency = null, t
     const rows = (all ? [rowHTML({ attrs: 'data-id="*"', pill: `<span class="pill acc">${icon('wallet')}</span>`, title: esc(allLabel), end: current === null ? icon('check', 'check') : '' })] : [])
       .concat(list.map(a => {
         const b = bal[a.id] || 0;
-        return rowHTML({ attrs: `data-id="${a.id}"`, pill: accountPill(a), title: `${esc(a.name)}${negBadge(a, b)}`,
+        return rowHTML({ attrs: `data-id="${a.id}"`, pill: accountPill(a), title: `${esc(a.name)}${negBadge(a, b)}${flagDot(a.id)}`,
           sub: money(b, { cur: a.currency }), subCls: b < 0 ? 'loss' : '', end: a.id === current ? icon('check', 'check') : '' });
       }));
     const none = currency ? `Aucun autre portefeuille en ${esc(currencyOf(currency).long)}.` : 'Pas encore de portefeuille.';
@@ -289,11 +296,12 @@ export const COLOR_NAMES = { c1: 'Olive', c2: 'Moutarde', c3: 'Ocre', c4: 'Terre
 export const hueOf = c => { const h = String(c || '').split('-')[0]; return h === 'c0' ? 'c10' : h; };
 const SHADES = [['-1', 'très claire'], ['-2', 'claire'], ['', ''], ['-4', 'foncée'], ['-5', 'très foncée']];
 // La teinte d'une catégorie principale (revu le 2026-12-11, avec l'utilisateur : plus de teintes) : une rangée des 10
-// teintes, puis les 5 nuances de celle choisie ; on garde la case (c3-4), pas un code couleur.
+// teintes, puis « Nuance » : une bande de 5 cases collées, de la plus claire à la plus foncée (pas une deuxième rangée de
+// ronds, qui se lisait comme la suite de la liste) ; on garde la case (c3-4), pas un code couleur.
 export const swatches = current => {
   const hue = hueOf(current), on = current === 'c0' ? 'c10' : current;
   return `<div class="swatches" role="radiogroup" aria-label="Teinte">${COLORS
     .map(c => `<button type="button" class="sw${c === hue ? ' on' : ''}" data-color="${c}" style="--c:var(--${c})" aria-label="${COLOR_NAMES[c]}"></button>`).join('')}</div>
-    <div class="swatches shades" role="radiogroup" aria-label="Nuance">${SHADES
-    .map(([k, n]) => `<button type="button" class="sw${hue + k === on ? ' on' : ''}" data-color="${hue + k}" style="--c:var(--${hue + k})" aria-label="${COLOR_NAMES[hue]}${n ? ` ${n}` : ''}"></button>`).join('')}</div>`;
+    <div class="shades-row"><span class="shades-l">Nuance</span><div class="shades" role="radiogroup" aria-label="Nuance">${SHADES
+    .map(([k, n]) => `<button type="button" class="shade${hue + k === on ? ' on' : ''}" data-color="${hue + k}" style="--c:var(--${hue + k})" role="radio" aria-checked="${hue + k === on}" aria-label="${COLOR_NAMES[hue]}${n ? ` ${n}` : ''}"></button>`).join('')}</div></div>`;
 };

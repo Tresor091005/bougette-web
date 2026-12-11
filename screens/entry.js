@@ -79,10 +79,6 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
   // arrive), à n'importe quelle date ; pas de dépense, pas de vérification de solde
   const E = entryState({ type, tx, copy, accountId, toAccountId, reserveId, due, date, amount, onSaved, plan, onCreated, aside });
   const { st, editing, canPlan, held, bounds } = E;
-  // « Vérifier » à côté du portefeuille (2026-12-10, avec l'utilisateur : le rond balance, personne ne le comprenait) : la
-  // saisie se ferme, la vérification de ce portefeuille s'ouvre ; pas en modifiant, ni pour une échéance ou une mise de côté
-  E.canCheck = !(editing || due || aside);
-  E.check = () => { const a = account(st.accountId); if (!a) return; buzz(6); s.close(); afterSheets(() => openCheckSheet(a)); };
 
   const s = openSheet(`<div class="entry">
     <div class="e-head">${seg(TYPES, E.opType, `type-seg${held ? ' locked' : ''}`)}

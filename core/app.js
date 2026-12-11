@@ -2,6 +2,8 @@
 // Moi #/portefeuilles, #/reglages/monnaie, #/reglages/categories ; #/bienvenue ; les anciennes #/budgets et #/analyses
 // mènent à #/mois),
 // dock flottant (D9) avec bouton + central, rendu à chaque changement des données.
+import * as soldesScreen from '../screens/soldes.js';
+import { step, backTarget } from '../domain/trail.js';
 import { settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, openCheck, budgetView } from './store.js';
 import { icon } from './icons.js';
 import { spaceHead } from './avatar.js';
@@ -76,6 +78,8 @@ const ROUTES = {
   // « Moi » (D9) est un onglet ; ce qui s'y ouvre (portefeuilles, monnaie, catégories) est une page avec un retour
   reglages: { mod: settingsScreen, tab: 'me' },
   portefeuilles: { mod: accountsScreen },
+  // Mes soldes (2026-12-11, avec l'utilisateur) : la page de la vérification, ouverte par sa tuile de l'accueil
+  soldes: { mod: soldesScreen },
   'reglages/monnaie': { mod: currencyScreen },
   'reglages/affichage': { mod: displayScreen },
   'reglages/google': { mod: googleScreen },
@@ -105,15 +109,24 @@ const TABS = [
 
 // --- navigation ---
 const routeName = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || '');
-// depth : nombre de pages empilées par go() (sans replace) ; back() y revient, sinon remplace par fallback.
-let depth = 0;
+// Le fil des pages parcourues (2026-12-11, avec l'utilisateur : le retour suivait l'historique du navigateur et un
+// compteur, et ramenait parfois sur Plan sans raison) : trail (domain/trail.js) — chaque page ouverte s'y ajoute, d'où
+// qu'elle vienne (un lien, un menu, une ligne) ; revenir sur une page déjà dans le fil coupe la boucle (parent → enfant →
+// parent) ; un onglet repart de lui-même. Le retour va toujours à l'élément d'avant, sinon à fallback.
+const ROOTS = TABS.filter(Boolean).map(t => /** @type {{ href: string }} */ (t).href);
+let trail = /** @type {string[]} */ ([]);
+/** @type {'back'|'replace'|null} */
+let nav = null;
+const here = () => location.hash || '#/';
 export function go(hash, { replace = false } = {}) {
-  if (replace) location.replace(hash);
-  else { depth++; location.hash = hash; }
+  if (replace) { nav = 'replace'; location.replace(hash); }
+  else location.hash = hash;
 }
 export function back(fallback = '#/') {
-  if (depth > 0) { depth--; history.back(); }
-  else go(fallback, { replace: true });
+  const t = backTarget(trail, fallback);
+  trail = t.trail;
+  nav = 'back';
+  location.replace(t.to);
 }
 
 // Le défilement de chaque page de l'historique (2026-11-30, avec l'utilisateur : un retour ramenait en haut, il fallait
@@ -129,6 +142,7 @@ function entryKey() {
   return k;
 }
 let curKey = '';
+trail = [here()];
 
 let current = null; // { name, mod, cleanup }
 /** @param {{ keepScroll?: boolean, y?: number }} [o] */
@@ -255,13 +269,24 @@ window.appQuickEntry = () => {
   go('#/', { replace: true });
   return true;
 };
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', e => {
   if (sheetOpen()) closeAllSheets({ silent: true });
-  if (curKey) scrolls.set(curKey, window.scrollY);
-  const had = history.state && history.state.k;
+  // le défilement de la page qu'on quitte, par son adresse : un retour y revient
+  const old = /** @type {HashChangeEvent} */ (e).oldURL ? new URL(/** @type {HashChangeEvent} */ (e).oldURL).hash || '#/' : '';
+  if (old) scrolls.set(old, window.scrollY);
+  const how = nav;
+  nav = null;
+  trail = step(trail, here(), { how, old, roots: ROOTS });
   curKey = entryKey();
-  render({ y: had ? scrolls.get(had) : undefined });
+  render({ y: how === 'back' ? scrolls.get(here()) : undefined });
 });
+// Mes soldes (2026-12-11, avec l'utilisateur : tout ce qui signale un solde pas sûr y mène — le seul endroit où ça se règle)
+document.addEventListener('click', e => {
+  const b = /** @type {HTMLElement} */ (e.target).closest?.('[data-go-soldes]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  if (sheetOpen()) { closeAllSheets(); afterSheets(() => go('#/soldes')); } else go('#/soldes');
+}, true);
 // Toute modification des données redessine l'écran courant (en gardant le défilement).
 subscribe(keys => {
   if (settings().onboarded) setTimeout(() => { try { checkReserves(); checkLinkInvite(); } catch (e) { console.error(e); } }, 0);
@@ -330,9 +355,9 @@ async function switchSpace(then) {
   await openSpace();
   resumeCopies();
   window.dispatchEvent(new Event('bougette:space'));
-  depth = 0;
-  // l'adresse du premier écran tout de suite (l'accueil guidé pour un espace neuf) : rendu sans détour
+  // l'adresse du premier écran tout de suite (l'accueil guidé pour un espace neuf) : rendu sans détour ; le fil repart de lui
   history.replaceState(null, '', location.pathname + location.search + (settings().onboarded ? '#/' : '#/bienvenue'));
+  trail = [here()];
   await fillDemo(then);
   scrolls.clear();
   curKey = entryKey();

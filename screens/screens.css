@@ -1169,7 +1169,18 @@ html[data-radius="square"] .rv-item { border-radius: 0; }
 .cat-tints .swatches { display: flex; gap: var(--sp-3); overflow-x: auto; scrollbar-width: none; margin: 0 var(--bleed); padding: 0 var(--gutter); }
 .cat-tints .swatches::-webkit-scrollbar { display: none; }
 .cat-tints .sw { flex: none; width: 44px; }
-.cat-tints .shades { margin-top: var(--sp-3); } /* les nuances de la teinte choisie, sous elle */
+.cat-tints .shades-row { display: flex; align-items: center; gap: var(--sp-4); margin-top: var(--sp-4); }
+.cat-tints .shades-l { flex: none; padding-left: var(--sp-3); font-size: var(--fs-meta); color: var(--ink-3); }
+.cat-tints .shades { flex: 1; display: flex; height: 36px; border-radius: var(--r-pill); overflow: hidden; }
+.cat-tints .shade { flex: 1; background: var(--c); position: relative; }
+.cat-tints .shade:first-child { border-radius: var(--r-pill) 0 0 var(--r-pill); }
+.cat-tints .shade:last-child { border-radius: 0 var(--r-pill) var(--r-pill) 0; }
+/* la case choisie : un liseré du fond, puis le contour, à l'intérieur de la case — sa couleur ne déborde jamais autour,
+   même aux deux bouts arrondis (2026-12-11, avec l'utilisateur) */
+.cat-tints .shade.on { background: var(--surface); } /* la case elle-même prend le fond : rien de sa couleur autour */
+.cat-tints .shade.on::after { content: ''; position: absolute; inset: 3px; border-radius: var(--r-xs); background: var(--c); box-shadow: 0 0 0 2px var(--ink); } /* hors échelle : liseré et contour */
+.cat-tints .shade.on:first-child::after { border-radius: var(--r-pill) var(--r-xs) var(--r-xs) var(--r-pill); }
+.cat-tints .shade.on:last-child::after { border-radius: var(--r-xs) var(--r-pill) var(--r-pill) var(--r-xs); }
 .cat-tints.inherit { opacity: .45; pointer-events: none; }
 /* l'aperçu d'une catégorie : sa pastille et son nom, comme elle se lira partout (2026-11-26) ; pas un titre, pas un champ */
 .cat-pvic { display: inline-grid; flex: none; }
@@ -1393,3 +1404,34 @@ button.rp-aside .rp-line { display: flex; }
 .e-fee-t.on .wk-box .ic { opacity: 1; }
 .e-fee-a { height: 38px; padding: 0 var(--sp-6); border-radius: var(--r-pill); background: var(--field); color: var(--ink); font-variant-numeric: tabular-nums; }
 .e-fee-c { color: var(--ink-3); font-size: var(--fs-meta); }
+
+/* Mes soldes, d'un portefeuille à l'autre (2026-12-11) : l'avancement, et passer celui-ci */
+.ck-prog { display: flex; align-items: center; gap: var(--sp-4); margin: var(--sp-1) 0 var(--sp-3); }
+.ck-bars { flex: 1; display: flex; gap: var(--sp-2); }
+.ck-bars i { flex: 1; height: 4px; border-radius: var(--r-pill); background: var(--rule); }
+.ck-bars i.on { background: var(--accent); }
+.ck-n { font-size: var(--fs-meta); color: var(--ink-3); }
+.ck-skip { display: block; margin: var(--sp-4) auto 0; font-size: var(--fs-2nd); color: var(--ink-3); }
+
+/* Mes soldes (2026-12-11) */
+.soldes .sd-big { font-size: var(--fs-title); }
+.soldes .sd-big.gain { color: var(--gain); }
+.soldes .sd-big.loss { color: var(--loss); }
+.soldes .sd-big.warn { color: var(--c3); }
+.soldes .b-res.loss { color: var(--loss); }
+.soldes .sd-why { margin: var(--sp-4) 0 0; font-size: var(--fs-2nd); line-height: 1.45; }
+.soldes .sd-go { margin-top: var(--sp-6); width: 100%; }
+.soldes .row .s .loss { color: var(--loss); }
+.soldes .row .s .gain { color: var(--gain); }
+
+/* le signe d'un portefeuille pas sûr, partout où il se montre (2026-12-11) ; la ligne qui mène à Mes soldes */
+.wflag { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-left: var(--sp-2); vertical-align: middle; flex: none; }
+.wflag.loss { background: var(--loss); }
+.wflag.warn { background: var(--c3); }
+.sd-line { display: flex; align-items: center; gap: var(--sp-3); width: 100%; margin-top: var(--sp-4); min-height: 44px; padding: 0 var(--sp-6); border-radius: var(--r-pill); font-size: var(--fs-2nd); text-align: left; }
+.sd-line .wflag { margin-left: 0; }
+.sd-line span { flex: 1; }
+.sd-line.loss { color: var(--loss); background: color-mix(in srgb, var(--loss) 12%, transparent); }
+.sd-line.warn { color: var(--c3); background: color-mix(in srgb, var(--c3) 12%, transparent); }
+.sd-line .ops-chk-s { display: block; margin-top: var(--sp-1); }
+.ops-bal .sd-line { margin-left: auto; margin-right: auto; }

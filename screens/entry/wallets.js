@@ -3,7 +3,7 @@ import { account, balances, openCheck } from '../../core/store.js';
 import { buzz, $ } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
 import { esc, money } from '../../core/format.js';
-import { pickAccount, accountPill } from '../pickers.js';
+import { pickAccount, accountPill, flagDot } from '../pickers.js';
 import { cur, planning } from './state.js';
 
 /** @typedef {import('./state.js').Entry} Entry */
@@ -18,7 +18,7 @@ export function paintFrom(E) {
   const one = (acc, lbl, attr) => lbl
     ? `<button type="button" class="e-wallet tw" ${attr} aria-label="${lbl} : ${acc ? esc(acc.name) : 'à choisir'}">${acc ? accountPill(acc, 'sm') : `<span class="pill acc sm">${icon('wallet')}</span>`}<b>${esc(acc?.name || 'Choisir')}</b></button>`
     : `<button type="button" class="e-wallet" ${attr}>${acc ? accountPill(acc, 'sm') : `<span class="pill acc sm">${icon('wallet')}</span>`}
-      <b>${esc(acc?.name || 'Choisir')}</b>${acc ? `<span class="bal${(bal[acc.id] || 0) < 0 ? ' loss' : ''}">${money(bal[acc.id] || 0, { cur: acc.currency })}</span>` : ''}${icon('caret-down')}</button>`;
+      <b>${esc(acc?.name || 'Choisir')}</b>${acc ? flagDot(acc.id) : ''}${acc ? `<span class="bal${(bal[acc.id] || 0) < 0 ? ' loss' : ''}">${money(bal[acc.id] || 0, { cur: acc.currency })}</span>` : ''}${icon('caret-down')}</button>`;
   // une vérification ouverte sur ce portefeuille (2026-12-10, avec l'utilisateur) : la saisie le rappelle, pour corriger au
   // bon endroit
   const o = openCheck();
@@ -26,9 +26,7 @@ export function paintFrom(E) {
   const line = gap === null ? '' : `<div class="e-vf-line${gap ? '' : ' ok'}">${gap ? `Vérification ${/^[aeiouyhéèêàâîôû]/i.test(a.name) ? 'd’' : 'de '}${esc(a.name)} en cours · ${gap < 0 ? `il manque ${money(-gap, { cur: a.currency })}` : `${money(gap, { cur: a.currency })} de plus que Bougette`}` : `${esc(a.name)} : ça tombe juste, valide-le dans le Journal`}</div>`;
   $('[data-from]', el).innerHTML = st.type === 'transfer'
     ? `${one(a, 'De', 'data-acc')}<button type="button" class="e-arrow" data-swap aria-label="Inverser De et À"${st.toAccountId ? '' : ' disabled'}>${icon('arrows-left-right')}</button>${one(account(st.toAccountId), 'À', 'data-to')}`
-    : `${one(a, '', 'data-acc')}${a && E.canCheck && !planning(E) ? '<button type="button" class="e-vf" data-acc-chk>Vérifier</button>' : ''}${line}`;
-  const vf = $('[data-acc-chk]', el);
-  if (vf) vf.onclick = () => E.check?.();
+    : `${one(a, '', 'data-acc')}${line}`;
   $('[data-acc]', el).onclick = () => chooseFrom(E);
   const to = $('[data-to]', el);
   if (to) to.onclick = () => chooseTo(E);

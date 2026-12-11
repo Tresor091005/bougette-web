@@ -16,7 +16,8 @@ import { money, esc, symbol, readAmount, currencyOf, today, parse, iso, yearDate
 import { icon } from '../core/icons.js';
 import { openSheet, seg, wireSeg, buzz, toast, confirmSheet, menuSheet, countUp, splitAmount, noticeHTML, fitText, afterSheets, keypad, exprHTML, exprCharsHTML, enableReorder, wireArrange, arrangeBtnHTML, isArranging, fabHTML, switchHTML, $, $$ } from '../core/ui.js';
 import { fold } from '../domain/suggest.js';
-import { accountPill, pickCurrency, pickDate, noWalletsHTML, ACCOUNT_ICON } from './pickers.js';
+import { accountPill, pickCurrency, pickDate, noWalletsHTML, ACCOUNT_ICON, flagDot, soldesLineHTML } from './pickers.js';
+import { soldesSay } from './soldes.js';
 import { opsHref } from './transactions.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML, fieldHTML, sheetHead, sheetActions } from './parts.js';
 import { amountSheet } from './amount-sheet.js';
@@ -115,7 +116,7 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
     pvn.classList.toggle('muted', !named);
     const shown = a ? balances()[a.id] || 0 : balance;
     const pvb = $('[data-pvbal]', el);
-    pvb.textContent = money(shown, { cur: f.currency });
+    pvb.innerHTML = `${esc(money(shown, { cur: f.currency }))}${a ? flagDot(a.id) : ''}`;
     pvb.classList.toggle('loss', shown < 0);
     sayEl.innerHTML = `<span class="muted">${em ? 'Hors de ton solde' : countedText()}</span>`;
     // un exemple en gris tant qu'il n'y a pas de nom, comme la fiche d'une catégorie
@@ -158,7 +159,8 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
   // le solde : à la création, la feuille montant (comme avant le 2026-11-26) ; en modification, la vérification (il ne se change jamais à la main)
   $('[data-bal]', el).onclick = async () => {
     buzz(6);
-    if (a) { await openCheckSheet(a); paint(); return; }
+    // son solde se vérifie dans Mes soldes (2026-12-11, avec l'utilisateur : un seul endroit où ça se règle)
+    if (a) { s.close(); afterSheets(() => { location.hash = '#/soldes'; }); return; }
     const res = await amountSheet({ title: 'Solde de départ', question: 'Combien as-tu dessus aujourd’hui ?', value: balance, cur: f.currency, zero: true,
       button: v => (v ? `Partir de ${money(v, { cur: f.currency })}` : 'Partir de zéro') });
     if (res && 'amount' in res) { balance = res.amount; paint(); }
@@ -281,21 +283,13 @@ export function checkedLabel(at) {
 // ranger (visible seulement en mode « Ranger »). data-q : texte cherché par la loupe (nom et type, sans accents).
 function walletRow(a, b) {
   // hors du total (D11) : listé quand même, marqué
-  // un portefeuille courant (2026-12-10, avec l'utilisateur) : où en est sa vérification, à la place de son type (son icône
-  // le dit déjà) — une vérification ouverte, son dernier compte juste (orange au-delà d'un mois), ou jamais vérifié
-  const o = openCheck();
-  const since = checkedOn(a.id);
-  const days = since ? Math.round((Date.parse(today()) - Date.parse(since)) / 864e5) : 0;
-  const state = a.savings || a.archived ? '' : o && o.wallet === a.id
-    ? (() => { const gap = o.counted - b; return gap ? `<span class="${gap < 0 ? 'loss' : 'w-warn'}">${gap < 0 ? `Il manque ${esc(money(-gap, { cur: a.currency }))}` : `${esc(money(gap, { cur: a.currency }))} de plus que Bougette`}</span>` : '<span class="gain">Ça tombe juste : à valider</span>'; })()
-    : since ? (days > 30 ? `<span class="w-warn">Pas vérifié depuis ${days} jours</span>` : `✓ Juste le ${esc(shortDay(since))}`) : 'Jamais vérifié';
-  const sub = [a.savings ? (a.emergency ? 'Fonds d’urgence' : 'Épargne') : '', a.savings || a.archived ? KIND_LABEL[a.kind] : '', a.excluded && !a.emergency ? 'hors du solde' : ''].filter(Boolean).map(esc);
-  if (state) sub.unshift(state);
+  // son type (2026-12-11 : où en est sa vérification vit dans Mes soldes)
+  const sub = [a.savings ? (a.emergency ? 'Fonds d’urgence' : 'Épargne') : '', KIND_LABEL[a.kind], a.excluded && !a.emergency ? 'hors du solde' : ''].filter(Boolean).map(esc);
   // « mobile money » trouve aussi la monnaie électronique (MTN, Moov…)
   const words = `${a.name} ${KIND_LABEL[a.kind]}${a.kind === 'emoney' ? ' Mobile Money' : ''}`;
   return `<div class="row wrow${a.archived ? ' dim' : ''}"${a.archived ? '' : ` data-rid="${a.id}"`} data-q="${esc(fold(words))}">
     <button type="button" class="w-id" data-menu="${a.id}" aria-label="${esc(a.name)} : actions">${accountPill(a, 'lg')}
-      <span class="main"><span class="t">${esc(a.name)}</span>${sub.length ? `<span class="s">${sub.join(' · ')}</span>` : ''}</span>
+      <span class="main"><span class="t">${esc(a.name)}${flagDot(a.id)}</span>${sub.length ? `<span class="s">${sub.join(' · ')}</span>` : ''}</span>
       <b class="w-bal${b < 0 ? ' loss' : ''}">${money(b, { cur: a.currency })}</b></button>
     ${a.archived ? '' : `<span class="handle" aria-label="Glisser pour ranger">${icon('dots-six-vertical')}</span>`}</div>`;
 }
@@ -316,7 +310,9 @@ export function checkSayHTML(a, actual) {
 // mais aider à le retrouver : voir ce qui s'est passé depuis le dernier compte juste (la vérification reste ouverte, le
 // Journal la suit), noter l'oubli, ou « Je ne sais pas » : l'écart en « Non suivi », après confirmation.
 // Résout 'ok', 'fixed', 'open' (on cherche) ou null (feuille fermée).
-export function openCheckSheet(a, { counted = null } = {}) {
+// step (Mes soldes, « Vérifier mes soldes ») : où on en est d'un portefeuille à l'autre (i sur n), le suivant ; « Passer
+// celui-ci » résout 'skip'.
+export function openCheckSheet(a, { counted = null, step = /** @type {{ i: number, n: number, next: string|null }|null} */ (null) } = {}) {
   return new Promise(resolve => {
     let out = null;
     // l'écart se compte toujours contre le vrai solde de l'app ; un solde déjà négatif (données anciennes) part de 0 au
@@ -327,11 +323,13 @@ export function openCheckSheet(a, { counted = null } = {}) {
     const s = openSheet(`<div class="check-sheet">
       <div class="e-head">${sheetHead({ title: esc(a.name), pill: accountPill(a) })}
         <button type="button" class="iconbtn soft close" data-close aria-label="Fermer">${icon('x')}</button></div>
+      ${step ? `<div class="ck-prog"><span class="ck-bars">${Array.from({ length: step.n }, (_, k) => `<i${k < step.i ? ' class="on"' : ''}></i>`).join('')}</span><span class="ck-n">${step.i} sur ${step.n}</span></div>` : ''}
       <div data-step>
         <p class="ck-q">Combien as-tu vraiment dessus ?</p>
         <div class="e-stage"><div class="e-expr" data-expr></div><div class="e-say" data-say></div></div>
         <div data-pad></div>
         <button type="button" class="btn primary" data-ok></button>
+        ${step ? `<button type="button" class="link ck-skip" data-skip>${step.next ? `Ensuite : ${esc(step.next)} · ` : ''}Passer celui-ci</button>` : ''}
       </div>
     </div>`, { label: `Vérifier ${a.name}`, onClose: () => resolve(out) });
     const exprEl = $('[data-expr]', s.el), say = $('[data-say]', s.el), ok = $('[data-ok]', s.el);
@@ -375,6 +373,8 @@ export function openCheckSheet(a, { counted = null } = {}) {
       paint(actual, pad.expr(), 'caret');
     });
     $('[data-close]', s.el).onclick = () => { buzz(6); s.close(); };
+    const skip = $('[data-skip]', s.el);
+    if (skip) skip.onclick = () => { buzz(6); out = 'skip'; s.close(); };
     const done = () => { const o = openCheck(); if (o && o.wallet === a.id) setOpenCheck(null); };
     ok.onclick = async () => {
       if (pad.hasOp()) pad.resolve();
@@ -463,6 +463,7 @@ export function render(app, ctx) {
       <div class="big${total < 0 ? ' neg' : ''}">${splitAmount(Math.abs(total), { key: 'acc-total', neg: total < 0 })}</div>
       ${everything !== total ? `<div class="sub" data-everything>sur ${esc(money(everything))} en tout</div>` : ''}
       ${otherCursHTML(others)}
+      ${soldesLineHTML(soldesSay)}
     </section>
     ${list.length ? `<div class="group w-list" data-list>${list.map(a => walletRow(a, bal[a.id] || 0)).join('')}</div>
       <p class="muted pick-none" data-none hidden>Aucun portefeuille ne correspond.</p>` : noWalletsHTML()}

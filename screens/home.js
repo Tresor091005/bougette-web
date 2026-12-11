@@ -3,7 +3,7 @@
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
 import { dayShort } from './due-page.js';
-import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries } from '../core/store.js';
+import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf, approx } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
@@ -13,7 +13,8 @@ import { axisFor } from '../domain/report.js';
 import { habitSay, habitLinesHTML } from './habit.js';
 import { unread } from '../core/inbox.js';
 import { openInboxSheet } from './backup.js';
-import { openEntry } from './entry.js';
+import { soldesSay } from './soldes.js';
+import { flagDot } from './pickers.js';
 import { openAccountSheet } from './accounts.js';
 import { currentSpace } from '../core/spaces.js';
 import { spaceAvatar } from '../core/avatar.js';
@@ -198,6 +199,7 @@ export function render(app, { go }) {
   // Aucun portefeuille (D10) : la tuile ouvre la fiche de création.
   const wallets = countedAccounts().filter(a => !a.archived);
   const anyWallet = accounts().some(a => !a.archived);
+  const sold = soldesState();
   const bal = balances();
   // le nom de l'espace ouvert, pour le premier aussi (2026-11-26, avec l'utilisateur : « Bougette » à la place de son nom,
   // ce n'était pas bien)
@@ -234,19 +236,21 @@ export function render(app, { go }) {
         <span class="pf-s pf-next">${next ? esc(`${dueName} · ${shortDate(next.date)}`) : (report.held ? `Rien d’ici le ${shortDate(report.until)}` : 'Rien d’ici la fin du mois')}</span></button>
 
       ${wallets.length ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>${wallets.length}</i></span>
-        ${wallets.slice(0, 4).map(a => `<span class="pf-wl"><span>${esc(a.name)}</span><span>${amt(bal[a.id] || 0)}</span></span>`).join('')}</button>`
+        ${wallets.slice(0, 4).map(a => `<span class="pf-wl"><span>${esc(a.name)}${flagDot(a.id)}</span><span>${amt(bal[a.id] || 0)}</span></span>`).join('')}</button>`
       : anyWallet ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>0</i></span>
         <span class="pf-wl"><span>Aucun dans ton solde</span><span>Voir</span></span></button>`
       : `<button type="button" class="pf-t w list" data-new-wallet><span class="pf-l">Portefeuilles<i>0</i></span>
         <span class="pf-wl"><span>Pas encore de portefeuille</span><span>Ajouter</span></span></button>`}
 
-      <button type="button" class="pf-t w stone" data-new><span class="pf-arr">${icon('arrow-up-right')}</span>
-        <span class="pf-row"><b class="pf-v md">Nouvelle<br>opération</b><span class="pf-d">6 touchers</span></span></button>
+      ${/* Mes soldes (2026-12-11, avec l'utilisateur) : à la place de « Nouvelle opération », qui doublait le + du bas ; juste
+        sous Portefeuilles, sa teinte dit l'état — sûrs, à vérifier (plus de 7 jours), un écart ouvert */ ''}
+      ${anyWallet ? `<button type="button" class="pf-t w stone soldes ${sold.state}" data-go="#/soldes"><span class="pf-arr">${icon('arrow-up-right')}</span>
+        <span class="pf-row"><b class="pf-v md">Mes<br>soldes</b><span class="pf-d pf-sd">${esc(soldesSay(sold))}</span></span></button>` : ''}
     </div>
   </div>`;
 
   $$('[data-go]', app).forEach(b => (b.onclick = () => { buzz(6); go(b.dataset.go); }));
-  $('[data-new]', app).onclick = () => { buzz(8); openEntry(); };
+
   $('[data-habit]', app).onclick = () => { buzz(6); openHabitSheet(habit, day(t), main, { start: shortDate(p.start), end: shortDate(p.end), today: 'aujourd’hui' }, t); };
   $('[data-inbox]', app).onclick = () => { buzz(6); openInboxSheet(); };
   // la tête de l'espace (D19, 2026-11-21) : un toucher ouvre la liste des espaces

@@ -15,6 +15,7 @@ import { money, esc, shortDate, iso, parse, dayLabel, today } from '../core/form
 import { openEntry } from './entry.js';
 import { voidOperation, restoreOperation, originOf, noteIsOrigin, originIcon } from './common.js';
 import { openDueSheet } from './due-page.js';
+import { flagDot } from './pickers.js';
 import { firstDateFrom, addDays } from '../domain/dues.js';
 
 const fmtTime = new Intl.DateTimeFormat('fr-FR', { hour: 'numeric', minute: '2-digit' });
@@ -100,8 +101,8 @@ export function openOperation(txId, go = h => { location.hash = h; }) {
   const acc = account(t.accountId), to = account(t.toAccountId);
   const facts = [
     t.type === 'transfer'
-      ? ['De → À', `${esc(acc?.name || accountName(t.accountId))} → ${esc(to?.name || accountName(t.toAccountId))}`]
-      : ['Portefeuille', esc(acc?.name || accountName(t.accountId))],
+      ? ['De → À', `${esc(acc?.name || accountName(t.accountId))}${flagDot(t.accountId)} → ${esc(to?.name || accountName(t.toAccountId))}${t.toAccountId ? flagDot(t.toAccountId) : ''}`]
+      : ['Portefeuille', `${esc(acc?.name || accountName(t.accountId))}${flagDot(t.accountId)}`],
     ['Date', longDate(t.date)],
     ['Statut', status],
   ];
