@@ -33,7 +33,7 @@ export function daysLeftIn(p, today) {
  * sans les prévues ni celles d'une échéance (déjà retirées de base : jamais deux fois), divisées par ces jours.
  * États : 'empty' (rien ne reste), 'unknown' (aucune dépense récente : pas de rythme), 'whole' (tient toute la période,
  * leftover : ce qui restera, arrondi au pas en dessous), 'short' (until : le dernier jour couvert ; cut : de combien
- * baisser par jour pour tenir jusqu'au bout, arrondi au pas au-dessus). ratio : part de la période restante couverte (0…1).
+ * baisser par jour pour tenir jusqu'au bout, arrondi au pas au-dessus, jamais plus que le rythme ; 0 avec events si même sans dépenser ça ne tient pas). ratio : part de la période restante couverte (0…1).
  * events (2026-12-11, avec l'utilisateur : « Faire durer jusqu'au 4 févr », un salaire attendu le 2 janv) : les opérations
  * programmées d'ici la fin, chacune à son jour (négatif : à payer ; positif : une rentrée attendue) ; base est alors
  * l'argent qu'on a, sans rien retirer d'avance, et on suit les jours un à un : l'argent tient tant qu'il en reste au matin.
@@ -56,13 +56,24 @@ export function runway({ base, moves, today, period, window = 14, step = 1, even
     let money = base + (on.get(today) || 0);
     if (money <= 0) return { ...out, state: 'empty' };
     if (!sum) return { ...out, state: 'unknown', ratio: 1 };
+    // cut (2026-12-11, avec l'utilisateur : « −1 300 F/j pour le 4 févr ») : le rythme le plus haut qui tient chaque matin
+    // jusqu'à la fin — l'argent de ce matin plus ce qui tombe d'ici le jour j, divisé par j, au plus bas ; s'il n'y en a pas
+    // (même sans rien dépenser, un paiement fait passer à zéro ou dessous), 0 : aucune baisse n'y suffit (2026-12-12, avec
+    // l'utilisateur : l'accueil dit alors « même sans dépenser »)
+    let afford = Infinity, got = money;
+    for (let j = 1, e = shiftDay(today, 1); e <= period.end; j++, e = shiftDay(e, 1)) {
+      got += on.get(e) || 0;
+      afford = Math.min(afford, got / j);
+    }
+    // jamais plus que tout le rythme (arrondi au pas, la baisse le dépasserait quand presque rien ne reste à dépenser)
+    const cut = afford > 0 ? Math.min(Math.ceil(rate), Math.max(step, (Math.floor((rate - afford) / step) + 1) * step)) : 0;
     let d = today;
     for (;;) {
       money -= rate;
       const next = shiftDay(d, 1);
       if (next > period.end) return { ...out, state: 'whole', until: period.end, ratio: 1, leftover: Math.max(0, Math.floor(money / step) * step) };
       money += on.get(next) || 0;
-      if (money <= 0) return { ...out, state: 'short', until: d, ratio: Math.min(1, (daysBetween(today, d) + 1) / daysLeft) };
+      if (money <= 0) return { ...out, state: 'short', until: d, ratio: Math.min(1, (daysBetween(today, d) + 1) / daysLeft), cut };
       d = next;
     }
   }
@@ -72,7 +83,7 @@ export function runway({ base, moves, today, period, window = 14, step = 1, even
   const until = shiftDay(today, Math.floor(covered));
   const ratio = Math.min(1, covered / daysLeft);
   if (until >= period.end) return { ...out, state: 'whole', until: period.end, ratio, leftover: Math.max(0, Math.floor((base - rate * daysLeft) / step) * step) };
-  return { ...out, state: 'short', until, ratio, cut: Math.max(step, Math.ceil((rate - base / daysLeft) / step) * step) };
+  return { ...out, state: 'short', until, ratio, cut: Math.min(Math.ceil(rate), Math.max(step, Math.ceil((rate - base / daysLeft) / step) * step)) };
 }
 
 /**
@@ -118,7 +129,7 @@ export function habitTone({ now, usual, values }) {
  * sans les prévues.
  * now, usual : dépensé ce mois-ci jusqu'à aujourd'hui, et d'habitude au même jour ; pct : l'écart en % (null sans
  * habitude ou d'habitude rien) ; months : combien de périodes font l'habitude ; curveNow (jusqu'à aujourd'hui) et
- * curveUsual (toute la période) : le cumul jour après jour, pour la courbe.
+ * curveUsual (toute la période) : le cumul jour après jour, pour les colonnes (accueil).
  * values, tone, but (2026-11-30, avec l'utilisateur) : la valeur de chaque période d'avant utilisée, à ce jour, la plus récente
  * d'abord, avec ses dates (de quoi dire d'où vient d'habitude) ; le ton et le « mais » qui en découlent (habitTone).
  * since (2026-11-27, avec l'utilisateur : les budgets) : la première dépense du journal entier, quand `moves` ne

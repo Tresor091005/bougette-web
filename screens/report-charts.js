@@ -11,23 +11,6 @@ import { percents, axisFor } from '../domain/report.js';
 const f1 = (/** @type {number} */ v) => v.toFixed(1);
 
 /**
- * Une courbe lissée par des points (Catmull-Rom vers Bézier, sans dépasser) : « M x,y C … », ou juste « M x,y » pour un
- * point. Aussi celle de la tuile Rythme de l'accueil.
- * @param {number[][]} p
- */
-export function smoothPath(p) {
-  if (p.length < 2) return p.length ? `M${f1(p[0][0])},${f1(p[0][1])}` : '';
-  let d = `M${f1(p[0][0])},${f1(p[0][1])}`;
-  for (let i = 0; i < p.length - 1; i++) {
-    const [x0, y0] = p[i - 1] || p[i], [x1, y1] = p[i], [x2, y2] = p[i + 1], [x3, y3] = p[i + 2] || p[i + 1];
-    const c1 = [x1 + (x2 - x0) / 6, Math.min(Math.max(y1 + (y2 - y0) / 6, Math.min(y1, y2)), Math.max(y1, y2))];
-    const c2 = [x2 - (x3 - x1) / 6, Math.min(Math.max(y2 - (y3 - y1) / 6, Math.min(y1, y2)), Math.max(y1, y2))];
-    d += ` C${f1(c1[0])},${f1(c1[1])} ${f1(c2[0])},${f1(c2[1])} ${f1(x2)},${f1(y2)}`;
-  }
-  return d;
-}
-
-/**
  * @typedef {{ id: string|null, amount: number, tint: string, name: string, cat: any }} Part
  * id : la catégorie principale (null : sans catégorie) ; tint : « c3 »… (la teinte de la catégorie) ; cat : la catégorie
  * (pour son icône), null si elle n'en a pas.

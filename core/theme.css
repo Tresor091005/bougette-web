@@ -32,7 +32,6 @@
   --accent: #4F63C9; --accent-text: #8EA0E6; --accent-soft: #232A45; --on-accent: #FFFFFF;
   --gain: #74B893; --loss: #E2806B;
   --brand: #2B3F86; --brand-ink: #F5F5F2; /* indigo et ivoire de marque (logo, icône) */
-  --stone: #D9DBE3; --on-stone: #121317; /* tuile claire et barres de l'accueil (D3) */
   --scrim: rgba(0, 0, 0, .55); --shadow: none;
   /* D9 : dock un ton au-dessus du papier (la teinte des feuilles), cerclé d'un filet */
   --dock: #1B1D23; --dock-ink: #FFFFFF; --dock-ring: #2A2D35;

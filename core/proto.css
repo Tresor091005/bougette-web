@@ -12,9 +12,8 @@ html[data-style="proto"] {
   --gain: #A9C49F; --loss: #D9876F;
   --brand: #506385; --brand-ink: #F1F0E1;
   --dock: #16161B; --dock-ink: #F1F0E1; --dock-ring: #26262D;
-  --stone: #BDBCB0; --on-stone: #101015;
   --tile-gap: var(--sp-3); /* coins carrés : les tuiles de l'accueil se serrent */ }
-html[data-radius="square"] *:not(.pill):not(.dot):not(.switch):not(.switch *):not(.round):not(.fab-add):not(.pf-arr):not(.goal-ring) { border-radius: var(--r-xs) !important; }
+html[data-radius="square"] *:not(.pill):not(.dot):not(.switch):not(.switch *):not(.round):not(.fab-add):not(.goal-ring) { border-radius: var(--r-xs) !important; }
 
 /* l'accueil en tuiles (D1, D3) : la structure, commune aux deux styles ; le Carnet des
    coins ronds, Proto ses coins carrés (data-radius) */
@@ -28,22 +27,12 @@ html[data-radius="square"] *:not(.pill):not(.dot):not(.switch):not(.switch *):no
 .pf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--tile-gap); }
 .pf-t { position: relative; display: flex; flex-direction: column; min-height: 104px; padding: var(--sp-6); border: 0; border-radius: var(--r-2xl); background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .pf-t.w { grid-column: 1 / 3; }
-.pf-t.tall { min-height: 132px; }
 .pf-t.blue { background: var(--accent); color: var(--on-accent); }
-.pf-t.stone { background: var(--stone); color: var(--on-stone); min-height: 84px; }
-/* Mes soldes (2026-12-11) : la teinte dit l'état ; le texte reste lisible (on-stone) */
-.pf-t.soldes.ok { background: color-mix(in srgb, var(--gain) 35%, var(--stone)); }
-.pf-t.soldes.warn { background: color-mix(in srgb, var(--c3) 55%, var(--stone)); }
-.pf-t.soldes.loss { background: color-mix(in srgb, var(--loss) 55%, var(--stone)); }
-.pf-t .pf-sd { text-align: right; line-height: 1.3; max-width: 55%; }
 .pf-l { display: flex; justify-content: space-between; gap: var(--sp-4); font-size: var(--fs-2nd); color: var(--ink-2); }
 .pf-t.blue .pf-l, .pf-t.list .pf-l { color: inherit; }
 html[data-style="proto"] .pf-l { color: inherit; }
 .pf-l i { font-style: normal; color: var(--ink-2); }
 .pf-t.blue .pf-l i { color: inherit; }
-.pf-l em { font-style: normal; }
-.pf-l em.on { color: var(--ink); font-weight: 600; }
-html[data-style="proto"] .pf-l em.on { font-weight: 400; }
 .pf-row { display: flex; align-items: flex-end; gap: var(--sp-4); margin-top: auto; }
 .pf-col { display: flex; flex-direction: column; }
 .pf-v { font-size: 40px; font-weight: 600; line-height: .95; letter-spacing: -.04em; white-space: nowrap; } /* hors échelle : chiffre */
@@ -54,27 +43,12 @@ html .pf-grid .pf-t .pf-v.md { font-family: var(--sans); font-weight: 500 !impor
 .pf-d { margin-left: auto; font-size: var(--fs-meta); color: var(--ink-2); white-space: nowrap; }
 .pf-d.pf-u { margin-left: calc(-1 * var(--sp-2)); } /* l'unité collée au chiffre, pas renvoyée au bord comme une note (2026-12-01, avec l'utilisateur) */
 .pf-t.blue .pf-d { color: inherit; opacity: .8; }
-.pf-t.stone .pf-d { color: inherit; opacity: .7; }
 .pf-s { font-size: var(--fs-meta); color: var(--ink-2); }
-/* html .pf-t : passe devant la règle Proto des petites étiquettes (:is() compte son sélecteur le plus lourd) */
-html .pf-t .pf-s.pf-next { font-family: var(--sans); font-size: var(--fs-meta); margin-top: var(--sp-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pf-bars { display: flex; align-items: flex-end; gap: var(--sp-3); height: 64px; margin: 0 0 var(--sp-2) auto; } /* posées sur la ligne du chiffre, pas sur le bord */
-.pf-bars i { width: 18px; border-radius: var(--r-sm); background: var(--stone); }
-.pf-bars i.on { background: var(--accent); }
-.pf-t.ring { align-items: center; justify-content: center; min-height: 140px; cursor: default; }
-.pf-t.ring svg { width: 112px; height: 112px; }
-.pf-t.ring .trk { fill: none; stroke: var(--line); stroke-width: 3; }
-.pf-t.ring .arc { fill: none; stroke: var(--accent); stroke-width: 3; }
-.pf-ring { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
-.pf-ring b { font-size: 24px; font-weight: 600; letter-spacing: -.03em; } /* hors échelle : chiffre */
-.pf-ring span { font-size: var(--fs-meta); color: var(--ink-2); }
 .pf-t.list { min-height: auto; gap: 0; }
 .pf-t.list .pf-l { margin-bottom: var(--sp-3); }
 .pf-wl { display: flex; justify-content: space-between; padding: var(--sp-3) 0; border-top: 1px solid var(--line); font-size: var(--fs-body); }
 .pf-wl:last-child { padding-bottom: 0; } /* le bas de la tuile comme son haut */
 .pf-wl span:last-child { font-weight: 500; font-variant-numeric: tabular-nums; }
-.pf-arr { position: absolute; top: 10px; right: 10px; width: 26px; height: 26px; border-radius: 50% !important; background: var(--on-stone); color: var(--stone); display: flex; align-items: center; justify-content: center; }
-.pf-arr .ic { width: 14px; height: 14px; }
 
 /* l'ouverture (D3, D5, 2026-11-21) : les tuiles se lèvent l'une après l'autre, 40 ms d'écart ; en pause sous le code */
 .pf-rise :is(.pf-top, .pf-t) { animation: rise .5s var(--spring) both; }
@@ -85,37 +59,50 @@ html.locked .pf-rise :is(.pf-top, .pf-t) { animation-play-state: paused; }
 
 /* Les chiffres, dans les deux styles (2026-11-24 : une seule police) : les grands montants en graisse 500, interlettrage
    peu serré, chiffres de même largeur (2026-11-23, avec l'utilisateur : la graisse 600 et l'interlettrage serré alourdissaient) */
-:is(.big, .amt, .mrow .v, .hero .big, .pf-v, .pf-ring b, .pf-wl span:last-child) { font-family: var(--sans); }
+:is(.big, .amt, .mrow .v, .hero .big, .pf-v, .pf-wl span:last-child) { font-family: var(--sans); }
 :is(.big, .hero .big, .pf-v:not(.md)) { font-weight: 500; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-/* Le rythme face à d'habitude (2026-11-23, avec l'utilisateur ; remplace l'anneau « F / jour ») : l'écart, une petite
-   courbe (ce mois-ci par-dessus d'habitude), et ce qu'il dit ; le détail au toucher */
-.pf-t.habit { min-height: 140px; }
-.pf-t.habit .pf-v.warn { color: var(--c3); } /* plus que d'habitude : l'orange des avertissements */
-.pf-t.habit .pf-v.gain { color: var(--gain); }
-/* l'écart en francs, plus petit qu'un chiffre de tuile et calé à droite (2026-11-29, avec l'utilisateur : imposant) */
-.pf-t.habit .pf-v.xs { align-self: flex-end; font-size: 22px; } /* hors échelle : chiffre */
-.pf-curve { width: 100%; height: auto; display: block; margin: auto 0 var(--sp-2); padding-top: var(--sp-3); overflow: visible; }
-.hb-curve { width: 100%; height: auto; display: block; overflow: visible; }
-:is(.pf-curve, .hb-curve) path:not(.area) { fill: none; stroke-linejoin: round; stroke-linecap: round; }
-:is(.pf-curve, .hb-curve) .now { stroke: var(--accent-text); stroke-width: 2; }
-:is(.pf-curve, .hb-curve) .usual { stroke: var(--ink-3); stroke-width: 1.25; stroke-dasharray: 2 3; }
-:is(.pf-curve, .hb-curve) .area { stroke: none; }
-:is(.pf-curve, .hb-curve) .base { stroke: var(--rule); stroke-width: 1; }
-:is(.pf-curve, .hb-curve) .grid { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 1 3; }
-:is(.pf-curve, .hb-curve) .ax { font-size: var(--fs-meta); fill: var(--ink-3); }
-:is(.pf-curve, .hb-curve) .tick { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 3; }
-:is(.pf-curve, .hb-curve) .dot { fill: var(--accent-text); stroke: var(--card); stroke-width: 2; }
-/* le repère qu'on fait glisser sur la courbe du rythme (2026-12-10, avec l'utilisateur) */
-.hb-curve { touch-action: none; cursor: crosshair; }
-.hb-curve .sline { stroke: var(--ink-2); stroke-width: 1; }
-.hb-curve .sdot.now { fill: var(--accent-text); stroke: var(--card); stroke-width: 2; }
-.hb-curve .sdot.usual { fill: var(--ink-2); stroke: var(--card); stroke-width: 2; }
-/* la phrase du rythme, comme la prochaine échéance d'« À payer » : en écriture normale, Geist, même en Proto */
+/* Ton argent tient (2026-12-11, avec l'utilisateur) : la date entière, une seule ligne dessous */
+.pf-hold { margin-top: auto; gap: var(--sp-2); }
+.pf-hold .pf-s { color: inherit; opacity: .85; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Dépenses et Rythme en une tuile (2026-12-11, avec l'utilisateur) : le total, une colonne par jour (home.js, dayCols) —
+   d'habitude large et sombre derrière, ce mois-ci fin devant, orange au-dessus de d'habitude */
+.pf-t.spend .pf-row { align-items: flex-end; }
+.pf-cols { flex: 0 1 148px; min-width: 64px; height: auto; margin-left: auto; overflow: visible; } /* rétrécit avec un long total : la hauteur suit */
+.pf-cols .u { fill: color-mix(in srgb, var(--ink) 16%, transparent); }
+.pf-cols .n { fill: var(--accent-text); }
+.pf-cols .n.over { fill: var(--c3); }
+.pf-cols .n.today { fill: var(--ink); }
+/* À payer en montant (2026-12-11, avec l'utilisateur) : le prochain paiement à droite */
+.pf-t.pay { min-height: auto; }
+.pf-t.pay .pf-l { margin-bottom: var(--sp-5); }
+.pf-v small { font-size: var(--fs-meta); color: var(--ink-2); font-weight: 400; }
+.pf-t.pay .pf-next { text-align: right; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; max-width: 60%; }
+.pf-t.pay .pf-next b { color: var(--ink); font-weight: 500; }
+/* Portefeuilles et, en bas, Mes soldes (2026-12-11, avec l'utilisateur) : deux boutons dans la même tuile */
+div.pf-t.list { cursor: default; }
+.pf-wbody { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.pf-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); width: 100%; min-height: 44px; margin-top: var(--sp-3); padding: var(--sp-2) 0 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink-2); font: inherit; font-size: var(--fs-meta); text-align: left; cursor: pointer; } /* hors échelle : l'appui de 44 px */
+.pf-foot.warn { color: var(--c3); }
+.pf-foot.loss { color: var(--loss); }
+.pf-dot { display: inline-block; width: 7px; height: 7px; margin-right: var(--sp-3); border-radius: 50%; background: var(--gain); vertical-align: 1px; } /* hors échelle : un point */
+.pf-foot.warn .pf-dot { background: var(--c3); }
+.pf-foot.loss .pf-dot { background: var(--loss); }
+.hb-cols { width: 100%; height: auto; display: block; overflow: visible; touch-action: none; cursor: crosshair; }
+.hb-cols .u { fill: color-mix(in srgb, var(--ink) 16%, transparent); }
+.hb-cols .n { fill: var(--accent-text); }
+.hb-cols .n.over { fill: var(--c3); }
+.hb-cols .n.today { fill: var(--ink); }
+.hb-cols .base { stroke: var(--rule); stroke-width: 1; }
+.hb-cols .grid { stroke: var(--rule); stroke-width: 1; stroke-dasharray: 1 3; }
+.hb-cols .ax { font-size: var(--fs-meta); fill: var(--ink-3); }
+/* la colonne qu'on choisit du doigt (2026-12-10, avec l'utilisateur) */
+.hb-cols .sband { fill: color-mix(in srgb, var(--accent-text) 18%, transparent); }
+/* la phrase de d'habitude, sous les colonnes : en écriture normale, même en Proto */
 html .pf-t .pf-s.pf-say { font-family: var(--sans); font-size: var(--fs-meta); margin-top: var(--sp-4); }
 .hb-axis { display: flex; justify-content: space-between; color: var(--ink-3); font-size: var(--fs-meta); margin: var(--sp-2) 0 var(--sp-6); position: relative; }
 .hb-axis .today { position: absolute; top: 0; transform: translateX(-50%); color: var(--ink-2); }
 .hb-nums { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-6); margin: var(--sp-4) 0 var(--sp-6); }
 .hb-nums b { display: block; font-size: var(--fs-section); font-weight: 600; margin-top: var(--sp-2); }
 .hb-l { display: flex; align-items: center; gap: var(--sp-3); color: var(--ink-2); font-size: var(--fs-2nd); }
-.hb-k { width: 14px; height: 0; border-top: 2px solid var(--accent-text); flex: none; }
-.hb-k.usual { border-top: 2px dashed var(--ink-3); }
+.hb-k { width: 6px; height: 12px; border-radius: 1px; background: var(--accent-text); flex: none; } /* hors échelle : une colonne de la légende */
+.hb-k.usual { width: 10px; background: color-mix(in srgb, var(--ink) 16%, transparent); }

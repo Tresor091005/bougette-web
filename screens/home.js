@@ -4,10 +4,10 @@
 // Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
 import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
-import { period, today, money, moneyShort, esc, parse, shortDate, stepOf, approx } from '../core/format.js';
+import { period, today, money, moneyShort, esc, parse, shortDate, stepOf } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
-import { runway, daysBetween, habitPace } from '../domain/pace.js';
+import { runway, daysBetween, habitPace, PACE_SAME } from '../domain/pace.js';
 import { axisFor } from '../domain/report.js';
 import { habitSay, habitLinesHTML } from './habit.js';
 import { unread } from '../core/inbox.js';
@@ -18,7 +18,6 @@ import { openAccountSheet } from './accounts.js';
 import { currentSpace } from '../core/spaces.js';
 import { spaceAvatar } from '../core/avatar.js';
 import { openSpacesSheet } from './spaces.js';
-import { smoothPath } from './report-charts.js';
 
 // L'ouverture (2026-11-21, avec l'utilisateur) : au premier rendu de l'accueil, ses tuiles se lèvent l'une après l'autre,
 // comme l'écran Bienvenue ; une fois par ouverture de l'app, jamais avec « réduire les animations ». Verrouillée, l'app
@@ -32,56 +31,78 @@ const fmtHead = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numer
 const amt = v => esc(money(v)).replace(/\s*(F|FCFA)$/, '');
 
 /**
- * La courbe du rythme (revue le 2026-11-23, avec l'utilisateur) : d'habitude en trait fin pointillé sur toute la période,
- * ce mois-ci en trait plein avec une aire légère dessous, un point sur aujourd'hui ; lissée (courbe de Bézier entre les
- * jours). big : la feuille du détail, avec la date de début, aujourd'hui et la fin dessous. Des repères en hauteur
- * (2026-11-29, avec l'utilisateur : sans eux, la courbe ne disait pas combien) : en grand, une ligne et son montant à
- * chaque pas de l'axe ; sur la tuile, rien (trop petite pour qu'un montant y dise quelque chose).
- * @param {ReturnType<typeof habitPace>} h @param {string} cls @param {{ big?: boolean, start?: string, end?: string, today?: string }} [o]
+ * Le détail du rythme en colonnes (2026-12-12, avec l'utilisateur : comme la tuile, dayCols, plutôt qu'une courbe et ses
+ * pointillés) : une colonne par jour de la période, le cumul ; d'habitude large et sombre derrière, ce mois-ci fin devant
+ * (orange au-dessus de d'habitude, PACE_SAME ; de la couleur du texte aujourd'hui). Des repères en hauteur (2026-11-29 :
+ * sans eux, le dessin ne disait pas combien), une ligne et son montant à chaque pas de l'axe ; la date de début,
+ * aujourd'hui et la fin dessous.
+ * @param {ReturnType<typeof habitPace>} h @param {{ start: string, end: string, today: string }} dates
  */
-function habitCurve(h, cls, { big = false, start = '', end = '', today: now = '' } = {}) {
+function habitChart(h, { start, end, today: now }) {
   if (!h.months && !h.now) return '';
-  const W = big ? 320 : 140, H = big ? 120 : 58, pad = 4, L = big ? 40 : pad;
-  const n = Math.max(2, h.curveUsual.length);
-  const { step, hi } = axisFor(Math.max(1, ...h.curveUsual, ...h.curveNow), 0);
-  const max = hi;
-  const x = (/** @type {number} */ i) => L + (i / (n - 1)) * (W - L - pad);
-  const y = (/** @type {number} */ v) => H - pad - (v / max) * (H - 2 * pad);
+  const W = 320, H = 120, pad = 4, L = 40;
+  const n = Math.max(1, h.curveUsual.length), slot = (W - L - pad) / n, gap = n > 29 ? 1.4 : 2, cw = slot - gap;
+  const { step, hi } = axisFor(Math.max(1, ...(h.months ? h.curveUsual : []), ...h.curveNow), 0);
+  const x = (/** @type {number} */ i) => L + i * slot + gap / 2;
+  const y = (/** @type {number} */ v) => H - pad - (v / hi) * (H - 2 * pad);
+  const f = (/** @type {number} */ v) => v.toFixed(1);
   const short = (/** @type {number} */ v) => esc(moneyShort(v).replace(/\s*(F|FCFA)$/, ''));
-  let grid = '';
-  if (big) for (let v = step; v <= hi; v += step) grid += `<line class="grid" x1="${L}" x2="${W - pad}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="ax" x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${short(v)}</text>`;
-  /** une courbe lissée par les points (report-charts.js) @param {number[]} c */
-  const path = c => smoothPath(c.map((v, i) => [x(i), y(v)]));
+  let s = '';
+  for (let v = step; v <= hi; v += step) s += `<line class="grid" x1="${L}" x2="${W - pad}" y1="${f(y(v))}" y2="${f(y(v))}"/><text class="ax" x="${L - 6}" y="${f(y(v) + 4)}" text-anchor="end">${short(v)}</text>`;
   const last = h.curveNow.length - 1;
-  const nowLine = path(h.curveNow);
-  const area = h.curveNow.length > 1 ? `${nowLine} L${x(last).toFixed(1)},${(H - pad).toFixed(1)} L${x(0).toFixed(1)},${(H - pad).toFixed(1)} Z` : '';
-  const gid = `hg-${cls}`;
+  for (let i = 0; i < n; i++) {
+    const yu = h.months ? Math.min(H - pad - 2, y(h.curveUsual[i] || 0)) : H - pad - 2;
+    s += `<rect class="u" x="${f(x(i))}" y="${f(yu)}" width="${f(cw)}" height="${f(H - pad - yu)}" rx="1.5"/>`;
+    if (i > last || !(h.curveNow[i] > 0)) continue;
+    const cls = i === last ? 'today' : h.months && h.curveNow[i] > h.curveUsual[i] * (1 + PACE_SAME) ? 'over' : '';
+    const w = h.months ? cw * 0.6 : cw, yn = y(h.curveNow[i]);
+    s += `<rect class="n ${cls}" x="${f(x(i) + (cw - w) / 2)}" y="${f(yn)}" width="${f(w)}" height="${f(H - pad - yn)}" rx="1"/>`;
+  }
   // en grand, de quoi suivre le doigt (2026-12-10, avec l'utilisateur : lire les deux montants à n'importe quel jour)
-  const scrub = big ? `<g class="scrub" visibility="hidden"><line class="sline" y1="${pad}" y2="${H - pad}"/><circle class="sdot usual" r="3.5"/><circle class="sdot now" r="4"/></g>` : '';
-  return `<svg class="${cls}" viewBox="0 0 ${W} ${H}" aria-hidden="true"${big ? ` data-w="${W}" data-h="${H}" data-l="${L}" data-pad="${pad}" data-n="${n}" data-max="${max}"` : ''}>
-    <defs><linearGradient id="${gid}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="var(--accent-text)" stop-opacity=".38"/><stop offset="1" stop-color="var(--accent-text)" stop-opacity="0"/></linearGradient></defs>
-    ${grid}
-    <line class="base" x1="${L}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}"/>${big ? `<text class="ax" x="${L - 6}" y="${H - pad + 4}" text-anchor="end">0</text>` : ''}
-    ${big ? `<line class="tick" x1="${x(last).toFixed(1)}" x2="${x(last).toFixed(1)}" y1="${pad}" y2="${H - pad}"/>` : ''}
-    ${h.months ? `<path class="usual" d="${path(h.curveUsual)}"/>` : ''}
-    ${area ? `<path class="area" d="${area}" fill="url(#${gid})"/>` : ''}
-    <path class="now" d="${nowLine}"/>
-    <circle class="dot" cx="${x(last).toFixed(1)}" cy="${y(h.curveNow[last] || 0).toFixed(1)}" r="${big ? 4 : 3}"/>
-    ${scrub}
-  </svg>${big ? (() => {
-    // « aujourd'hui » sous le point du jour (caché trop près d'un bord, où la date du début ou de la fin le dit)
-    const at = (x(last) / W) * 100;
-    return `<div class="hb-axis"><span>${esc(start)}</span>${at > 18 && at < 82 ? `<span class="today" style="left:${at.toFixed(1)}%">${esc(now)}</span>` : ''}<span>${esc(end)}</span></div>`;
-  })() : ''}`;
+  const scrub = `<g class="scrub" visibility="hidden"><rect class="sband" y="${pad}" width="${f(slot)}" height="${H - 2 * pad}" rx="2"/></g>`;
+  // « aujourd'hui » sous la colonne du jour (cachée trop près d'un bord, où la date du début ou de la fin le dit)
+  const at = ((x(last) + cw / 2) / W) * 100;
+  return `<svg class="hb-cols" viewBox="0 0 ${W} ${H}" aria-hidden="true" data-w="${W}" data-l="${L}" data-pad="${pad}" data-n="${n}">
+    ${scrub}${s}
+    <line class="base" x1="${L}" x2="${W - pad}" y1="${H - pad}" y2="${H - pad}"/><text class="ax" x="${L - 6}" y="${H - pad + 4}" text-anchor="end">0</text>
+  </svg><div class="hb-axis"><span>${esc(start)}</span>${at > 18 && at < 82 ? `<span class="today" style="left:${at.toFixed(1)}%">${esc(now)}</span>` : ''}<span>${esc(end)}</span></div>`;
 }
 
-/** Le détail du rythme : les deux chiffres, la courbe en grand, d'où vient « d'habitude ». @param {ReturnType<typeof habitPace>} h @param {string} day @param {string} cur @param {{ start: string, end: string, today: string }} dates @param {string} dayIso le jour comparé (AAAA-MM-JJ ; d'où vient d'habitude : les mêmes lignes que le ⓘ, habit.js, 2026-11-30, avec l'utilisateur) */
+/**
+ * Les dépenses jour par jour, sur la tuile (2026-12-11, avec l'utilisateur : les pointillés de d'habitude n'étaient pas
+ * beaux, les barres par semaine plaisaient) : une colonne par jour de la période, le cumul. Derrière, large et sombre,
+ * d'habitude à cette date ; devant, fine, ce mois-ci — bleue, orange au-dessus de d'habitude (plus de 10 %, PACE_SAME),
+ * de la couleur du texte aujourd'hui. Sans habitude, les colonnes seules, pleine largeur ; les jours à venir, un trait.
+ * @param {ReturnType<typeof habitPace>} h
+ */
+function dayCols(h) {
+  const W = 148, H = 62, n = Math.max(1, h.curveUsual.length);
+  const gap = n > 29 ? 1.2 : 1.6, cw = (W - gap * (n - 1)) / n;
+  const max = Math.max(1, ...(h.months ? h.curveUsual : []), ...h.curveNow);
+  const last = h.curveNow.length - 1;
+  const f = (/** @type {number} */ v) => v.toFixed(2);
+  let s = '';
+  for (let i = 0; i < n; i++) {
+    const x = i * (cw + gap);
+    const hu = h.months ? Math.max(2, (h.curveUsual[i] / max) * H) : 2;
+    s += `<rect class="u" x="${f(x)}" y="${f(H - hu)}" width="${f(cw)}" height="${f(hu)}" rx="1.2"/>`;
+    if (i > last) continue;
+    const hn = ((h.curveNow[i] || 0) / max) * H;
+    if (hn <= 0) continue;
+    const cls = i === last ? 'today' : h.months && h.curveNow[i] > h.curveUsual[i] * (1 + PACE_SAME) ? 'over' : '';
+    const w = h.months ? cw * 0.6 : cw, ox = h.months ? cw * 0.2 : 0;
+    s += `<rect class="n ${cls}" x="${f(x + ox)}" y="${f(H - hn)}" width="${f(w)}" height="${f(hn)}" rx="1"/>`;
+  }
+  return `<svg class="pf-cols" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" aria-hidden="true">${s}</svg>`;
+}
+
+/** Le détail du rythme : les deux chiffres, les colonnes en grand, d'où vient « d'habitude ». @param {ReturnType<typeof habitPace>} h @param {string} day @param {string} cur @param {{ start: string, end: string, today: string }} dates @param {string} dayIso le jour comparé (AAAA-MM-JJ ; d'où vient d'habitude : les mêmes lignes que le ⓘ, habit.js, 2026-11-30, avec l'utilisateur) */
 function openHabitSheet(h, day, cur, dates, dayIso) {
   const s = openSheet(`<div class="acc-sheet hb-sheet">
     <h2 class="sheet-title">Ce mois-ci face à d’habitude</h2>
     <div class="hb-nums"><div><span class="hb-l"><i class="hb-k now"></i>Ce mois-ci, <span data-hd>au ${esc(day)}</span></span><b data-hnow>${esc(money(h.now, { cur }))}</b></div>
       <div><span class="hb-l"><i class="hb-k usual"></i>D’habitude, <span data-hd>au ${esc(day)}</span></span><b data-husual>${h.months ? esc(money(h.usual, { cur })) : '—'}</b></div></div>
-    ${habitCurve(h, 'hb-curve', { big: true, ...dates })}
+    ${habitChart(h, dates)}
     <div class="hb-from">${habitLinesHTML(h, dayIso, cur)}</div>
     <p class="hb-line hb-note">Les dépenses des portefeuilles comptés dans ton solde, ${DUE.theMany} comprises, sans les opérations à venir.</p>
   </div>`, { label: 'Rythme' });
@@ -89,36 +110,28 @@ function openHabitSheet(h, day, cur, dates, dayIso) {
 }
 
 /**
- * Glisser le doigt sur la courbe (2026-12-10, avec l'utilisateur : « je n'ai que l'info de ma date ») : un trait suit le
- * doigt, et les deux chiffres du haut disent ce jour-là — ce mois-ci (jusqu'à aujourd'hui, « — » après) et d'habitude.
- * Lâcher garde le jour choisi ; toucher en dehors de la courbe ne change rien.
+ * Glisser le doigt sur les colonnes (2026-12-10, avec l'utilisateur : « je n'ai que l'info de ma date ») : la colonne du
+ * jour sous le doigt s'éclaire, et les deux chiffres du haut disent ce jour-là — ce mois-ci (jusqu'à aujourd'hui, « — »
+ * après) et d'habitude. Lâcher garde le jour choisi ; toucher en dehors du dessin ne change rien.
  * @param {HTMLElement} root @param {ReturnType<typeof habitPace>} h @param {string} cur @param {string} dayIso aujourd'hui
  */
 function wireScrub(root, h, cur, dayIso) {
-  const svg = /** @type {SVGSVGElement|null} */ (root.querySelector('svg.hb-curve'));
+  const svg = /** @type {SVGSVGElement|null} */ (root.querySelector('svg.hb-cols'));
   if (!svg || !svg.dataset.n) return;
-  const W = Number(svg.dataset.w), H = Number(svg.dataset.h), L = Number(svg.dataset.l), pad = Number(svg.dataset.pad);
-  const n = Number(svg.dataset.n), max = Number(svg.dataset.max);
-  const x = (/** @type {number} */ i) => L + (i / (n - 1)) * (W - L - pad);
-  const y = (/** @type {number} */ v) => H - pad - (v / max) * (H - 2 * pad);
+  const W = Number(svg.dataset.w), L = Number(svg.dataset.l), pad = Number(svg.dataset.pad), n = Number(svg.dataset.n);
+  const slot = (W - L - pad) / n;
   const last = h.curveNow.length - 1;
   const g = /** @type {SVGGElement} */ (svg.querySelector('.scrub'));
-  const line = /** @type {SVGLineElement} */ (g.querySelector('.sline'));
-  const dNow = /** @type {SVGCircleElement} */ (g.querySelector('.sdot.now')), dUsual = /** @type {SVGCircleElement} */ (g.querySelector('.sdot.usual'));
+  const band = /** @type {SVGRectElement} */ (g.querySelector('.sband'));
   const start = new Date(Date.parse(dayIso + 'T00:00:00Z') - last * 864e5);
   const labelOf = (/** @type {number} */ i) => { const d = new Date(start.getTime() + i * 864e5); return String(d.getUTCDate()); };
   let shown = -1;
   const show = (/** @type {number} */ i) => {
     if (i === shown) return;
     shown = i;
-    const cx = x(i).toFixed(1);
     g.setAttribute('visibility', 'visible');
-    line.setAttribute('x1', cx); line.setAttribute('x2', cx);
+    band.setAttribute('x', (L + i * slot).toFixed(1));
     const nowV = i <= last ? h.curveNow[i] || 0 : null, usualV = h.months ? h.curveUsual[i] || 0 : null;
-    dNow.setAttribute('visibility', nowV === null ? 'hidden' : 'visible');
-    if (nowV !== null) { dNow.setAttribute('cx', cx); dNow.setAttribute('cy', y(nowV).toFixed(1)); }
-    dUsual.setAttribute('visibility', usualV === null ? 'hidden' : 'visible');
-    if (usualV !== null) { dUsual.setAttribute('cx', cx); dUsual.setAttribute('cy', y(usualV).toFixed(1)); }
     root.querySelectorAll('[data-hd]').forEach(e => { e.textContent = `au ${labelOf(i)}`; });
     const a = root.querySelector('[data-hnow]'), b = root.querySelector('[data-husual]');
     if (a) a.textContent = nowV === null ? '—' : money(nowV, { cur });
@@ -128,7 +141,7 @@ function wireScrub(root, h, cur, dayIso) {
   const at = (/** @type {PointerEvent} */ e) => {
     const r = svg.getBoundingClientRect();
     const vx = ((e.clientX - r.left) / r.width) * W;
-    show(Math.max(0, Math.min(n - 1, Math.round(((vx - L) / (W - L - pad)) * (n - 1)))));
+    show(Math.max(0, Math.min(n - 1, Math.floor((vx - L) / slot))));
   };
   let down = false;
   svg.addEventListener('pointerdown', e => { down = true; try { svg.setPointerCapture(e.pointerId); } catch { /* sans capture, le glissé reste suivi */ } at(e); });
@@ -162,40 +175,25 @@ export function render(app, { go }) {
     : runway({ base: report.total - report.inMonth.toPay, moves, today: t, period: span, step: stepOf(main) });
   const day = (/** @type {string} */ d) => String(Number(d.slice(8)));
   const end = shortDate(span.end);
-  // un autre mois que la fin, le jour seul ne suffit plus : « 28 janv / 4 févr »
-  const upTo = (/** @type {string} */ d) => (d.slice(0, 7) !== span.end.slice(0, 7) ? `${shortDate(d).replace(/^\d+\s*/, '')} / ${end}` : `/ ${end}`);
 
-  // tuile bleue : jusqu'où tient l'argent
-  const hold = run.state === 'whole' ? { v: day(span.end), d: upTo(span.end) }
-    : run.state === 'short' ? { v: day(run.until), d: upTo(run.until) }
-      : run.state === 'empty' ? { v: '0', d: 'rien de libre' }
+  // tuile bleue : jusqu'où tient l'argent ; la date entière en gros, une seule ligne dessous (2026-12-11, avec
+  // l'utilisateur : « 27 » puis « déc / 4 févr » se lisait mal) — ce qui restera, ou de combien baisser par jour ; si
+  // aucune baisse n'y suffit (un paiement avant la rentrée : cut 0, pace.js), qu'on n'y arrivera pas même sans dépenser
+  const hold = run.state === 'whole' ? { v: end, d: run.leftover > 0 ? `il restera ${amt(run.leftover)} F` : 'tout juste' }
+    : run.state === 'short' ? { v: shortDate(run.until), d: run.cut ? `−${amt(run.cut)} F/j pour le ${end}` : `même à 0 F/j, pas le ${end}` }
+      : run.state === 'empty' ? { v: '0', d: 'plus rien de libre' }
         : { v: '—', d: 'note tes dépenses' };
 
-  // dépenses du mois, par semaine de la période (la semaine en cours en bleu)
-  const weeks = Math.ceil(p.days / 7);
-  const perWeek = Array(weeks).fill(0);
+  // dépenses du mois (sans les prévues)
   let spent = 0;
-  for (const m of moves) {
-    if (m.type !== 'expense' || m.planned || m.date < p.start || m.date > p.end) continue;
-    perWeek[Math.min(weeks - 1, Math.floor(daysBetween(p.start, m.date) / 7))] += m.amount;
-    spent += m.amount;
-  }
-  const nowWeek = Math.max(0, Math.min(weeks - 1, Math.floor(daysBetween(p.start, t) / 7)));
-  const maxW = Math.max(1, ...perWeek);
+  for (const m of moves) if (m.type === 'expense' && !m.planned && m.date >= p.start && m.date <= p.end) spent += m.amount;
 
-  // anneau : le rythme par jour ; plein quand l'argent tient tout le mois
-  // le rythme face à d'habitude (2026-11-23, avec l'utilisateur : l'anneau « F / jour » se lisait comme ce qu'on a le droit
-  // de dépenser) : dépensé depuis le début de la période, face à d'habitude au même jour (la médiane des 3 d'avant, typical)
+  // le rythme face à d'habitude (2026-11-23, avec l'utilisateur) : dépensé depuis le début de la période, face à d'habitude
+  // au même jour (la médiane des 3 d'avant, typical) ; la phrase est celle de partout (habit.js, 2026-11-30), sans ⓘ :
+  // toucher la tuile ouvre déjà sa fiche
   const habit = habitPace({ moves, today: t, current: p, previous: [1, 2, 3].map(k => period(t, st.monthStart, -k)), skip: reservedEntries() });
-  // l'écart en francs (2026-11-29, avec l'utilisateur : en début de mois un % s'affole — +200 % pour 2 000 F), arrondi ;
-  // comme d'habitude à 10 % près (PACE_SAME, habitTone), comme ailleurs ; la phrase est celle de partout (habit.js, 2026-11-30,
-  // avec l'utilisateur), sans ⓘ : toucher la tuile ouvre déjà sa fiche
-  const gap = approx(habit.now - habit.usual, main);
-  const same = habit.pct != null && habit.tone === 'same';
-  const habitV = habit.pct == null ? '—' : same ? '=' : `${gap > 0 ? '+' : '−'}${amt(Math.abs(gap))}`;
   const habitS = habit.pct == null ? esc(habit.months ? 'Rien d’habitude à cette date' : 'Pas encore d’habitude')
     : habitSay(habit, { cur: main, day: t, info: false, bare: true });
-  const habitCls = habit.pct == null || same ? '' : gap > 0 ? (habit.tone === 'strong' ? ' loss' : ' warn') : (habit.tone === 'strong' ? ' gain' : '');
 
   // échéances à payer d'ici la fin du mois, ou la date choisie (« Faire durer jusqu'au … », 2026-12-11, avec l'utilisateur)
   const dues = report.dues;
@@ -223,40 +221,39 @@ export function render(app, { go }) {
     </div>
     <div class="pf-grid">
       <button type="button" class="pf-t blue" data-go="#/mois"><span class="pf-l">Ton argent tient<i>:</i></span>
-        <span class="pf-row"><b class="pf-v">${hold.v}</b><span class="pf-d">${hold.d}</span></span></button>
+        <span class="pf-col pf-hold"><b class="pf-v sm">${esc(hold.v)}</b><span class="pf-s">${hold.d}</span></span></button>
       <button type="button" class="pf-t" data-go="#/mois"><span class="pf-l">Disponible<i>:</i></span>
         <span class="pf-row"><span class="pf-col"><b class="pf-v ${amt(report.available).length > 7 ? 'md' : 'sm'}${availCls}">${amt(report.available)}</b></span><span class="pf-d pf-u">F</span></span></button>
 
-      <button type="button" class="pf-t w tall" data-go="#/rapport"><span class="pf-l">Dépenses · ${esc(p.label)}<i>${perWeek.map((_, i) => `<em class="${i === nowWeek ? 'on' : ''}">S${i + 1}</em>`).join(' ')}</i></span>
-        <span class="pf-row"><span class="pf-col"><span class="pf-s">${esc(shortDate(t))}</span><b class="pf-v">${amt(spent)}</b></span>
-          <span class="pf-bars" aria-hidden="true">${perWeek.map((v, i) => `<i class="${i === nowWeek ? 'on' : ''}" style="height:${Math.max(4, Math.round((v / maxW) * 100))}%"></i>`).join('')}</span></span></button>
-
-      <button type="button" class="pf-t habit" data-habit><span class="pf-l">Rythme<i>:</i></span>
-        ${habitCurve(habit, 'pf-curve')
-          ? `<b class="pf-v xs${habitCls}">${habitV}</b>${habitCurve(habit, 'pf-curve')}`
-          // rien à tracer encore : le chiffre en bas, comme À payer à côté (2026-11-24, avec l'utilisateur)
-          : `<span class="pf-row"><b class="pf-v">${habitV}</b></span>`}
+      ${/* Dépenses et Rythme en une tuile (2026-12-11, avec l'utilisateur) : le total, une colonne par jour face à d'habitude,
+        la phrase dessous ; toucher ouvre le détail du rythme */ ''}
+      <button type="button" class="pf-t w spend" data-habit><span class="pf-l">Dépenses · ${esc(p.label)}<i>:</i></span>
+        <span class="pf-row"><b class="pf-v${amt(spent).length > 7 ? " sm" : ""}">${amt(spent)}</b>${dayCols(habit)}</span>
         <span class="pf-s pf-say">${habitS}</span></button>
 
-      <button type="button" class="pf-t" data-go="#/mois/echeances"><span class="pf-l">À payer<i>:</i></span>
-        <span class="pf-row"><b class="pf-v">${dues.length}</b><span class="pf-d">/ ${amt(report.toPay)} F</span></span>
-        <span class="pf-s pf-next">${next ? esc(`${dueName} · ${shortDate(next.date)}`) : (report.held ? `Rien d’ici le ${shortDate(report.until)}` : 'Rien d’ici la fin du mois')}</span></button>
+      ${/* À payer en montant (2026-12-11, avec l'utilisateur : « 39 » ne disait rien) : le nombre en petit, le prochain à droite */ ''}
+      <button type="button" class="pf-t w pay" data-go="#/mois/echeances"><span class="pf-l">À payer d’ici le ${esc(end)}<i>${dues.length}</i></span>
+        <span class="pf-row"><b class="pf-v md">${amt(report.toPay)} <small>F</small></b>
+          <span class="pf-d pf-next">${next ? `prochain<br><b>${esc(`${dueName} · ${shortDate(next.date)}`)}</b>` : 'rien à payer'}</span></span></button>
 
-      ${wallets.length ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>${wallets.length}</i></span>
-        ${wallets.slice(0, 4).map(a => `<span class="pf-wl"><span>${esc(a.name)}${flagDot(a.id)}</span><span>${amt(bal[a.id] || 0)}</span></span>`).join('')}</button>`
-      : anyWallet ? `<button type="button" class="pf-t w list" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>0</i></span>
-        <span class="pf-wl"><span>Aucun dans ton solde</span><span>Voir</span></span></button>`
+      ${/* Mes soldes dans Portefeuilles (2026-12-11, avec l'utilisateur) : une ligne en bas de la tuile, son point dit l'état
+        — sûrs, à vérifier, un écart — et la ligne se colore quand il faut agir ; elle mène à Mes soldes */ ''}
+      ${anyWallet ? `<div class="pf-t w list">
+        <button type="button" class="pf-wbody" data-go="#/portefeuilles"><span class="pf-l">Portefeuilles<i>${wallets.length}</i></span>
+        ${wallets.length ? wallets.slice(0, 4).map(a => `<span class="pf-wl"><span>${esc(a.name)}${flagDot(a.id)}</span><span>${amt(bal[a.id] || 0)}</span></span>`).join('')
+          : '<span class="pf-wl"><span>Aucun dans ton solde</span><span>Voir</span></span>'}</button>
+        <button type="button" class="pf-foot ${sold.state}" data-go="#/soldes"><span><i class="dot pf-dot" aria-hidden="true"></i>${esc(soldesSay(sold))}</span><span>Mes soldes ›</span></button>
+      </div>`
       : `<button type="button" class="pf-t w list" data-new-wallet><span class="pf-l">Portefeuilles<i>0</i></span>
         <span class="pf-wl"><span>Pas encore de portefeuille</span><span>Ajouter</span></span></button>`}
-
-      ${/* Mes soldes (2026-12-11, avec l'utilisateur) : à la place de « Nouvelle opération », qui doublait le + du bas ; juste
-        sous Portefeuilles, sa teinte dit l'état — sûrs, à vérifier (plus de 7 jours), un écart ouvert */ ''}
-      ${anyWallet ? `<button type="button" class="pf-t w stone soldes ${sold.state}" data-go="#/soldes"><span class="pf-arr">${icon('arrow-up-right')}</span>
-        <span class="pf-row"><b class="pf-v md">Mes<br>soldes</b><span class="pf-d pf-sd">${esc(soldesSay(sold))}</span></span></button>` : ''}
     </div>
   </div>`;
 
   $$('[data-go]', app).forEach(b => (b.onclick = () => { buzz(6); go(b.dataset.go); }));
+  // une seule ligne sous « Ton argent tient » (2026-12-11, avec l'utilisateur : pas de retour à la ligne) : un peu plus
+  // petite quand « −12 300 F/j pour le 30 sept » ne tient pas dans la tuile, jusqu'à 10 px
+  const line = /** @type {HTMLElement|null} */ (app.querySelector('.pf-hold .pf-s'));
+  if (line) for (let f = parseFloat(getComputedStyle(line).fontSize); line.scrollWidth > line.clientWidth && f > 10;) { f -= 0.5; line.style.fontSize = `${f}px`; }
 
   $('[data-habit]', app).onclick = () => { buzz(6); openHabitSheet(habit, day(t), main, { start: shortDate(p.start), end: shortDate(p.end), today: 'aujourd’hui' }, t); };
   $('[data-inbox]', app).onclick = () => { buzz(6); openInboxSheet(); };

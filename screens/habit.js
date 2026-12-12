@@ -50,8 +50,8 @@ export function habitInfoHTML(h, day, cur, { times = false } = {}) {
  * moins qu'en octobre à la même date »), « X de moins que d'habitude » (vert ; sans couleur quand elle dit plus : « …, mais
  * plus qu'en octobre… »). Montants arrondis (approx). stage : « à ce stade » après d'habitude (les budgets) ; info : le ⓘ
  * (pas sur la tuile de l'accueil, qui ouvre déjà sa fiche) ; day : le jour comparé, pour le ⓘ. Sans repère : ''.
- * bare (2026-11-30, avec l'utilisateur : la tuile Rythme montre déjà l'écart en grand, le redire était répétitif) : sans le
- * montant, « de moins que d'habitude », qui se lit à la suite du chiffre.
+ * bare : la tuile Dépenses de l'accueil, sans le « mais » (2026-11-30, avec l'utilisateur : trop chargé) ; le montant y
+ * revient (2026-12-11 : le grand chiffre de la tuile est maintenant le total dépensé, plus l'écart).
  * @param {HabitVerdict|null} h @param {{ cur: string, day: string, stage?: boolean, info?: boolean, bare?: boolean }} o
  */
 export function habitSay(h, { cur, day, stage = false, info = true, bare = false }) {
@@ -60,7 +60,7 @@ export function habitSay(h, { cur, day, stage = false, info = true, bare = false
   const gap = approx(Math.abs(h.now - h.usual), cur);
   if (h.tone === 'same' || !gap) return `comme d’habitude${i}`;
   const up = h.now > h.usual, kind = kindOf(h.values), at = stage ? ' à ce stade' : '';
-  const first = `${bare ? '' : `${esc(money(gap, { cur }))} `}de ${up ? 'plus' : 'moins'} que d’habitude${at}${i}`;
+  const first = `${esc(money(gap, { cur }))} de ${up ? 'plus' : 'moins'} que d’habitude${at}${i}`;
   // la tuile (bare) : sans le « mais », qui reste dans sa fiche (2026-11-30, avec l'utilisateur : trop chargé)
   const but = !bare && h.but && h.values[0] ? `, mais ${h.but === 'less' ? 'moins' : 'plus'} ${esc(thanOf(h.values[0], kind))} à la même date` : '';
   const cls = up ? (h.tone === 'strong' ? 'loss' : 'warn') : (h.tone === 'strong' ? 'gain' : '');
