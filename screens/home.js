@@ -1,8 +1,9 @@
 // Accueil (D3, D1 revu le 2026-11-21 avec l'utilisateur : la même structure dans les deux styles, celle essayée d'abord
 // dans « Protofinance ») : une grille de tuiles, un chiffre par tuile (« 26 / 30 nov ») ; chaque style y garde ses
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
-// Disponible, les dépenses du mois par semaine, le rythme face à d'habitude, les échéances à payer, les portefeuilles, la saisie.
-import { settings, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
+// Disponible, les dépenses du mois jour par jour face à d'habitude, les échéances à payer, les portefeuilles, les dernières
+// opérations.
+import { settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
@@ -18,6 +19,7 @@ import { openAccountSheet } from './accounts.js';
 import { currentSpace } from '../core/spaces.js';
 import { spaceAvatar } from '../core/avatar.js';
 import { openSpacesSheet } from './spaces.js';
+import { txRow, wireTxList } from './common.js';
 
 // L'ouverture (2026-11-21, avec l'utilisateur) : au premier rendu de l'accueil, ses tuiles se lèvent l'une après l'autre,
 // comme l'écran Bienvenue ; une fois par ouverture de l'app, jamais avec « réduire les animations ». Verrouillée, l'app
@@ -210,6 +212,9 @@ export function render(app, { go }) {
   // ce n'était pas bien)
   const head = currentSpace().name;
   const n = unread();
+  // les dernières opérations notées (2026-12-12, avec l'utilisateur : le vide sous Portefeuilles) : sans les prévues ni
+  // celles à venir, ni celles d'un portefeuille hors du total (comme le Journal sur « Tous ») ; jusqu'à 8, puis autant que la place le permet sans faire défiler (3 au moins), plus bas
+  const recent = all.filter(x => !x.planned && x.date <= t && seenInAll(x, inTotal)).sort(byDateDesc).slice(0, 8);
 
   const rise = !risen && !reducedMotion();
   risen = true;
@@ -246,6 +251,13 @@ export function render(app, { go }) {
       </div>`
       : `<button type="button" class="pf-t w list" data-new-wallet><span class="pf-l">Portefeuilles<i>0</i></span>
         <span class="pf-wl"><span>Pas encore de portefeuille</span><span>Ajouter</span></span></button>`}
+
+      ${/* les dernières opérations (2026-12-12, avec l'utilisateur) : les lignes du Journal ; une ligne ouvre sa fiche,
+        l'en-tête mène au Journal */ ''}
+      ${recent.length ? `<div class="pf-t w recent">
+        <button type="button" class="pf-rhead" data-go="#/operations"><span class="pf-l">Dernières opérations<i>Journal ›</i></span></button>
+        <div class="group plain-list pf-ops">${recent.map(x => txRow(x, { date: true, dateLabel: true })).join('')}</div>
+      </div>` : ''}
     </div>
   </div>`;
 
@@ -255,6 +267,21 @@ export function render(app, { go }) {
   const line = /** @type {HTMLElement|null} */ (app.querySelector('.pf-hold .pf-s'));
   if (line) for (let f = parseFloat(getComputedStyle(line).fontSize); line.scrollWidth > line.clientWidth && f > 10;) { f -= 0.5; line.style.fontSize = `${f}px`; }
 
+  const ops = /** @type {HTMLElement|null} */ (app.querySelector('.pf-ops'));
+  if (ops) {
+    wireTxList(ops);
+    // sans faire défiler : les dernières lignes se cachent tant que l'écran dépasse (la mise en page, pas l'animation) ;
+    // refait quand la fenêtre change de taille (le téléphone tourné), tant que cet accueil est affiché
+    const screen = /** @type {HTMLElement} */ (app.querySelector('.pf-home'));
+    const rows = /** @type {HTMLElement[]} */ ([...ops.children]);
+    const fit = () => {
+      rows.forEach(r => { r.hidden = false; });
+      for (let n = rows.length; n > 3 && screen.offsetTop + screen.offsetHeight > window.innerHeight; n--) rows[n - 1].hidden = true;
+    };
+    fit();
+    const refit = () => (screen.isConnected ? fit() : window.removeEventListener('resize', refit));
+    window.addEventListener('resize', refit);
+  }
   $('[data-habit]', app).onclick = () => { buzz(6); openHabitSheet(habit, day(t), main, { start: shortDate(p.start), end: shortDate(p.end), today: 'aujourd’hui' }, t); };
   $('[data-inbox]', app).onclick = () => { buzz(6); openInboxSheet(); };
   // la tête de l'espace (D19, 2026-11-21) : un toucher ouvre la liste des espaces

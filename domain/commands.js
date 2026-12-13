@@ -932,8 +932,8 @@ const DECIDERS = {
   // Modifier agit à partir d'aujourd'hui, jamais sur le passé (D18).
   // - Une échéance seule : c'est elle qu'on déplace ou qu'on change (en retard comprise), tant qu'elle n'est pas réglée.
   // - Une règle qui répète, sans date passée ni réglée : elle change en place.
-  // - Sinon elle est coupée au point P : aujourd'hui, ou la date qui suit (à son rythme) la dernière déjà réglée (payée
-  //   d'avance, passée) ; elle s'arrête en P (jamais plus tard qu'un arrêt déjà posé) et une nouvelle règle la continue,
+  // - Sinon elle est coupée au point P : aujourd'hui, ou la date qui suit (à son rythme) la dernière déjà payée d'avance
+  //   (une fois passée d'avance ne compte pas : elle reste passée dans la suite) ; elle s'arrête en P (jamais plus tard qu'un arrêt déjà posé) et une nouvelle règle la continue,
   //   reliée (from). Même rythme : la nouvelle garde le jour d'ancrage (begins = P : le 31 reste le 31). Nouveau rythme :
   //   elle part de la prochaine date (celle que la feuille montrait), le jour d'ancrage gardé (continueAt). Nouvelle
   //   première date : au plus tôt P. Les retards gardent leurs valeurs d'avant.
@@ -1022,9 +1022,14 @@ const DECIDERS = {
       return withStaleAdjusts(s, id, out, ctx);
     }
     const past = datesOf(r, r.start, addDays(ctx.today, -1)).length > 0;
-    if (!past && !handled.length) return withStaleAdjusts(s, id, inPlace(), ctx);
-    // le point de coupe
-    const last = handled.filter(d => d >= ctx.today).pop();
+    // une fois passée (« Passer cette fois », « Passer du … au … ») ne compte pas comme réglée ici (2026-12-12, avec
+    // l'utilisateur : un congé passé d'avance repoussait la coupe après lui, et toutes les dates d'ici là gardaient
+    // l'ancien montant) : elle reste passée, sur place ou dans la suite si la suite a cette date
+    const skipped = new Set(r.skips || []);
+    const paid = handled.filter(d => !skipped.has(d));
+    if (!past && !paid.length) return withStaleAdjusts(s, id, inPlace(), ctx);
+    // le point de coupe : après la dernière déjà payée d'avance
+    const last = paid.filter(d => d >= ctx.today).pop();
     const P = last ? dateAfter(r, last) || addDays(last, 1) : ctx.today;
     /** @type {import('./events.js').NewEvent[]} */
     const events = [];
@@ -1049,7 +1054,10 @@ const DECIDERS = {
     }
     const f = scheduleFields(s, { ...merged, start, times: perRule(left, start, begins) }, ctx, begins ? r : null, { anchored: !!begins });
     if (begins && !dateAfter({ ...r, ...f, every: f.every, interval: f.interval || 1, by: f.by ?? null, begins, stopped: null, skips: [], id: '' }, addDays(begins, -1))) ended();
-    events.push({ type: 'schedule.created', payload: { id: ctx.newId(), ...f, ...(begins ? { begins } : {}), from: id } });
+    const nid = ctx.newId();
+    events.push({ type: 'schedule.created', payload: { id: nid, ...f, ...(begins ? { begins } : {}), from: id } });
+    const next = /** @type {any} */ ({ ...r, ...f, id: nid, every: f.every, interval: f.interval || 1, by: f.by ?? null, begins, stopped: null, skips: [], from: id });
+    for (const d of [...skipped].filter(x => x >= P).sort()) if (isDateOf(next, d)) events.push({ type: 'schedule.skipped', payload: { id: nid, on: d } });
     return withStaleAdjusts(s, id, events, ctx);
   },
 

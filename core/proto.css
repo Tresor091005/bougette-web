@@ -82,6 +82,12 @@ html.locked .pf-rise :is(.pf-top, .pf-t) { animation-play-state: paused; }
 div.pf-t.list { cursor: default; }
 .pf-wbody { display: flex; flex-direction: column; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .pf-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-4); width: 100%; min-height: 44px; margin-top: var(--sp-3); padding: var(--sp-2) 0 0; border: 0; border-top: 1px solid var(--line); background: none; color: var(--ink-2); font: inherit; font-size: var(--fs-meta); text-align: left; cursor: pointer; } /* hors échelle : l'appui de 44 px */
+/* les dernières opérations (2026-12-12, avec l'utilisateur) : les lignes du Journal dans la tuile, sans leur carte */
+.pf-t.recent { --surface: var(--card); cursor: default; padding-bottom: var(--sp-3); } /* les pastilles mêlées à la tuile (D8) */
+.pf-ops .row:active { box-shadow: none; } /* l'appui reste dans la tuile */
+.pf-rhead { display: flex; align-items: center; width: 100%; min-height: 44px; margin: -13px 0 -11px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } /* hors échelle : l'appui de 44 px, sans grandir la tuile */
+.pf-rhead .pf-l { flex: 1; }
+.pf-ops { margin: var(--sp-2) 0 0; background: none; }
 .pf-foot.warn { color: var(--c3); }
 .pf-foot.loss { color: var(--loss); }
 .pf-dot { display: inline-block; width: 7px; height: 7px; margin-right: var(--sp-3); border-radius: 50%; background: var(--gain); vertical-align: 1px; } /* hors échelle : un point */
