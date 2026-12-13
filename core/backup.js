@@ -1,7 +1,7 @@
 // Sauvegarde (ROADMAP 1b, 2026-11-09) : copies automatiques vérifiées sur le téléphone (src/data/copies.js), copies de
 // sécurité, restauration depuis une copie, le message de la cloche quand l'intégrité est atteinte ; « Vérifier mes
 // données ». Hors du téléphone, c'est la synchro Google Drive (D21) qui garde le journal.
-import { session, migrateIcons, refuseNegatives, openSpaceId } from './store.js';
+import { session, migrateIcons, refuseNegatives, mendDues, openSpaceId } from './store.js';
 import { today, iso } from './format.js';
 import { autoCopy, safetyCopy, safetyCopyText, openCopyStore, checkJournalText, pickHeal, keepUntil, isSafety, safetyReason } from '../data/copies.js';
 import { spaces, storageOf } from './spaces.js';
@@ -18,6 +18,7 @@ async function importText(text, id = openSpaceId()) {
   stay(id);
   await migrateIcons();
   await refuseNegatives();
+  await mendDues();
   return hash;
 }
 // Un geste commencé dans un espace (Restaurer, Réparer) s'arrête si on en a ouvert un autre entre-temps (D19).

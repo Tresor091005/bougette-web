@@ -28,7 +28,7 @@ import { confirmWeekOr } from './week-sheet.js';
 import { DUE, RES } from '../domain/words.js';
 import {
   account, accounts, category, scheduleById, scheduleNext, schedules, createDue, updateDue, stopDue, dueStopErases,
-  dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, skipDueRange, pendingCount, adjustDue, dueMoveBounds, budgetReport, settings,
+  dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, unskipDues, dueSkippedAhead, skipDueRange, pendingCount, adjustDue, dueMoveBounds, budgetReport, settings,
   available, endedDues, transactions, dueMerge, mergeDues,
 } from '../core/store.js';
 import { assigned } from '../core/assign.js';
@@ -270,6 +270,7 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
   const html = `<div class="dv-bar" data-tabs></div><div class="dv" data-occs></div>
     <p class="dv-rule" data-rule></p>
     ${say ? `<p class="muted rs-say">${esc(say)}</p>` : ''}
+    ${editable && r.every ? '<div class="group plain rs-more" data-skips></div>' : ''}
     ${fills ? `<div class="group plain rs-more">
       ${rowHTML({ attrs: 'data-gosav', pill: accountPill(fills), title: `Remplit l’épargne ${esc(fills.name)}`, titleCls: 'wrap', end: `<span class="end">${icon('caret-right')}</span>` })}</div>` : ''}
     ${fill ? `<div class="group plain rs-more">
@@ -337,6 +338,27 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
     if (editGo) editGo.onclick = () => { buzz(6); openDueSheet({ r, onSaved: () => done('saved') }); };
     // Passer du … au … (2026-12-10, avec l'utilisateur : un congé du 24 déc au 3 janv faisait arrêter et recréer chaque
     // trajet) : deux dates, puis toutes les fois à régler entre elles sont passées d'un coup, la règle reste
+    // les fois passées d'avance, en périodes (2026-12-13, avec l'utilisateur : un congé passé loin devant ne se voyait
+    // plus) ; une période touchée se remet à régler
+    const skipsEl = /** @type {HTMLElement|null} */ (el.querySelector('[data-skips]'));
+    const paintSkips = () => {
+      if (!skipsEl) return;
+      const list = dueSkippedAhead(r.id);
+      skipsEl.hidden = !list.length;
+      skipsEl.innerHTML = list.map((g, i) => rowHTML({ attrs: `data-unskip-run="${i}"`, pill: `<span class="pill">${icon('calendar-blank')}</span>`,
+        title: `Passé${g.items.length > 1 ? 'es' : 'e'} ${g.from === g.to ? `le ${dayShort(g.from)}` : `du ${dayShort(g.from)} au ${dayShort(g.to)}`}`,
+        sub: `${g.items.length} fois · touche pour les remettre à régler`, end: `<span class="end">${icon('arrow-counter-clockwise')}</span>` })).join('');
+      skipsEl.querySelectorAll('[data-unskip-run]').forEach(b => {
+        const g = list[Number(/** @type {HTMLElement} */ (b).dataset.unskipRun)];
+        /** @type {HTMLElement} */ (b).onclick = () => afterSheets(async () => {
+          buzz(6);
+          const n = g.items.length, when = g.from === g.to ? `le ${dayShort(g.from)}` : `du ${dayShort(g.from)} au ${dayShort(g.to)}`;
+          const yes = await confirmSheet({ title: n > 1 ? `Remettre ces ${n} fois à régler ?` : 'Remettre cette fois à régler ?', text: `${esc(dueTitle(r))} comptera de nouveau ${when}.`, yes: 'Remettre à régler' });
+          if (yes && await unskipDues(g.items)) { toast(`${dueTitle(r)} : à régler de nouveau ${when}`); occ.refresh(); paintSkips(); }
+        });
+      });
+    };
+    paintSkips();
     const range = $('[data-skip-range]', el);
     if (range) range.onclick = () => afterSheets(async () => {
       buzz(6);
@@ -350,7 +372,7 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
       const when = from === to ? `le ${dayShort(from)}` : `du ${dayShort(from)} au ${dayShort(to)}`;
       if (!n) { toast(`Rien à passer ${when}`); return; }
       const yes = await confirmSheet({ title: `Passer ${n} fois ${when} ?`, text: `${esc(dueTitle(r))} ne comptera pas ces jours-là. La règle ne change pas : ${DUE.she} reprend ensuite.`, yes: 'Passer' });
-      if (yes && await skipDueRange(r.id, from, to)) { toast(`${dueTitle(r)} : ${n} fois passée${n > 1 ? 's' : ''}`); occ.refresh(); }
+      if (yes && await skipDueRange(r.id, from, to)) { toast(`${dueTitle(r)} : ${n} fois passée${n > 1 ? 's' : ''}`); occ.refresh(); paintSkips(); }
     });
     const stop = $('[data-stop]', el);
     if (stop) stop.onclick = () => afterSheets(async () => {
@@ -361,7 +383,7 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
       const yes = await confirmSheet({ title: `Arrêter ${DUE.this} ?`, text, yes: 'Arrêter' });
       if (yes && await stopDue(r.id)) { toast(erase ? `${DUE.One} retiré${DUE.e}` : `${DUE.One} arrêté${DUE.e}`); done(erase ? 'deleted' : 'stopped'); }
     });
-    return { refresh: () => occ.refresh(), at: () => occ.selected() };
+    return { refresh: () => { occ.refresh(); paintSkips(); }, at: () => occ.selected() };
   }
 }
 

@@ -492,6 +492,31 @@ export function pendingIn(s, id, from, to) {
   }
   return out;
 }
+/**
+ * Les fois passées d'avance d'une échéance, à partir d'aujourd'hui (2026-12-13, avec l'utilisateur : un congé passé loin
+ * devant ne se voyait plus) : en périodes, une période = des fois passées qui se suivent sans fois à régler entre elles.
+ * @param {State} s @param {string} id @param {string} today
+ * @returns {{ from: string, to: string, items: { id: string, on: string }[] }[]}
+ */
+export function skippedAhead(s, id, today) {
+  const chain = chainOf(s, id);
+  const last = chain.flatMap(r => r.skips).sort().pop();
+  if (!last || last < today) return [];
+  /** @type {{ from: string, to: string, items: { id: string, on: string }[] }[]} */
+  const out = [];
+  let open = false;
+  for (const x of chainDates(chain)) {
+    if (x.date > last) break;
+    if (x.date < today) continue;
+    if (!x.r.skips.includes(x.date)) { open = false; continue; }
+    if (!open) out.push({ from: x.date, to: x.date, items: [] });
+    open = true;
+    const g = /** @type {typeof out[0]} */ (out.at(-1));
+    g.to = x.date;
+    g.items.push({ id: x.r.id, on: x.date });
+  }
+  return out;
+}
 /** Le nombre de fois d'une échéance qui se fait en un nombre de fois (sa tête a times), sinon null. @param {Schedule[]} chain */
 function chainTotal(chain) {
   if (chain[chain.length - 1].times == null) return null;

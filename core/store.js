@@ -94,8 +94,13 @@ export async function refuseNegatives() {
   if (!cmds.length) return;
   try { await session.dispatch(cmds); } catch (e) { console.error('Alignement des soldes négatifs impossible', e); }
 }
+// Les modifications coupées après un congé par les versions d'avant le 2026-12-12 (due.mend)
+export async function mendDues() {
+  try { await session.dispatch([{ type: 'due.mend' }]); } catch (e) { console.error('Réparation des coupes après un congé impossible', e); }
+}
 await migrateIcons();
 await refuseNegatives();
+await mendDues();
 
 /**
  * Passer à l'espace choisi sur place (D19, 2026-11-22) : la base de l'espace d'avant est refermée (ses écritures en file
@@ -118,6 +123,7 @@ export async function openSpace() {
   syncFormat();
   await migrateIcons();
   await refuseNegatives();
+  await mendDues();
   applyLook();
 }
 
@@ -553,6 +559,10 @@ export const settleDues = (list, { onError: own = null } = {}) => runOwn(list.ma
   ? { type: 'due.confirm', id: d.schedule, on: d.on ?? d.date, entry: d.entry, tx }
   : { type: 'due.skip', id: d.schedule, on: d.on ?? d.date, entry: d.entry })), own);
 export const unskipDue = (id, on) => run([{ type: 'due.unskip', id, on }]);
+/** Les fois passées d'avance, en périodes. @param {string} id */
+export const dueSkippedAhead = id => D.skippedAhead(S(), id, today());
+/** Rétablir plusieurs fois passées d'un coup. @param {{ id: string, on: string }[]} items */
+export const unskipDues = items => run(items.map(x => ({ type: 'due.unskip', id: x.id, on: x.on })));
 /**
  * « Modifier cette fois » (2026-11-24, la date le 2026-11-30) : un autre montant et une autre date pour une seule fois encore
  * à régler, ou ceux de la règle (null) ; aucun solde n'est regardé. @param {{ schedule: string|null, on: string }} d

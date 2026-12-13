@@ -80,6 +80,7 @@ const RAW = [
   ['Téléphone et internet', [
     ['cell-signal-high', 'Crédit', 'réseau téléphone forfait unités'],
     ['phone', 'Appels', 'téléphone'],
+    ['device-mobile-camera', 'Smartphone', 'téléphone portable mobile android iphone'],
     ['wifi-high', 'Internet', 'wi-fi box données'],
     ['sim-card', 'Carte SIM', 'puce'],
     ['globe', 'Web', 'internet en ligne'],

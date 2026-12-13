@@ -1061,6 +1061,39 @@ const DECIDERS = {
     return withStaleAdjusts(s, id, events, ctx);
   },
 
+  // Réparer les modifications coupées après un congé (2026-12-13, avec l'utilisateur) : avant la correction du
+  // 2026-12-12, une date passée d'avance repoussait la coupe d'une modification après elle, et les dates d'ici là
+  // gardaient l'ancien montant. Marque de ce cas (la coupe d'aujourd'hui ne vient jamais juste après une date passée) :
+  // la dernière date de la règle d'avant, juste avant la suite, est passée, et il lui reste des dates à régler à partir
+  // d'aujourd'hui. La coupe revient là où la modification la pose aujourd'hui ; ces dates vont à la suite, les dates
+  // passées avec elles. Rejoué au lancement : sans rien à réparer, rien n'est écrit.
+  'due.mend'(s, _cmd, ctx) {
+    /** @type {NewEvent[]} */
+    const events = [];
+    const done = doneOf(s);
+    const same = (/** @type {any} */ a, /** @type {any} */ b) => a.start === b.start && a.every === b.every && (a.interval || 1) === (b.interval || 1)
+      && JSON.stringify(a.days || []) === JSON.stringify(b.days || []) && (a.by ?? null) === (b.by ?? null) && (a.end ?? null) === (b.end ?? null) && a.times == null && b.times == null;
+    for (const n of schedulesOf(s)) {
+      const r = n.from ? scheduleById(s, n.from) : null;
+      // seules les suites écrites avant la correction (les versions publiées jusqu'au 2026-12-13) : une suite d'aujourd'hui
+      // dont on a ensuite annulé et passé les dernières fois avant la coupe a la même forme, et ne bouge pas
+      if (!((s.schedules.get(n.id)?.created_at || '') < '2026-12-14')) continue;
+      if (!r || !r.every || !r.stopped || !n.begins || r.stopped !== n.begins || n.begins <= ctx.today || !same(r, n)) continue;
+      const own = datesOf({ ...r, stopped: null }, r.start, addDays(r.stopped, -1)).map(x => x.date);
+      const skipped = new Set(r.skips || []);
+      if (!own.length || !skipped.has(/** @type {string} */ (own.at(-1)))) continue;
+      const paid = handledDates(s, r, done).filter(d => !skipped.has(d));
+      const last = paid.filter(d => d >= ctx.today).pop();
+      const P = last ? dateAfter(r, last) || addDays(last, 1) : ctx.today;
+      const moved = own.filter(d => d >= P);
+      if (!moved.some(d => !skipped.has(d) && !paid.includes(d))) continue;
+      events.push({ type: 'schedule.stopped', payload: { id: r.id, on: P } });
+      events.push({ type: 'schedule.updated', payload: { id: n.id, changes: { begins: P } } });
+      for (const d of moved) if (skipped.has(d) && !(n.skips || []).includes(d)) events.push({ type: 'schedule.skipped', payload: { id: n.id, on: d } });
+    }
+    return events;
+  },
+
   // Arrêter : plus de dates à partir d'aujourd'hui ; les retards restent à régler ; les opérations confirmées restent
   // Arrêter : plus de dates à régler à partir d'aujourd'hui ; les retards restent à régler. Ce qui est déjà réglé —
   // aujourd'hui, ou la prochaine payée d'avance — reste dans l'échéance : la coupe vient à la première date encore à
