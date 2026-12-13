@@ -346,8 +346,8 @@ function dueContent({ r, at = null, openEntry, ended = null, renew = null }) {
       const list = dueSkippedAhead(r.id);
       skipsEl.hidden = !list.length;
       skipsEl.innerHTML = list.map((g, i) => rowHTML({ attrs: `data-unskip-run="${i}"`, pill: `<span class="pill">${icon('calendar-blank')}</span>`,
-        title: `Passé${g.items.length > 1 ? 'es' : 'e'} ${g.from === g.to ? `le ${dayShort(g.from)}` : `du ${dayShort(g.from)} au ${dayShort(g.to)}`}`,
-        sub: `${g.items.length} fois · touche pour les remettre à régler`, end: `<span class="end">${icon('arrow-counter-clockwise')}</span>` })).join('');
+        title: `${g.items.length} fois passée${g.items.length > 1 ? 's' : ''}`,
+        sub: g.from === g.to ? `le ${dayShort(g.from)}` : `du ${dayShort(g.from)} au ${dayShort(g.to)}`, end: `<span class="end">${icon('arrow-counter-clockwise')}</span>` })).join('');
       skipsEl.querySelectorAll('[data-unskip-run]').forEach(b => {
         const g = list[Number(/** @type {HTMLElement} */ (b).dataset.unskipRun)];
         /** @type {HTMLElement} */ (b).onclick = () => afterSheets(async () => {

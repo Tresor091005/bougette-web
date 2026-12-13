@@ -123,8 +123,8 @@ export function showLock(then = null) {
 
 /**
  * Redemander qui tu es avant une action sensible (2026-11-20, avec l'utilisateur : quelqu'un qui trouve l'app ouverte ne
- * doit rien pouvoir faire sortir ni casser) : lier ou délier un compte Google, exporter, restaurer, choisir le dossier de
- * sauvegarde, repartir de zéro, renommer ou archiver un espace, changer le code, ne plus verrouiller à l'ouverture… Le
+ * doit rien pouvoir faire sortir ni casser) : lier ou délier un compte Google, exporter, restaurer, réparer ses données,
+ * repartir de zéro, archiver un espace, changer le code, ne plus verrouiller à l'ouverture… Le
  * code de Bougette, ou le téléphone (empreinte, code ou schéma du téléphone : proposé d'emblée sur le téléphone, 2026-11-21,
  * avec l'utilisateur : les gens oublient un code de plus). Sans code de Bougette (le code est exigé, 2026-11-21) : le
  * téléphone suffit s'il confirme ; sinon (navigateur, téléphone sans verrouillage) on choisit un code d'abord, et l'action
