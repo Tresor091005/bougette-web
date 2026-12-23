@@ -3,10 +3,10 @@
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois jour par jour face à d'habitude, les échéances à payer, les portefeuilles, les dernières
 // opérations.
-import { inPractice, settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
+import { inPractice, pref, settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf } from '../core/format.js';
-import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
+import { buzz, toast, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { runway, daysBetween, habitPace, PACE_SAME } from '../domain/pace.js';
 import { axisFor } from '../domain/report.js';
@@ -20,6 +20,8 @@ import { currentSpace } from '../core/spaces.js';
 import { spaceAvatar } from '../core/avatar.js';
 import { openSpacesSheet } from './spaces.js';
 import { txRow, wireTxList } from './common.js';
+import { filmHTML, playFilm } from './film.js';
+import { nextLesson } from './learn.js';
 
 // L'ouverture (2026-11-21, avec l'utilisateur) : au premier rendu de l'accueil, ses tuiles se lèvent l'une après l'autre,
 // comme l'écran Bienvenue ; une fois par ouverture de l'app, jamais avec « réduire les animations ». Verrouillée, l'app
@@ -217,15 +219,22 @@ export function render(app, { go }) {
   // celles à venir, ni celles d'un portefeuille hors du total (comme le Journal sur « Tous ») ; jusqu'à 8, puis autant que la place le permet sans faire défiler (3 au moins), plus bas
   const recent = all.filter(x => !x.planned && x.date <= t && seenInAll(x, inTotal)).sort(byDateDesc).slice(0, 8);
 
+  // Apprendre (2026-12-23, avec l'utilisateur : « le plus facilement accessible possible ») : la prochaine leçon joue en tête
+  // de l'accueil tant qu'il en reste ; sa croix la range pour de bon ; la toque, à côté de la cloche, reste toujours
+  const lesson = inPractice() || pref('learnTile') === false ? null : nextLesson();
+
   const rise = !risen && !reducedMotion();
   risen = true;
   app.innerHTML = `<div class="screen home pf-home${rise ? ' pf-rise' : ''}">
     <div class="pf-top">
       <button type="button" class="pf-brand sp-go" data-spaces aria-label="Espace : ${esc(currentSpace().name)}, changer d’espace"><span class="pf-ava" aria-hidden="true">${spaceAvatar(currentSpace())}</span><span class="pf-name">${esc(head)}</span>${icon('caret-down')}</button>
       <span class="pf-date">${esc(fmtHead.format(parse(t)).replace(/\./g, ''))}</span>
+      <button type="button" class="iconbtn round" data-learn="" aria-label="Apprendre Bougette">${icon('graduation-cap')}</button>
       <button type="button" class="iconbtn round bell" data-inbox aria-label="Notifications${n ? ` (${n} nouvelle${n > 1 ? 's' : ''})` : ''}">${icon('bell')}${n ? '<i class="dot" aria-hidden="true"></i>' : ''}</button>
     </div>
     <div class="pf-grid">
+      ${lesson ? `<div class="pf-t w pf-learn"><button type="button" class="pf-lgo" data-learn="${lesson.id}">${filmHTML(lesson.id)}<span class="pf-lt"><span class="pf-l">Apprendre</span><b>${lesson.title}</b><span class="pf-s">1 minute</span></span></button>
+        <button type="button" class="iconbtn pf-lx" data-learn-off aria-label="Ranger les leçons">${icon('x')}</button></div>` : ''}
       <button type="button" class="pf-t blue" data-go="#/mois"><span class="pf-l">Ton argent tient<i>:</i></span>
         <span class="pf-col pf-hold"><b class="pf-v sm">${esc(hold.v)}</b><span class="pf-s">${hold.d}</span></span></button>
       <button type="button" class="pf-t" data-go="#/mois"><span class="pf-l">Disponible<i>:</i></span>
@@ -267,6 +276,11 @@ export function render(app, { go }) {
   // petite quand « −12 300 F/j pour le 30 sept » ne tient pas dans la tuile, jusqu'à 10 px
   const line = /** @type {HTMLElement|null} */ (app.querySelector('.pf-hold .pf-s'));
   if (line) for (let f = parseFloat(getComputedStyle(line).fontSize); line.scrollWidth > line.clientWidth && f > 10;) { f -= 0.5; line.style.fontSize = `${f}px`; }
+
+  if (lesson) {
+    playFilm($('.pf-learn .film', app));
+    $('[data-learn-off]', app).onclick = () => { buzz(6); pref('learnTile', false); toast('Les leçons restent dans la toque, en haut.'); $('.pf-learn', app).remove(); };
+  }
 
   const ops = /** @type {HTMLElement|null} */ (app.querySelector('.pf-ops'));
   if (ops) {

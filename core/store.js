@@ -29,7 +29,7 @@ let PREFIX = SPACE.prefix;
 export const openSpaceId = () => spaceId;
 // Le verrouillage (D16) protège l'app entière : ses préférences sont communes à tous les espaces, comme le style, les mises
 // à jour et la page Développeur ouverte (« dev », 2026-11-21).
-const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo', 'learned']);
+const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo', 'learned', 'learnTile']);
 function read(key, fallback, prefix = PREFIX) {
   try {
     const v = localStorage.getItem(prefix + key);

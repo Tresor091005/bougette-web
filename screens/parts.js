@@ -14,6 +14,10 @@ export function topbarHTML({ title, back = true, cls = '', attrs = '', right = '
   return `<div class="topbar">${left}${right ? `<div class="right">${right}</div>` : ''}</div>`;
 }
 
+/** « ? » à droite de la barre du haut (2026-12-23, avec l'utilisateur) : le film du geste de cette page (Apprendre ; branché
+ * dans app.js, data-learn). @param {string} id une leçon (domain/lessons.js) */
+export const helpBtnHTML = id => `<button type="button" class="iconbtn" data-learn="${id}" aria-label="Voir comment faire">${icon('question')}</button>`;
+
 /** Branche Retour de la barre du haut. @param {ParentNode} root @param {() => void} run */
 export function wireBack(root, run) {
   $('[data-back]', root).onclick = run;

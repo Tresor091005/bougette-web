@@ -22,8 +22,8 @@ html[data-radius="square"] *:not(.pill):not(.dot):not(.switch):not(.switch *):no
 .pf-brand { display: flex; align-items: center; gap: var(--sp-3); color: var(--ink); }
 .pf-brand .ic { width: 15px; height: 15px; }
 .pf-date { margin-left: auto; }
-.pf-top .bell { width: 34px; height: 34px; }
-.pf-top .bell::before { content: ''; position: absolute; inset: -5px; } /* l'appui de 44 px */
+.pf-top .iconbtn { position: relative; width: 34px; height: 34px; }
+.pf-top .iconbtn::before { content: ''; position: absolute; inset: -5px; } /* l'appui de 44 px */
 .pf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--tile-gap); }
 .pf-t { position: relative; display: flex; flex-direction: column; min-height: 104px; padding: var(--sp-6); border: 0; border-radius: var(--r-2xl); background: var(--card); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
 .pf-t.w { grid-column: 1 / 3; }
@@ -44,6 +44,14 @@ html .pf-grid .pf-t .pf-v.md { font-family: var(--sans); font-weight: 500 !impor
 .pf-d.pf-u { margin-left: calc(-1 * var(--sp-2)); } /* l'unité collée au chiffre, pas renvoyée au bord comme une note (2026-12-01, avec l'utilisateur) */
 .pf-t.blue .pf-d { color: inherit; opacity: .8; }
 .pf-s { font-size: var(--fs-meta); color: var(--ink-2); }
+/* Apprendre (2026-12-23) : la prochaine leçon, son film à gauche, la croix qui la range */
+.pf-learn { padding: 0; min-height: 0; }
+.pf-lgo { display: flex; align-items: center; gap: var(--sp-7); padding: var(--sp-6); text-align: left; }
+.pf-lgo .film { flex: none; height: 116px; }
+.pf-lt { flex: 1; min-width: 0; padding-right: var(--sp-10); display: flex; flex-direction: column; gap: var(--sp-1); }
+.pf-lt b { font-size: var(--fs-section); line-height: 1.25; font-weight: 600; }
+.pf-lx { position: absolute; top: 0; right: 0; color: var(--ink-3); }
+.pf-lx .ic { width: 18px; height: 18px; }
 .pf-t.list { min-height: auto; gap: 0; }
 .pf-t.list .pf-l { margin-bottom: var(--sp-3); }
 .pf-wl { display: flex; justify-content: space-between; padding: var(--sp-3) 0; border-top: 1px solid var(--line); font-size: var(--fs-body); }

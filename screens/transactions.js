@@ -26,7 +26,7 @@ import { icon, catIcon } from '../core/icons.js';
 import { fitText, buzz, reducedMotion, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, toast, $, $$ } from '../core/ui.js';
 import { txRow, wireTxList } from './common.js';
 import { pickAccount, pickCategory, pickDate } from './pickers.js';
-import { topbarHTML, sheetHead } from './parts.js';
+import { topbarHTML, helpBtnHTML, sheetHead } from './parts.js';
 import { UNITS, tabsFor, tabHTML, centerTab, swipePeriods, reportHref, reportState } from './period-bar.js';
 
 // état gardé d'un rendu à l'autre (filtres et période, eux, vivent dans l'adresse)
@@ -313,7 +313,7 @@ export function render(app, ctx) {
   const several = accounts().length > 1;
 
   app.innerHTML = `<div class="screen ops">
-    ${topbarHTML({ title: 'Journal', back: false, right: `<button type="button" class="iconbtn" data-find aria-label="Rechercher une opération" aria-pressed="${f.find}">${icon('magnifying-glass')}</button>
+    ${topbarHTML({ title: 'Journal', back: false, right: `${helpBtnHTML('corriger')}<button type="button" class="iconbtn" data-find aria-label="Rechercher une opération" aria-pressed="${f.find}">${icon('magnifying-glass')}</button>
         <button type="button" class="iconbtn ops-flt${nFilters ? ' on' : ''}" data-flt aria-label="Période et filtres${nFilters ? ` (${nFilters} actif${nFilters > 1 ? 's' : ''})` : ''}">${icon('sliders-horizontal')}</button>` })}
     <div class="search ops-find" data-findbox ${f.find ? '' : 'hidden'}>${icon('magnifying-glass')}<input type="search" data-q placeholder="Note, catégorie, montant…" value="${esc(f.q)}" enterkeyhint="search" autocomplete="off" aria-label="Rechercher une opération"></div>
     <section class="ops-bal">

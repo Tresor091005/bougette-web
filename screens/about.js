@@ -51,7 +51,7 @@ export function render(app, { back, go }) {
   app.innerHTML = `<div class="screen settings no-tabs about-screen">
     ${topbarHTML({ title: 'À propos' })}
     ${sectionHTML({ title: 'Aide', body: `<div class="group">
-      ${ROW('data-go="#/apprendre"', 'graduation-cap', 'Apprendre Bougette', 'Des leçons courtes, avec un défi à faire')}
+      ${ROW('data-go="#/apprendre"', 'graduation-cap', 'Apprendre Bougette', 'Un geste à la fois, une minute chacun')}
       ${ROW('data-bug', 'bug', 'Signaler un problème', 'Sur WhatsApp, avec la version de l’app')}
       ${ROW('data-idea', 'lightbulb', 'Proposer une idée', 'Sur WhatsApp')}
       ${ROW('data-share', 'share-network', 'Partager Bougette', 'Android, iPhone ou ordinateur')}

@@ -9,7 +9,7 @@ import { icon } from '../core/icons.js';
 import { buzz, afterSheets, $, $$ } from '../core/ui.js';
 import { accountPill } from './pickers.js';
 import { openCheckSheet } from './accounts.js';
-import { topbarHTML, wireBack, rowHTML, sectionHTML } from './parts.js';
+import { topbarHTML, helpBtnHTML, wireBack, rowHTML, sectionHTML } from './parts.js';
 
 /** « 6 déc » (l'année si ce n'est pas celle-ci). @param {string} d */
 const day = d => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDate(d));
@@ -53,7 +53,7 @@ export function render(app, ctx) {
   const row = (/** @type {any} */ x, /** @type {boolean} */ saving) => rowHTML({ attrs: `data-check="${x.a.id}"`, pill: accountPill(x.a), title: esc(x.a.name),
     sub: stateHTML(x, saving), subCls: 'wrap', end: `<span class="amt">${money(x.balance, { cur: x.a.currency })}</span>` });
   app.innerHTML = `<div class="screen soldes no-tabs">
-    ${topbarHTML({ title: 'Mes soldes' })}
+    ${topbarHTML({ title: 'Mes soldes', right: helpBtnHTML('solde') })}
     <section class="hero b-hero b-all">
       <div class="label">Tes soldes</div>
       ${big}

@@ -96,11 +96,12 @@ const ROUTES = {
   // espaces de données (D19)
   'reglages/espaces': { mod: spacesScreen },
   bienvenue: { mod: onboarding },
-  // Apprendre (2026-12-14) : le chemin des leçons et une leçon, ouverts depuis À propos
+  // Apprendre (2026-12-14, refait le 2026-12-23) : la page et une leçon, ouvertes par l'accueil (la tuile, la toque), le
+  // « ? » d'une page et À propos
   apprendre: { mod: learnScreen.pathScreen },
   'apprendre/lecon': { mod: learnScreen.lessonScreen },
 };
-// pendant un défi d'Apprendre, l'espace d'exercice ne montre que les pages du quotidien (ni réglages, ni espaces, ni données)
+// pendant l'exercice d'Apprendre (« À toi »), l'espace d'exercice ne montre que les pages du quotidien (ni réglages, ni espaces, ni données)
 const PRACTICE_ROUTES = new Set(['', 'operations', 'mois', 'portefeuilles', 'soldes', 'rapport', 'mois/categorie', 'mois/categories', 'mois/habitudes', 'rapport/categorie', 'rapport/operations', 'apprendre/lecon']);
 // anciennes adresses : Budgets et Analyses ne sont plus des onglets (D9), leur contenu vit dans Mois
 const REDIRECTS = { budgets: 'mois', analyses: 'mois', comptes: 'portefeuilles' };
@@ -258,8 +259,9 @@ window.appBack = () => {
   if (isLocked()) return false; // verrouillée : Retour quitte l'app
   if (sheetOpen()) { closeTopSheet(); return true; }
   if (current && current.mod.back && current.mod.back()) return true;
+  // l'exercice d'Apprendre : réussi, Retour continue la leçon ; sur son accueil, il le quitte (pas l'app)
+  if (learnScreen.trialWon()) { learnScreen.endTry(); return true; }
   const n = routeName();
-  // Retour sur l'accueil d'un défi : on quitte le défi (pas l'app)
   if (n === '' && learnScreen.trialOpen()) { learnScreen.endTry(); return true; }
   if (n === '' || n === 'bienvenue') return false;
   back('#/');
@@ -299,6 +301,14 @@ document.addEventListener('click', e => {
   const open = () => (id ? import('../screens/soldes.js').then(m => m.checkOnArrival(id)) : go('#/soldes'));
   if (sheetOpen()) { closeAllSheets(); afterSheets(open); } else open();
 }, true);
+// Apprendre (2026-12-23, avec l'utilisateur) : le « ? » d'une page, la tuile et la toque de l'accueil (data-learn, vide : la
+// page) ; pendant l'exercice ils se voient, comme en vrai, et ne mènent nulle part
+document.addEventListener('click', e => {
+  const b = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest?.('[data-learn]'));
+  if (!b || inPractice()) return;
+  buzz(6);
+  go(b.dataset.learn ? learnScreen.lessonHash(b.dataset.learn) : '#/apprendre');
+});
 // Toute modification des données redessine l'écran courant (en gardant le défilement).
 subscribe(keys => {
   if (settings().onboarded) setTimeout(() => { try { checkReserves(); checkLinkInvite(); } catch (e) { console.error(e); } }, 0);
