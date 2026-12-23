@@ -1,7 +1,7 @@
 // Moi › À propos (2026-11-24, avec l'utilisateur) : la confidentialité et les conditions d'utilisation (lisibles hors
 // ligne, les mêmes textes que les pages publiques du site), l'aide (signaler un problème, proposer une idée : WhatsApp,
 // un message prérempli avec la version et le modèle du téléphone, jamais les données), les licences, la version.
-// Les guides d'utilisation viendront plus tard.
+// Apprendre Bougette (2026-12-14) : les leçons (screens/learn.js).
 import { icon } from '../core/icons.js';
 import { wordmark } from '../core/wordmark.js';
 import { buzz, toast, $ } from '../core/ui.js';
@@ -51,7 +51,7 @@ export function render(app, { back, go }) {
   app.innerHTML = `<div class="screen settings no-tabs about-screen">
     ${topbarHTML({ title: 'À propos' })}
     ${sectionHTML({ title: 'Aide', body: `<div class="group">
-      ${ROW('data-guide', 'notebook', 'Comment utiliser Bougette', 'Bientôt : un guide par fonctionnalité')}
+      ${ROW('data-go="#/apprendre"', 'graduation-cap', 'Apprendre Bougette', 'Des leçons courtes, avec un défi à faire')}
       ${ROW('data-bug', 'bug', 'Signaler un problème', 'Sur WhatsApp, avec la version de l’app')}
       ${ROW('data-idea', 'lightbulb', 'Proposer une idée', 'Sur WhatsApp')}
       ${ROW('data-share', 'share-network', 'Partager Bougette', 'Android, iPhone ou ordinateur')}
@@ -66,8 +66,6 @@ export function render(app, { back, go }) {
   wireBack(app, () => back('#/reglages'));
   // sept touchers sur la version ouvrent Développeur (le logo et la version ne sont plus qu'ici, 2026-11-24)
   versionTaps(/** @type {HTMLElement} */ ($('.about [data-version]', app)));
-  // les guides d'utilisation : la place est gardée (2026-11-24, avec l'utilisateur), le contenu viendra (ROADMAP)
-  $('[data-guide]', app).onclick = () => { buzz(6); toast('Les guides arrivent bientôt.'); };
   $('[data-bug]', app).onclick = () => { buzz(6); writeUs('bug'); };
   $('[data-idea]', app).onclick = () => { buzz(6); writeUs('idea'); };
   $('[data-share]', app).onclick = () => { buzz(6); shareApp(); };

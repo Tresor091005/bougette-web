@@ -3,7 +3,7 @@
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
 // Disponible, les dépenses du mois jour par jour face à d'habitude, les échéances à payer, les portefeuilles, les dernières
 // opérations.
-import { settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
+import { inPractice, settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf } from '../core/format.js';
 import { buzz, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
@@ -210,7 +210,8 @@ export function render(app, { go }) {
   const bal = balances();
   // le nom de l'espace ouvert, pour le premier aussi (2026-11-26, avec l'utilisateur : « Bougette » à la place de son nom,
   // ce n'était pas bien)
-  const head = currentSpace().name;
+  // pendant un défi d'Apprendre (2026-12-14) : « Exercice », et la liste des espaces ne s'ouvre pas
+  const head = inPractice() ? 'Exercice' : currentSpace().name;
   const n = unread();
   // les dernières opérations notées (2026-12-12, avec l'utilisateur : le vide sous Portefeuilles) : sans les prévues ni
   // celles à venir, ni celles d'un portefeuille hors du total (comme le Journal sur « Tous ») ; jusqu'à 8, puis autant que la place le permet sans faire défiler (3 au moins), plus bas
@@ -285,7 +286,7 @@ export function render(app, { go }) {
   $('[data-habit]', app).onclick = () => { buzz(6); openHabitSheet(habit, day(t), main, { start: shortDate(p.start), end: shortDate(p.end), today: 'aujourd’hui' }, t); };
   $('[data-inbox]', app).onclick = () => { buzz(6); openInboxSheet(); };
   // la tête de l'espace (D19, 2026-11-21) : un toucher ouvre la liste des espaces
-  $('[data-spaces]', app).onclick = () => { buzz(6); openSpacesSheet({ go: h => { location.hash = h; } }); };
+  $('[data-spaces]', app).onclick = () => { buzz(6); if (inPractice()) return; openSpacesSheet({ go: h => { location.hash = h; } }); };
   const nw = $('[data-new-wallet]', app);
   if (nw) nw.onclick = () => { buzz(6); openAccountSheet(null, { savings: false }); };
 }

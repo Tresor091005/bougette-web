@@ -29,7 +29,7 @@ let PREFIX = SPACE.prefix;
 export const openSpaceId = () => spaceId;
 // Le verrouillage (D16) protège l'app entière : ses préférences sont communes à tous les espaces, comme le style, les mises
 // à jour et la page Développeur ouverte (« dev », 2026-11-21).
-const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo']);
+const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo', 'learned']);
 function read(key, fallback, prefix = PREFIX) {
   try {
     const v = localStorage.getItem(prefix + key);
@@ -126,6 +126,50 @@ export async function openSpace() {
   await mendDues();
   applyLook();
 }
+
+// L'espace d'exercice d'Apprendre (2026-12-14, avec l'utilisateur) : un espace système, en mémoire, construit depuis
+// des commandes fixes (domain/lessons.js), qui prend la place de l'espace ouvert le temps d'un défi. Il n'est dans aucune
+// liste, ne se copie pas, ne se synchronise pas (son identifiant n'est pas celui du registre : syncOn, les copies et les
+// rappels l'ignorent) ; ses préférences sont effacées en sortant. L'espace d'avant reste ouvert à côté et revient tel quel.
+const PRACTICE = 'exercice';
+/** @type {{ session: any, spaceId: string, SPACE: any, PREFIX: string, warn: string } | null} */
+let parked = null;
+export const inPractice = () => !!parked;
+/** @param {any[]} cmds */
+export async function enterPractice(cmds) {
+  if (parked) return;
+  const ses = await openSession({ db: await openWasmDb({ persist: false }), today, detectCurrency: () => 'XOF' });
+  await ses.dispatch(cmds);
+  parked = { session, spaceId, SPACE, PREFIX, warn: storageWarning };
+  spaceId = PRACTICE;
+  SPACE = storageOf(PRACTICE);
+  PREFIX = SPACE.prefix;
+  clearPrefix(PREFIX);
+  session = ses;
+  memo = { state: null };
+  attach(session);
+  syncFormat();
+  applyLook();
+  subscribers.forEach(f => { try { f(ALL); } catch (e) { console.error(e); } });
+}
+export async function leavePractice() {
+  if (!parked) return;
+  const p = parked;
+  parked = null;
+  try { await session.close(); } catch (e) { console.error(e); }
+  clearPrefix(PREFIX);
+  ({ session, spaceId, SPACE, PREFIX } = p);
+  storageWarning = p.warn;
+  memo = { state: null };
+  syncFormat();
+  applyLook();
+  subscribers.forEach(f => { try { f(ALL); } catch (e) { console.error(e); } });
+}
+/** @param {string} prefix */
+function clearPrefix(prefix) {
+  try { Object.keys(localStorage).filter(k => k.startsWith(prefix)).forEach(k => localStorage.removeItem(k)); } catch (e) { /* rien */ }
+}
+const ALL = ['accounts', 'categories', 'tx', 'budgets', 'settings'];
 
 // --- cache des vues (recalculées seulement quand l'état change) ---
 let memo = { state: null };

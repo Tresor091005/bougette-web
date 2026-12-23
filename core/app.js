@@ -4,7 +4,7 @@
 // dock flottant (D9) avec bouton + central, rendu à chaque changement des données.
 import * as soldesScreen from '../screens/soldes.js';
 import { step, backTarget } from '../domain/trail.js';
-import { settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, openCheck, budgetView } from './store.js';
+import { inPractice, settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, openCheck, budgetView } from './store.js';
 import { icon } from './icons.js';
 import { spaceHead } from './avatar.js';
 import { currentSpace } from './spaces.js';
@@ -38,6 +38,7 @@ import * as dataScreen from '../screens/backup.js';
 import * as devScreen from '../screens/developer.js';
 import * as lockScreen from '../screens/lockpage.js';
 import * as spacesScreen from '../screens/spaces.js';
+import * as learnScreen from '../screens/learn.js';
 import { takeThen, isDemo, reopenWith } from './spaces.js';
 import { loadDemo } from './devtools.js';
 import { showLock, isLocked } from '../screens/lock.js';
@@ -95,7 +96,12 @@ const ROUTES = {
   // espaces de données (D19)
   'reglages/espaces': { mod: spacesScreen },
   bienvenue: { mod: onboarding },
+  // Apprendre (2026-12-14) : le chemin des leçons et une leçon, ouverts depuis À propos
+  apprendre: { mod: learnScreen.pathScreen },
+  'apprendre/lecon': { mod: learnScreen.lessonScreen },
 };
+// pendant un défi d'Apprendre, l'espace d'exercice ne montre que les pages du quotidien (ni réglages, ni espaces, ni données)
+const PRACTICE_ROUTES = new Set(['', 'operations', 'mois', 'portefeuilles', 'soldes', 'rapport', 'mois/categorie', 'mois/categories', 'mois/habitudes', 'rapport/categorie', 'rapport/operations', 'apprendre/lecon']);
 // anciennes adresses : Budgets et Analyses ne sont plus des onglets (D9), leur contenu vit dans Mois
 const REDIRECTS = { budgets: 'mois', analyses: 'mois', comptes: 'portefeuilles' };
 // Dock (D9) : Accueil · Journal · + · Budget · Moi ; l'onglet actif en graisse fill (D7).
@@ -153,6 +159,7 @@ function render({ keepScroll = false, y: backY = undefined } = {}) {
   if (onboarded && name === 'bienvenue') { go('#/', { replace: true }); return; }
   if (REDIRECTS[name]) { go('#/' + REDIRECTS[name], { replace: true }); return; }
   if (!ROUTES[name]) name = '';
+  if (inPractice() && !PRACTICE_ROUTES.has(name)) { go('#/', { replace: true }); return; }
   const route = ROUTES[name];
   const same = current && current.name === name;
   const y = window.scrollY;
@@ -252,6 +259,8 @@ window.appBack = () => {
   if (sheetOpen()) { closeTopSheet(); return true; }
   if (current && current.mod.back && current.mod.back()) return true;
   const n = routeName();
+  // Retour sur l'accueil d'un défi : on quitte le défi (pas l'app)
+  if (n === '' && learnScreen.trialOpen()) { learnScreen.endTry(); return true; }
   if (n === '' || n === 'bienvenue') return false;
   back('#/');
   return true;

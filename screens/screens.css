@@ -9,7 +9,7 @@
 .im-h { font: 400 var(--fs-2nd)/1.3 var(--sans); color: var(--ink-2); margin: var(--sp-7) var(--sp-2) var(--sp-3); } /* comme les intertitres des devises */
 .im-none { margin: var(--sp-3) 0 var(--sp-7); } /* « Rien de nouveau » */
 .im-list { display: grid; }
-.im-row { display: flex; align-items: flex-start; gap: var(--sp-6); padding: var(--sp-6) var(--sp-1); border-top: 1px solid var(--line); }
+.im-row { position: relative; display: flex; align-items: flex-start; gap: var(--sp-6); padding: var(--sp-6) var(--sp-1); border-top: 1px solid var(--line); }
 .im-row:first-child { border-top: 0; }
 .im-dot { flex: none; margin-top: 7px; width: 8px; height: 8px; border-radius: 50%; background: var(--c); } /* hors échelle : le point centré sur la première ligne */
 .im-main { flex: 1; min-width: 0; }
@@ -18,6 +18,10 @@
 .im-s { margin-top: var(--sp-1); font-size: var(--fs-2nd); line-height: 1.3; color: var(--ink-2); }
 .im-go { display: flex; align-items: center; gap: var(--sp-1); margin: -4px -4px -8px auto; padding: var(--sp-3) var(--sp-2) var(--sp-4); border: 0; background: none; font: inherit; font-size: var(--fs-2nd); font-weight: 600; color: var(--accent-text); white-space: nowrap; cursor: pointer; }
 .im-go .ic { width: 14px; height: 14px; }
+.im-x { position: absolute; top: 0; right: -11px; display: grid; place-items: center; width: 44px; height: 44px; border: 0; background: none; color: var(--ink-3); cursor: pointer; } /* hors échelle : 44 px au doigt, la croix sur la ligne du titre et au bord droit, hors du flux (le geste reste calé à droite) */
+.im-row:has(.im-x) :is(.im-t, .im-s) { padding-right: 30px; } /* hors échelle : la place de la croix */
+.im-x .ic { width: 16px; height: 16px; }
+.im-all { display: block; margin: var(--sp-6) auto 0; }
 
 /* ================= saisie (D4) ================= */
 .sheet.entry-sheet { height: min(calc(100dvh - var(--sat) - 28px), 820px); }
@@ -1435,3 +1439,70 @@ button.rp-aside .rp-line { display: flex; }
 .sd-line.warn { color: var(--c3); background: color-mix(in srgb, var(--c3) 12%, transparent); }
 .sd-line .ops-chk-s { display: block; margin-top: var(--sp-1); }
 .ops-bal .sd-line { margin-left: auto; margin-right: auto; }
+
+/* Apprendre (2026-12-14) : le chemin des leçons, une leçon (cartes, question, défi), la barre du défi */
+.ln-hero { margin: var(--sp-2) 0 var(--sp-10); color: var(--ink-2); font-size: var(--fs-body); line-height: 1.5; }
+.ln-hero p { margin: 0; }
+.ln-count { font-size: var(--fs-2nd); font-weight: 700; color: var(--accent-text); margin-bottom: var(--sp-3) !important; }
+.ln-path { list-style: none; margin: 0; padding: 0 0 var(--sp-8); position: relative; }
+.ln-node { display: flex; align-items: center; gap: var(--sp-8); margin-bottom: var(--sp-14); position: relative; }
+.ln-node.right { flex-direction: row-reverse; text-align: right; }
+.ln-node:not(:last-child)::after { content: ''; position: absolute; left: 35px; top: 72px; height: 28px; border-left: 3px dashed var(--line); }
+.ln-node.right:not(:last-child)::after { left: auto; right: 35px; }
+.ln-tile { width: 72px; height: 72px; flex: none; border-radius: var(--r-2xl); border: 2px solid var(--line); background: var(--card); color: var(--ink-2); display: grid; place-items: center; box-shadow: 0 4px 0 var(--line); transition: transform .15s var(--ease-out); }
+.ln-tile:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--line); }
+.ln-tile .ic { width: 32px; height: 32px; }
+.ln-node.now .ln-tile { border-color: var(--accent); color: var(--accent-text); background: var(--accent-soft); box-shadow: 0 4px 0 var(--accent); animation: lnPulse 2.4s ease-in-out infinite; }
+.ln-node.done .ln-tile { border-color: var(--gain); color: var(--gain); box-shadow: 0 4px 0 var(--gain); }
+@keyframes lnPulse { 50% { transform: scale(1.05); } }
+.ln-label { display: flex; flex-direction: column; gap: var(--sp-1); min-width: 0; }
+.ln-label b { font-size: var(--fs-section); line-height: 1.25; }
+.ln-num { font-size: var(--fs-2nd); color: var(--ink-3); display: inline-flex; align-items: center; gap: var(--sp-2); }
+.ln-node.right .ln-num { justify-content: flex-end; }
+.ln-ok { width: 16px; height: 16px; color: var(--gain); }
+.ln-lead { font-size: var(--fs-2nd); color: var(--ink-2); }
+.ln-soon { color: var(--ink-3); font-size: var(--fs-2nd); text-align: center; margin: 0 0 var(--sp-12); }
+
+.lesson-screen { display: flex; flex-direction: column; min-height: 100dvh; padding-bottom: 0; }
+.ln-top { display: flex; align-items: center; gap: var(--sp-6); padding: var(--sp-4) 0 var(--sp-6); }
+.ln-bar { flex: 1; height: 10px; border-radius: var(--r-pill); background: var(--line); overflow: hidden; }
+.ln-bar i { display: block; height: 100%; border-radius: var(--r-pill); background: var(--gain); transition: width .4s var(--ease-out); }
+.ln-step { font-size: var(--fs-meta); color: var(--ink-3); }
+.ln-body { flex: 1; animation: rise .35s var(--ease-out); }
+.ln-media { position: relative; border-radius: var(--r-2xl); overflow: hidden; background: var(--accent-soft); margin-bottom: var(--sp-10); display: grid; place-items: center; }
+.ln-media img { display: block; width: 100%; max-height: 44dvh; object-fit: contain; }
+.ln-media:not(.no-shot) { background: #15151a; /* hors échelle : le fond des captures (thème sombre) */ }
+.ln-media .ln-badge { display: none; }
+.ln-media.no-shot { aspect-ratio: 16 / 10; }
+.ln-media.no-shot img { display: none; }
+.ln-media.no-shot .ln-badge { display: grid; place-items: center; width: 96px; height: 96px; border-radius: 50%; background: var(--card); color: var(--accent-text); box-shadow: var(--shadow); animation: pop .4s var(--spring); }
+.ln-media.no-shot .ln-badge .ic { width: 48px; height: 48px; }
+.ln-media.win { background: color-mix(in srgb, var(--gain) 18%, var(--card)); }
+.ln-media.win .ln-badge { color: var(--gain); }
+.ln-title { font-size: var(--fs-sheet); line-height: 1.2; margin: 0 0 var(--sp-6); }
+.ln-text { font-size: var(--fs-body); line-height: 1.6; color: var(--ink-2); }
+.ln-text p { margin: 0 0 var(--sp-6); }
+.ln-text b { color: var(--ink); }
+.ln-ask { font-size: var(--fs-sheet); line-height: 1.25; text-align: center; margin: var(--sp-12) 0 var(--sp-12); }
+.ln-choices { display: flex; flex-direction: column; gap: var(--sp-6); }
+.ln-choice { text-align: left; padding: var(--sp-8); border-radius: var(--r-lg); border: 2px solid var(--line); background: var(--card); color: var(--ink); font-size: var(--fs-body); line-height: 1.35; }
+.ln-choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.ln-choice.right { border-color: var(--gain); background: color-mix(in srgb, var(--gain) 14%, var(--card)); }
+.ln-choice.wrong { border-color: var(--loss); background: color-mix(in srgb, var(--loss) 12%, var(--card)); }
+.ln-why { margin-top: var(--sp-10); padding: var(--sp-7) var(--sp-8); border-radius: var(--r-lg); font-size: var(--fs-body); line-height: 1.5; animation: rise .3s var(--ease-out); }
+.ln-why.good { background: color-mix(in srgb, var(--gain) 14%, var(--card)); }
+.ln-why.bad { background: color-mix(in srgb, var(--loss) 10%, var(--card)); }
+.ln-foot { position: sticky; bottom: 0; display: flex; gap: var(--sp-5); padding: var(--sp-8) 0 calc(var(--sp-8) + var(--sab, 0px)); background: linear-gradient(transparent, var(--paper) 30%); }
+.ln-foot .btn { width: auto; flex: 1; }
+.ln-foot .btn[data-prev] { flex: 0 0 52px; padding: 0; }
+.ln-foot [data-skip] { flex: 0 0 auto; padding: 0 var(--sp-10); }
+.ln-foot .btn .ic { width: 18px; height: 18px; vertical-align: -3px; }
+
+.ln-coach { position: fixed; z-index: 60; left: var(--sp-6); right: var(--sp-6); top: calc(var(--sp-4) + var(--sat, 0px)); display: flex; align-items: center; gap: var(--sp-5); padding: var(--sp-5) var(--sp-5) var(--sp-5) var(--sp-7); border-radius: var(--r-xl); background: var(--ink); color: var(--paper); box-shadow: var(--shadow); animation: rise .3s var(--ease-out); }
+.ln-coach { transition: transform .3s var(--ease-out), opacity .3s; }
+/* une feuille ouverte (la saisie) : la barre du défi se range en haut, la feuille reste entière */
+html.has-sheet .ln-coach:not(.won) { transform: translateY(calc(-100% - var(--sp-8) - var(--sat, 0px))); opacity: 0; pointer-events: none; }
+.ln-coach.won { background: var(--gain); color: #fff; }
+.ln-coach-ic .ic { width: 24px; height: 24px; }
+.ln-coach-t { flex: 1; display: flex; flex-direction: column; font-size: var(--fs-2nd); line-height: 1.35; min-width: 0; }
+.ln-coach-t b { font-size: var(--fs-meta); text-transform: uppercase; letter-spacing: .06em; opacity: .8; }

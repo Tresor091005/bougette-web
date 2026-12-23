@@ -14,6 +14,9 @@ import { createUlid } from '../domain/ulid.js';
 import { sheetOpen } from './ui.js';
 import { keepSkipped } from './review.js';
 
+/** Un rappel de synchro supprimé de la cloche se tait une semaine (2026-12-23) : tes données ne sont pas à l'abri, il revient. */
+const WEEK = 7 * 24 * 3600e3;
+
 const ulid = createUlid({ now: () => Date.now(), random: Math.random });
 const g = /** @type {any} */ (globalThis);
 const android = () => !!g.BougetteGoogle;
@@ -148,7 +151,7 @@ async function run(interactive) {
     setStatus({ error: err.message || String(e), needsAuth });
     // un journal abîmé : la même alerte que la copie du jour, Réparer (D15)
     if (err instanceof BrokenJournal) notify({ key: 'integrity', kind: 'error', title: 'Tes données ont un souci', body: 'Répare-les : on te dit avant ce qui serait perdu.', action: { label: 'Réparer', id: 'heal' } });
-    if (needsAuth) notify({ key: 'sync-auth', kind: 'warn', title: 'Synchro en pause', body: 'Google demande de te reconnecter.', action: { label: 'Reconnecter', id: 'google' } }, { every: 24 * 3600000 });
+    if (needsAuth) notify({ key: 'sync-auth', kind: 'warn', title: 'Synchro en pause', body: 'Google demande de te reconnecter.', action: { label: 'Reconnecter', id: 'google' } }, { every: 24 * 3600000, again: WEEK });
     return { ok: false, error: err.message };
   }
 }
@@ -163,7 +166,7 @@ export function checkLinkInvite() {
   const title = 'Tes données sont seulement sur ce téléphone';
   // déjà là (une ancienne version du message comprise : son texte est remis à jour)
   if (messages().find(m => m.key === 'sync-invite')?.title === title) return;
-  notify({ key: 'sync-invite', kind: 'warn', title, body: 'Garde-les sur Google Drive.', action: { label: 'Lier', id: 'google' } });
+  notify({ key: 'sync-invite', kind: 'warn', title, body: 'Garde-les sur Google Drive.', action: { label: 'Lier', id: 'google' } }, { again: WEEK });
 }
 
 /**

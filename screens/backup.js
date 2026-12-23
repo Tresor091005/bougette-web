@@ -14,7 +14,7 @@ import { esc, shortDate, iso, dayLabel, today, addDays } from '../core/format.js
 import { inspect, restore, verifyData, healPlan, heal, stateAt, firstDay, lastReturn, stay } from '../core/backup.js';
 import { pickDate } from './pickers.js';
 import { driveJournal } from '../core/cloud.js';
-import { messages, markAllRead, resolve } from '../core/inbox.js';
+import { messages, markAllRead, resolve, remove, removable } from '../core/inbox.js';
 import { googleAvailable, account } from '../core/google.js';
 import { syncLine } from './google.js';
 import { startOverFlow } from './spaces.js';
@@ -186,26 +186,42 @@ export async function mountGoBack(host) {
   if (u && undo) u.onclick = async () => { if (await askRestore(undo.text, 'tes données d’avant le dernier retour')) paint(); };
 }
 
-/** Messages de la cloche. Les ouvrir les marque lus. */
+/**
+ * Messages de la cloche. Les ouvrir les marque lus. Chacun a sa croix, et « Tout effacer » à partir de deux (2026-12-23, avec
+ * l'utilisateur : on ne pouvait pas les supprimer) ; supprimé, c'est supprimé : pas d'« Annuler ». Des données abîmées
+ * n'ont pas de croix.
+ */
 export function openInboxSheet() {
-  const list = messages();
   // piste B (2026-11-21, avec l'utilisateur, D15 ; les cartes de la piste A chargeaient trop) : une ligne par message,
   // un point de couleur (rouge problème, ambre à faire, vert réussite, gris information), le titre, une phrase pâle
   // dessous, le geste en lien sur sa propre ligne, calé à droite, avec un chevron ; une ligne de séparation entre deux messages. « À faire » : ce qui attend un geste, les problèmes d'abord ; « Pour info » : le reste.
   const DOT = { error: 'var(--loss)', warn: 'var(--c3)', ok: 'var(--gain)', info: 'var(--ink-3)' };
-  const items = list.map((m, i) => ({ m, i }));
-  const todo = items.filter(({ m }) => m.kind === 'error' || m.kind === 'warn' || (m.kind === 'ok' && m.action))
-    .sort((a, b) => Number(b.m.kind === 'error') - Number(a.m.kind === 'error'));
-  const info = items.filter(x => !todo.includes(x));
-  const msgHTML = (/** @type {{ m: import('../core/inbox.js').Message, i: number }} */ { m, i }) =>
-    `<div class="im-row${m.read ? '' : ' new'}"><span class="im-dot" style="--c:${DOT[m.kind] || DOT.info}"></span>
-      <div class="im-main"><div class="im-t">${esc(m.title)}</div>${m.body ? `<div class="im-s">${esc(m.body)}</div>` : ''}
-      ${m.action ? `<button type="button" class="im-go" data-act="${i}" aria-label="${esc(m.action.label)} : ${esc(m.title)}">${esc(m.action.label)}${icon('caret-right')}</button>` : ''}</div></div>`;
-  const s = openSheet(`${sheetHead({ title: 'Notifications' })}
-    ${list.length ? `${todo.length ? `<h3 class="im-h">À faire</h3><div class="im-list">${todo.map(msgHTML).join('')}</div>` : ''}
-      ${info.length ? `<h3 class="im-h">Pour info</h3><div class="im-list">${info.map(msgHTML).join('')}</div>` : ''}`
-      : '<p class="muted im-none">Rien de nouveau.</p>'}`, { label: 'Notifications' });
-  markAllRead();
+  // non lus à l'ouverture : ils gardent leur titre appuyé tant que la feuille est ouverte
+  const fresh = new Set(messages().filter(m => !m.read).map(m => m.key));
+  const s = openSheet(`${sheetHead({ title: 'Notifications' })}<div data-im></div>`, { label: 'Notifications' });
+  const paint = () => {
+    const list = messages();
+    const items = list.map((m, i) => ({ m, i }));
+    const todo = items.filter(({ m }) => m.kind === 'error' || m.kind === 'warn' || (m.kind === 'ok' && m.action))
+      .sort((a, b) => Number(b.m.kind === 'error') - Number(a.m.kind === 'error'));
+    const info = items.filter(x => !todo.includes(x));
+    const msgHTML = (/** @type {{ m: import('../core/inbox.js').Message, i: number }} */ { m, i }) =>
+      `<div class="im-row${fresh.has(m.key) ? ' new' : ''}"><span class="im-dot" style="--c:${DOT[m.kind] || DOT.info}"></span>
+        <div class="im-main"><div class="im-t">${esc(m.title)}</div>${m.body ? `<div class="im-s">${esc(m.body)}</div>` : ''}
+        ${m.action ? `<button type="button" class="im-go" data-act="${i}" aria-label="${esc(m.action.label)} : ${esc(m.title)}">${esc(m.action.label)}${icon('caret-right')}</button>` : ''}</div>
+        ${removable(m) ? `<button type="button" class="im-x" data-rm="${i}" aria-label="Supprimer : ${esc(m.title)}">${icon('x')}</button>` : ''}</div>`;
+    const all = list.filter(removable).map(m => m.key);
+    $('[data-im]', s.el).innerHTML = list.length ? `${todo.length ? `<h3 class="im-h">À faire</h3><div class="im-list">${todo.map(msgHTML).join('')}</div>` : ''}
+      ${info.length ? `<h3 class="im-h">Pour info</h3><div class="im-list">${info.map(msgHTML).join('')}</div>` : ''}
+      ${all.length > 1 ? '<button type="button" class="link im-all" data-rm-all>Tout effacer</button>' : ''}`
+      : '<p class="muted im-none">Rien de nouveau.</p>';
+    const drop = (/** @type {string[]} */ keys) => { buzz(8); remove(keys); paint(); };
+    $$('[data-rm]', s.el).forEach(b => (b.onclick = () => drop([list[Number(b.dataset.rm)].key])));
+    const rmAll = $('[data-rm-all]', s.el);
+    if (rmAll) rmAll.onclick = () => drop(all);
+    wire(list);
+  };
+  const wire = (/** @type {import('../core/inbox.js').Message[]} */ list) =>
   $$('[data-act]', s.el).forEach(b => (b.onclick = async () => {
     const m = list[Number(b.dataset.act)];
     if (!m || !m.action) return;
@@ -230,4 +246,6 @@ export function openInboxSheet() {
       setTimeout(() => window.dispatchEvent(new CustomEvent('bougette:reserve', { detail: { id } })), 280);
     }
   }));
+  paint();
+  markAllRead();
 }

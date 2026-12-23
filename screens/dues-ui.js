@@ -9,8 +9,8 @@
 // les actions du moment restent en clair (Confirmer, Passer). Rien ne s'écrit tout seul. « Échéances terminées » (2026-11-12) : en bas de
 // Budget, celles qui n'ont plus rien à régler ni à venir, pour les relire (leur page, en lecture seule).
 import { DUE, RES } from '../domain/words.js';
-import { account, category, dueItems, endedDues, budgetReport, duesUntil, settings } from '../core/store.js';
-import { esc, today, money, period } from '../core/format.js';
+import { account, category, dueItems, endedDues, budgetReport, duesUntil } from '../core/store.js';
+import { esc, today, money, shortDate } from '../core/format.js';
 import { chip, buzz, $, $$ } from '../core/ui.js';
 import { accountPill, fillsHTML } from './pickers.js';
 import { openDueSheet, dueHref, endedLabel, dueMoney, dueTitle, dayShort } from './due-page.js';
@@ -112,15 +112,15 @@ export const allDuesScreen = {
   /** @param {HTMLElement} app @param {any} ctx */
   render(app, ctx) {
     const items = dueItems();
-    // l'intro (2026-11-20, avec l'utilisateur, comme « Tous les budgets ») : ce qui reste à payer ce mois-ci, les retards,
-    // ce qui rentre en face
+    // l'intro (2026-11-20, avec l'utilisateur, comme « Tous les budgets ») : ce qui reste à payer, les retards, ce qui rentre
+    // en face ; ce mois-ci, ou jusqu'à la date choisie pour Disponible (2026-12-23, avec l'utilisateur : la tuile « À payer
+    // d'ici le 4 févr » disait 47 000 F, la page 800 F)
     const rep = budgetReport(), cur = rep.cur;
     const late = items.filter(d => d.state === 'late').length;
-    const end = period(today(), settings().monthStart).end;
-    const inflow = duesUntil(end).filter(d => d.kind === 'income' && !d.paused && d.currency === cur).reduce((n, d) => n + d.amount, 0);
+    const inflow = duesUntil(rep.until).filter(d => d.kind === 'income' && !d.paused && d.currency === cur).reduce((n, d) => n + d.amount, 0);
     const sub = [late ? `<span class="loss">dont ${late} en retard</span>` : '', inflow ? `${money(inflow, { cur })} à recevoir` : ''].filter(Boolean).join(' · ');
     app.innerHTML = listPageHTML({ title: DUE.Many, fab: DUE.New,
-      intro: items.length ? { label: 'Encore à payer ce mois-ci', big: money(rep.inMonth.toPay, { cur }), sub } : null,
+      intro: items.length ? { label: rep.held ? `À payer d’ici le ${shortDate(rep.until)}` : 'Encore à payer ce mois-ci', big: money(rep.toPay, { cur }), sub } : null,
       body: sectionHTML({ cls: 'b-dues', body: items.length ? `<div class="group">${items.map(d => rowHTML(d)).join('')}</div>` : emptyState('Rien à régler pour l’instant') }),
       ended: endedSectionHTML(endedDues()) });
     wireListPage(app, ctx, () => openDueSheet({ openEntry: ctx.openEntry }));

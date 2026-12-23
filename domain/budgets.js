@@ -751,8 +751,8 @@ export function budgetReport(s, today) {
   const res = reserved(list.filter(x => x.window.start <= until), cur, parentOfIn(s), dues, { start: month.start, end: until }, held);
   const total = countedTotal(s, cur);
   const toPay = dues.reduce((n, d) => n + d.amount, 0);
-  // les mêmes chiffres pour le mois seul (inMonth) : ce que lisent les pages du mois (« Reste dans tes budgets », « Encore à
-  // payer ce mois-ci ») et « Ton argent tient » de l'accueil, qui ne regardent pas plus loin que la fin du mois
+  // les mêmes chiffres pour le mois seul (inMonth) : ce que lisent « Reste dans tes budgets » et, sans date choisie, « Ton
+  // argent tient » de l'accueil, qui ne regardent pas plus loin que la fin du mois
   let inMonth = { toPay, inBudgets: res - toPay };
   if (held) {
     const mDues = dues.filter(d => d.date <= month.end);

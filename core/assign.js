@@ -6,13 +6,14 @@
 // (2026-12-11, avec l'utilisateur). Préférences du téléphone, pas le journal.
 import { pref } from './store.js';
 import { money, shortDate, today } from './format.js';
-import { notify, resolve } from './inbox.js';
+import { messages, notify, resolve } from './inbox.js';
 
 /** @typedef {{ amount: number, n: number, since: string }} ToAssign */
 
 /** Une rentrée laissée pour plus tard. @param {number} amount (monnaie principale) */
 export function remindLater(amount) {
-  const cur = /** @type {ToAssign|null} */ (pref('toAssign'));
+  // rappel supprimé de la cloche (2026-12-23) : on ne veut plus de ces rentrées-là, on repart de celle-ci
+  const cur = messages().some(m => m.key === 'assign') ? /** @type {ToAssign|null} */ (pref('toAssign')) : null;
   const next = { amount: (cur?.amount || 0) + amount, n: (cur?.n || 0) + 1, since: cur?.since || today() };
   pref('toAssign', next);
   notify({
