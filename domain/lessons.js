@@ -229,6 +229,16 @@ export const LESSONS = [
   },
 ];
 
+// « : », « ? », les guillemets et le F d'un montant restent avec leur mot : une ligne ne commence jamais par eux
+const tied = (/** @type {string} */ t) => t.replace(/ (?=[:;?!»])/g, '\u00a0').replace(/« /g, '«\u00a0').replace(/(\d) (?=\d{3}|F)/g, '$1\u00a0');
+for (const l of LESSONS) {
+  l.answer = tied(l.answer);
+  l.real.title = tied(l.real.title);
+  l.real.say = tied(l.real.say);
+  for (const s of l.steps) s.say = tied(s.say);
+  for (const q of l.sort || []) Object.assign(q, { text: tied(q.text), why: tied(q.why) });
+}
+
 /** @param {string} id */
 export const lessonOf = id => LESSONS.find(l => l.id === id) || null;
 
