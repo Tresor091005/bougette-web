@@ -2,7 +2,7 @@
 // d'une règle qui se répète (« Sans fin », « Jusqu’au 30 juin », « 12 fois »), le texte sous le montant, et l'enregistrement
 // — ce que créait la feuille d'une nouvelle opération programmée (plan-create.js : la question « La préparer ? », la
 // jumelle, la création).
-import { pref, account } from '../../core/store.js';
+import { pref, account, openSpaceId } from '../../core/store.js';
 import { buzz, shake, reducedMotion, afterSheets } from '../../core/ui.js';
 import { RES } from '../../domain/words.js';
 import { createPlanned } from '../plan-create.js';
@@ -84,9 +84,11 @@ export async function savePlan(E) {
   pref('lastAccount', st.accountId);
   // comme une opération : coche dessinée, puis la feuille descend ; ensuite seulement la suite (la nouvelle, une fiche d'épargne)
   goBtn.classList.add('done');
+  const here = openSpaceId();
   await new Promise(done => setTimeout(done, reducedMotion() ? 0 : 320));
   s.close();
   afterSheets(() => {
+    if (openSpaceId() !== here) return; // l'exercice d'Apprendre s'est fermé entre-temps
     if (later) later();
     if (made && E.onCreated) { try { E.onCreated(made); } catch (e) { console.error(e); } }
   });

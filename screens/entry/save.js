@@ -1,7 +1,7 @@
 // Enregistrer (le bouton du bas) : la vérification d'un solde, ou l'opération (ajoutée, modifiée, échéance confirmée, ou
 // programmée : plan.js),
 // puis ce qui suit (répartir une rentrée, donner une destination à l'argent mis de côté).
-import { addTx, updateTx, confirmDue, account, pref, checkWallet, available, settings } from '../../core/store.js';
+import { addTx, updateTx, confirmDue, account, pref, checkWallet, available, settings, openSpaceId } from '../../core/store.js';
 import { buzz, shake, reducedMotion, afterSheets, confirmSheet } from '../../core/ui.js';
 import { money } from '../../core/format.js';
 import { farFromPlanned, entryDraft } from '../../domain/entry-rules.js';
@@ -55,9 +55,10 @@ export async function save(E, openEntry) {
   // les frais d'un virement, enregistrés avec lui (2026-12-11)
   const fee = feeToSave(E);
   const write = editing ? updateTx(tx.id, data) : due ? confirmDue(due, data) : addTx(data, { fee });
-  const closeIn = reducedMotion() ? 0 : 320;
+  const closeIn = reducedMotion() ? 0 : 320, here = openSpaceId();
   setTimeout(() => s.close(), closeIn);
-  const done = await write;
+  // l'exercice d'Apprendre peut se fermer entre-temps : la suite ne passe pas dans l'espace d'à côté
+  const done = await write && openSpaceId() === here;
   if (done && E.onSaved) { try { E.onSaved(); } catch (e) { console.error(e); } }
   // de l'argent mis de côté (virement vers un portefeuille d'épargne, D17) donne une destination à l'argent arrivé
   if (done && data.type === 'transfer' && account(data.toAccountId)?.savings) {
@@ -67,7 +68,7 @@ export async function save(E, openEntry) {
   // (portefeuille compté dans le total, monnaie principale), une fois la saisie redescendue
   const w = account(data.accountId);
   if (done && !editing && data.type === 'income' && w && !w.excluded && !w.savings && w.currency === settings().currency) {
-    setTimeout(() => afterSheets(() => openIncomeSheet({
+    setTimeout(() => afterSheets(() => openSpaceId() === here && openIncomeSheet({
       amount: data.amount, cur: w.currency, available: available(), walletId: w.id, openEntry, openAccountSheet,
     })), closeIn + (reducedMotion() ? 0 : 520));
   }

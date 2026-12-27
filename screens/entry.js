@@ -42,7 +42,7 @@ import { pickWhen, whenPhrase } from './when-sheet.js';
 import { pickEnd } from './due-page.js';
 import { monthlyHabit } from '../domain/when.js';
 import { openAccountSheet, openCheckSheet } from './accounts.js';
-import { entryState, checking, cur, dirty, planning, syncMode } from './entry/state.js';
+import { entryState, checking, cur, dirty, planning, planCat, syncMode } from './entry/state.js';
 import { endLabel } from './entry/plan.js';
 import { paintAmount } from './entry/amount.js';
 import { paintCats } from './entry/cats.js';
@@ -60,6 +60,18 @@ function dateLabel(d) {
   // une autre année que l'année en cours : on l'écrit (« Mer 31 déc 2025 »)
   const y = d.slice(0, 4) !== today().slice(0, 4) ? ` ${d.slice(0, 4)}` : '';
   return s.charAt(0).toUpperCase() + s.slice(1) + y;
+}
+
+/** La dernière saisie ouverte. @type {import('./entry/state.js').Entry|null} */
+let shown = null;
+/**
+ * Ce que dit la saisie ouverte, en lecture seule ; null si aucune (Apprendre, « J'essaie » : les cases qui se cochent).
+ * was : le montant d'avant, quand on modifie.
+ */
+export function entryNow() {
+  if (!shown || !shown.el.closest('.layer.open')) return null;
+  const { st, opType, editing, tx } = shown;
+  return { type: opType, amount: st.amount, cat: planning(shown) ? planCat(shown) : st.categoryId, from: st.accountId, to: st.toAccountId, name: st.note, planning: planning(shown), editing, was: editing ? tx.amount : 0 };
 }
 
 // copy : une opération à refaire (Dupliquer, depuis sa fiche) — nouvelle saisie remplie comme elle, à la date du jour.
@@ -232,6 +244,7 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
   });
 
   refresh();
+  shown = E;
 
   if (held) $$('.type-seg button', el).forEach(b => { b.disabled = true; });
   // mettre de côté : pas de dépense ; un revenu arrive sur l'épargne, un virement y va depuis le portefeuille de départ

@@ -1,22 +1,25 @@
-// Apprendre (2026-12-14, refait le 2026-12-23 avec l'utilisateur : « la première page n'a rien d'attrayant ») : débuter, un
-// geste à la fois, et se débloquer (« comment je fais pour… »). La page : la prochaine leçon en grand, avec son film, puis
-// tous les gestes en tuiles ; la loupe les cherche. Une leçon : Regarde (le film), À toi (le même geste, dans l'espace
-// d'exercice), « Ça va où ? » là où on confond, puis pour de vrai, dans son carnet.
-// « À toi » : l'app elle-même, avec les données d'exercice (store.enterPractice) ; la consigne reste en haut, au-dessus des
-// feuilles, et le bon bouton s'éclaire quand on hésite ou qu'on touche à côté (screens/guide.js), sans jamais bloquer.
-// Quitter ou réussir ramène l'espace de l'utilisateur, tel qu'il était. Ni pièces ni points.
+// Apprendre (2026-12-14, refait le 2026-12-23, puis le 2026-12-27 avec l'utilisateur : « est-ce qu'on répond à des questions de
+// l'utilisateur ? », « notre format force trop la personne à faire l'action »). La page : ce que les gens se disent, dans leurs
+// mots — des soucis (« Ça te parle ? »), en cartes, le prochain ouvert avec son film ; des moments (« Ça vient d'arriver ? »), en
+// lignes ; la loupe les cherche. Une leçon : Regarde (le film et la réponse), J'essaie, « Ça va où ? » là où on confond, puis pour
+// de vrai, dans son carnet.
+// « J'essaie » : la liste d'abord, comme un menu (où aller, quoi toucher), et « OK, j'y vais » ouvre l'app elle-même avec les
+// données d'exercice (store.enterPractice). La liste reste en haut, au-dessus des feuilles, en cases qui se cochent d'après ce que
+// l'écran montre (domain/lessons.js, ticks) : aucun ordre, aucune valeur imposés, on touche partout, rien ne s'éclaire tout seul.
+// Toucher une case montre où c'est. Tout coché : « Continuer » attend qu'on ait fini de regarder.
+// Quitter ou continuer ramène l'espace de l'utilisateur, tel qu'il était. Ni pièces ni points.
 import { icon, catIcon } from '../core/icons.js';
-import { buzz, toast, $, $$, closeAllSheets, afterSheets, reducedMotion } from '../core/ui.js';
-import { topbarHTML, wireBack } from './parts.js';
-import { LESSONS, lessonOf, practiceCommands } from '../domain/lessons.js';
-import { pref, enterPractice, leavePractice, inPractice, transactions, accounts, account, balances, subscribe } from '../core/store.js';
+import { buzz, toast, $, $$, openSheet, closeAllSheets, settleSheets, afterSheets, reducedMotion } from '../core/ui.js';
+import { topbarHTML, wireBack, rowHTML } from './parts.js';
+import { LESSONS, lessonOf, practiceCommands, ticks } from '../domain/lessons.js';
+import { pref, enterPractice, leavePractice, inPractice, transactions, accounts, balances, schedules, budgetReport } from '../core/store.js';
 import { today, money, esc } from '../core/format.js';
 import { pauseCloud, resumeCloud } from '../core/cloud.js';
 import { pauseCopies, resumeCopies } from '../core/backup.js';
 import { currentSpace } from '../core/spaces.js';
 import { spaceHead } from '../core/avatar.js';
 import { filmHTML, filmSay, playFilm } from './film.js';
-import { nextStep, reachable } from './guide.js';
+import { screenNow, whereIs, reachable } from './guide.js';
 
 /** @typedef {import('../domain/lessons.js').Lesson} Lesson */
 /** @typedef {{ go: (h: string, o?: any) => void, back: (f?: string) => void, openEntry: (o?: any) => void }} Ctx */
@@ -33,6 +36,8 @@ export function nextLesson(after = '') {
 }
 /** @param {Lesson} L @returns {Stage[]} */
 const stages = L => ['film', 'try', ...(L.sort ? [/** @type {Stage} */ ('sort')] : []), 'real'];
+/** Le compte d'une rubrique, « 1 sur 3 ». @param {Lesson[]} list */
+const doneOf = list => `${list.filter(l => learned().includes(l.id)).length} sur ${list.length}`;
 /** L'adresse d'une leçon, à une étape (#/apprendre/lecon?id=noter&s=2). @param {string} id @param {number} [s] */
 export const lessonHash = (id, s = 0) => `#/apprendre/lecon?id=${id}${s ? `&s=${s}` : ''}`;
 const headHTML = (cls = '') => `<span class="ln-head${cls ? ` ${cls}` : ''}" aria-hidden="true">${spaceHead(currentSpace())}</span>`;
@@ -40,36 +45,43 @@ const headHTML = (cls = '') => `<span class="ln-head${cls ? ` ${cls}` : ''}" ari
 // ---------- la page ----------
 const fold = (/** @type {string} */ t) => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[’']/g, ' ');
 
+const KINDS = /** @type {const} */ ([['souci', 'Ça te parle ?'], ['moment', 'Ça vient d’arriver ?']]);
+
 export const pathScreen = {
   /** @param {HTMLElement} app @param {Ctx} ctx */
   render(app, { back, go }) {
     const done = learned(), next = nextLesson();
-    const n = LESSONS.filter(l => done.includes(l.id)).length;
-    const tile = (/** @type {Lesson} */ l) => `<button type="button" class="ln-tile" data-lesson="${l.id}" style="--c:var(--${l.tint})">${icon(l.icon)}${
-      done.includes(l.id) ? `<span class="ln-ok">${icon('check')}<span class="sr">Fait</span></span>` : ''}<b>${l.title}</b></button>`;
+    const ok = (/** @type {Lesson} */ l) => (done.includes(l.id) ? `<span class="ln-ok">${icon('check')}<span class="sr">Fait</span></span>` : '');
+    // la prochaine, ouverte à sa place dans sa rubrique ; un souci, une carte ; un moment, une ligne
+    const hero = (/** @type {Lesson} */ l) => `<button type="button" class="ln-hero" data-lesson="${l.id}"><span class="ln-hero-t"><b>${l.ask}</b><small>1 minute</small><span class="ln-cta">Regarder</span></span>${filmHTML(l.id)}</button>`;
+    const card = (/** @type {Lesson} */ l) => `<button type="button" class="ln-tile" data-lesson="${l.id}" style="--c:var(--${l.tint})"><b>${l.ask}</b>${icon(l.icon)}${ok(l)}</button>`;
+    const line = (/** @type {Lesson} */ l) => rowHTML({ attrs: `data-lesson="${l.id}"`, pill: `<span class="pill" style="--c:var(--${l.tint})">${icon(l.icon)}</span>`, title: l.ask, end: ok(l) || `<span class="end">${icon('caret-right')}</span>` });
+    const part = (/** @type {string} */ kind, /** @type {string} */ title) => {
+      const all = LESSONS.filter(l => l.kind === kind), list = all.map(l => (l === next ? '' : (kind === 'souci' ? card : line)(l))).join('');
+      return `<div class="ln-ch"><h2>${title}</h2><span>${doneOf(all)}</span></div>${next?.kind === kind ? hero(next) : ''}
+        <div class="${kind === 'souci' ? 'ln-cards' : 'group plain-list ln-lines'}">${list}</div>`;
+    };
     app.innerHTML = `<div class="screen no-tabs learn-screen">
-      ${topbarHTML({ title: 'Apprendre', right: `<button type="button" class="iconbtn" data-find aria-label="Chercher un geste" aria-expanded="false">${icon('magnifying-glass')}</button>` })}
+      ${topbarHTML({ title: 'Apprendre', right: `<button type="button" class="iconbtn" data-find aria-label="Chercher" aria-expanded="false">${icon('magnifying-glass')}</button>` })}
       <div class="search ln-find" data-findbox hidden>${icon('magnifying-glass')}<input type="search" data-q placeholder="Comment je fais pour…" enterkeyhint="search" autocomplete="off" aria-label="Comment je fais pour…"></div>
-      ${next ? `<button type="button" class="ln-hero" data-lesson="${next.id}"><span class="ln-hero-t"><b>${next.title}</b><small>1 minute</small><span class="ln-cta">Regarder</span></span>${filmHTML(next.id)}</button>` : ''}
-      <div class="ln-ch"><h2>Les bases</h2><span>${n} sur ${LESSONS.length}</span></div>
-      <div class="ln-grid">${LESSONS.map(tile).join('')}</div>
+      ${KINDS.map(([k, t]) => part(k, t)).join('')}
       <p class="muted ln-none" data-none hidden>Pas encore de leçon pour ça.</p>
     </div>`;
     wireBack(app, () => back('#/'));
     $$('[data-lesson]', app).forEach(b => (b.onclick = () => { buzz(6); go(lessonHash(b.dataset.lesson)); }));
     const film = $('.film', app);
     if (film) playFilm(film);
-    // la loupe : les gestes qui répondent, le reste s'efface
+    // la loupe : les leçons qui répondent, le reste s'efface
     const btn = $('[data-find]', app), box = $('[data-findbox]', app), q = /** @type {HTMLInputElement} */ ($('[data-q]', app));
     const paint = () => {
       const words = fold(q.value).split(/\s+/).filter(Boolean), on = !box.hidden && words.length > 0;
       let hits = 0;
       LESSONS.forEach(l => {
-        const text = fold(`${l.title} ${l.find}`), ok = !on || words.every(w => text.includes(w));
-        if (ok) hits++;
-        $(`.ln-tile[data-lesson="${l.id}"]`, app).hidden = !ok;
+        const text = fold(`${l.ask} ${l.answer} ${l.find}`), yes = !on || words.every(w => text.includes(w));
+        if (yes) hits++;
+        $(`[data-lesson="${l.id}"]`, app).hidden = !yes;
       });
-      $$('.ln-hero, .ln-ch', app).forEach(e => { e.hidden = on; });
+      $$('.ln-ch', app).forEach(e => { e.hidden = on; });
       $('[data-none]', app).hidden = hits > 0;
     };
     btn.onclick = () => { buzz(6); box.hidden = !box.hidden; btn.setAttribute('aria-expanded', String(!box.hidden)); if (!box.hidden) q.focus(); else q.value = ''; paint(); };
@@ -85,7 +97,7 @@ export const lessonScreen = {
     const L = lessonOf(p.get('id') || '');
     if (!L) { ctx.go('#/apprendre', { replace: true }); return; }
     const all = stages(L), i = Math.min(Math.max(0, Number(p.get('s')) || 0), all.length - 1);
-    // « À toi » n'a pas de page à lui : c'est l'app, dans l'espace d'exercice
+    // « J'essaie » n'a pas de page à lui : c'est l'app, dans l'espace d'exercice
     const at = all[i] === 'try' ? 'film' : all[i], k = all.indexOf(at);
     app.innerHTML = `<div class="screen no-tabs lesson-screen">
       <div class="ln-top"><button type="button" class="iconbtn edge-l" data-close aria-label="Fermer la leçon">${icon('x')}</button>
@@ -100,25 +112,30 @@ export const lessonScreen = {
   },
 };
 
-/** Regarde. @param {HTMLElement} body @param {Lesson} L @param {Ctx} ctx */
+/** Regarde : ce qu'on se dit, le film (les consignes y sont, à côté du doigt), la réponse. @param {HTMLElement} body @param {Lesson} L @param {Ctx} ctx */
 function paintFilm(body, L, ctx) {
-  body.innerHTML = `<h1 class="sr">${L.title}. ${filmSay(L.id)}.</h1>
-    <div class="ln-stage">${filmHTML(L.id)}</div>
-    <p class="ln-cap" data-cap aria-hidden="true"></p>
-    <button type="button" class="btn primary" data-try>À toi</button>`;
-  const cap = $('[data-cap]', body);
-  let last = '';
-  playFilm($('.film', body), say => {
-    const t = say || `${L.end}.`;
-    if (t === last) return;
-    last = t;
-    cap.innerHTML = `<span>${t}</span>`;
-  });
-  const btn = /** @type {HTMLButtonElement} */ ($('[data-try]', body));
-  btn.onclick = () => { buzz(8); btn.disabled = true; startTry(L, ctx).then(ok => { if (!ok) btn.disabled = false; }); };
+  body.innerHTML = `<h1 class="ln-ask">«&nbsp;${L.ask}&nbsp;»</h1>
+    <button type="button" class="ln-stage" data-stage aria-label="Arrêter le film">${filmHTML(L.id)}<span class="ln-play">${icon('play')}</span></button>
+    <p class="ln-ans">${L.answer}<span class="sr"> ${filmSay(L.id)}.</span></p>
+    <button type="button" class="btn primary" data-try>J’essaie</button>`;
+  // toucher le film l'arrête, le toucher encore le relance ; il attend un toucher s'il ne peut pas partir seul
+  const stage = $('[data-stage]', body);
+  const film = playFilm($('.film', body), off => { stage.classList.toggle('off', off); stage.setAttribute('aria-label', off ? 'Lancer le film' : 'Arrêter le film'); });
+  stage.onclick = () => { buzz(4); film.toggle(); };
+  $('[data-try]', body).onclick = () => { buzz(8); openMenu(L, ctx); };
 }
 
-const KINDS = /** @type {const} */ ([['expense', 'Dépense', 'arrow-up'], ['transfer', 'Virement', 'arrows-left-right'], ['income', 'Revenu', 'arrow-down']]);
+/** Avant l'écran : où aller et quoi toucher, comme un menu ; « OK, j'y vais » ouvre l'app. @param {Lesson} L @param {Ctx} ctx */
+function openMenu(L, ctx) {
+  const s = openSheet(`<div class="ln-menu"><h2 class="sheet-title">Où aller</h2>
+    <ol>${L.steps.map(x => `<li><span class="pill ${x.icon === 'plus' ? 'ln-plus' : 'acc'}">${icon(x.icon)}</span>${x.say}</li>`).join('')}</ol>
+    <p>Tu peux toucher partout : rien ne compte ici.</p>
+    <button type="button" class="btn primary" data-ok>OK, j’y vais</button></div>`, { label: 'Où aller' });
+  const ok = /** @type {HTMLButtonElement} */ ($('[data-ok]', s.el));
+  ok.onclick = () => { buzz(8); ok.disabled = true; s.close(); afterSheets(() => startTry(L, ctx)); };
+}
+
+const BINS = /** @type {const} */ ([['expense', 'Dépense', 'arrow-up'], ['transfer', 'Virement', 'arrows-left-right'], ['income', 'Revenu', 'arrow-down']]);
 /** Ça va où ? Des situations à ranger, d'un toucher ou en les faisant glisser. @param {HTMLElement} body @param {Lesson} L @param {() => void} next */
 function paintSort(body, L, next) {
   const list = L.sort || [];
@@ -128,10 +145,10 @@ function paintSort(body, L, next) {
   const paint = () => {
     if (i >= list.length) { next(); return; }
     const q = list[i];
-    body.innerHTML = `<h1 class="ln-ask">Ça va où ?</h1>
+    body.innerHTML = `<h1 class="ln-q">Ça va où ?</h1>
       <div class="ln-deck">${card(list[i + 1], 'next')}${card(q, 'cur')}</div>
       <p class="ln-why" data-why aria-live="polite"></p>
-      <div class="ln-bins">${KINDS.map(([k, t, ic]) => `<button type="button" data-bin="${k}">${icon(ic)}${t}</button>`).join('')}</div>`;
+      <div class="ln-bins">${BINS.map(([k, t, ic]) => `<button type="button" data-bin="${k}">${icon(ic)}${t}</button>`).join('')}</div>`;
     const c = $('.ln-card.cur', body), bins = $$('[data-bin]', body), why = $('[data-why]', body);
     let settled = false;
     const pick = (/** @type {string} */ k) => {
@@ -176,144 +193,182 @@ function paintSort(body, L, next) {
   paint();
 }
 
-/** Et pour de vrai : la leçon est faite ; le même geste, dans son carnet. @param {HTMLElement} body @param {Lesson} L @param {Ctx} ctx */
+/** Et pour de vrai : la leçon est faite, ce qu'elle a changé, et le même geste dans son carnet. @param {HTMLElement} body @param {Lesson} L @param {Ctx} ctx */
 function paintReal(body, L, ctx) {
   markLearned(L.id);
   const { title, say, label, act } = L.real;
-  body.innerHTML = `<div class="ln-real">${headHTML('big')}<h1>${title}</h1><p>${say}</p></div>
+  const rows = made?.id === L.id ? made.rows : [];
+  made = null;
+  body.innerHTML = `<div class="ln-real">${headHTML('big')}
+      ${rows.length ? `<div class="ln-got"><p>${icon('check')}${L.end}</p>${rows.map((r, k) => `<div class="ln-bal"><span>${esc(r.name)}</span><b data-n="${k}">${money(r.from, { cur: r.cur })}</b></div>`).join('')}</div>` : ''}
+      <h1>${title}</h1><p>${say}</p></div>
     <div class="ln-foot"><button type="button" class="btn secondary" data-later>Plus tard</button><button type="button" class="btn primary" data-go-real>${label}</button></div>`;
+  countTo($$('[data-n]', body), rows);
   $('[data-later]', body).onclick = () => { buzz(6); ctx.go('#/apprendre', { replace: true }); };
   $('[data-go-real]', body).onclick = () => {
     buzz(8);
-    if (act === 'journal' || act === 'soldes') { ctx.go(act === 'journal' ? '#/operations' : '#/soldes'); return; }
+    const page = { journal: '#/operations', soldes: '#/soldes', rapport: '#/rapport' }[/** @type {string} */ (act)];
+    if (page) { ctx.go(page); return; }
     // la saisie s'ouvre sur l'accueil : on y voit ce qu'on vient de noter
-    window.addEventListener('hashchange', () => ctx.openEntry({ type: act }), { once: true });
+    window.addEventListener('hashchange', () => ctx.openEntry(act === 'plan' ? { plan: {} } : { type: act }), { once: true });
     ctx.go('#/');
   };
 }
 
-// ---------- À toi, dans l'espace d'exercice ----------
-const HESITATE = 3500, ASTRAY = 500; // ms avant d'éclairer le bon bouton : on hésite ; on a touché à côté
-/** @type {{ L: Lesson, ctx: Ctx, won: boolean, stop: () => void } | null} */
+/** Les montants comptent jusqu'à leur nouvelle valeur. @param {HTMLElement[]} els @param {Row[]} rows */
+function countTo(els, rows) {
+  const t0 = performance.now(), D = reducedMotion() ? 1 : 900;
+  const tick = (/** @type {number} */ t) => {
+    if (!els[0]?.isConnected) return;
+    const p = Math.min(1, Math.max(0, (t - t0 - 450) / D)), e = 1 - (1 - p) ** 3;
+    rows.forEach((r, k) => { els[k].textContent = money(p < 1 ? Math.round((r.from + (r.to - r.from) * e) / 25) * 25 : r.to, { cur: r.cur }); });
+    if (p < 1) requestAnimationFrame(tick);
+  };
+  if (rows.length) requestAnimationFrame(tick);
+}
+
+// ---------- J'essaie, dans l'espace d'exercice ----------
+/** Après tant de temps sans rien cocher, la prochaine case bat. */
+const IDLE = 9000;
+/** @typedef {{ name: string, from: number, to: number, cur: string }} Row un solde que le geste a changé */
+/** Ce que le geste vient de changer, pour la dernière page. @type {{ id: string, rows: Row[] }|null} */
+let made = null;
+/** @type {{ L: Lesson, ctx: Ctx, won: boolean, rows: () => Row[], stop: () => void } | null} */
 let trying = null;
 
-/** @param {Lesson} L @param {Ctx} ctx @returns {Promise<boolean>} ouvert ou non */
+let opening = false;
+/** @param {Lesson} L @param {Ctx} ctx */
 async function startTry(L, ctx) {
+  if (opening || trying) return; // un second toucher pendant que la synchro finit
+  opening = true;
+  const slow = setTimeout(() => toast('Un instant, la synchro finit…'), 400);
   try {
-    // la synchro et les copies de l'espace de l'utilisateur s'arrêtent le temps du geste
-    await pauseCloud();
+    // la synchro et les copies de l'espace de l'utilisateur s'arrêtent le temps du geste ; une synchro qui ne finit pas garde
+    // la place : ce qu'elle a à dire irait dans l'exercice, et serait perdu
+    if (!(await pauseCloud())) { resumeCloud(); toast('La synchro n’a pas fini. Réessaie dans un instant.'); return; }
     await pauseCopies();
     await enterPractice(practiceCommands(today()));
   } catch (e) {
     console.error(e);
     resumeCopies(); resumeCloud();
     toast('L’espace d’exercice n’a pas pu s’ouvrir.');
-    return false;
-  }
-  const before = new Map(transactions().map(t => [t.id, t])), was = { ...balances() };
-  // la consigne a sa place en haut : l'app et ses feuilles descendent d'autant (html.learning)
-  document.documentElement.classList.add('learning');
-  const bar = document.createElement('div');
-  bar.className = 'ln-goal';
-  bar.innerHTML = `${headHTML()}<p><b>${L.goal}</b><span data-say hidden></span></p><button type="button" class="iconbtn" data-quit aria-label="Quitter l’exercice">${icon('x')}</button>`;
+    return;
+  } finally { clearTimeout(slow); opening = false; }
+  // comme en changeant d'espace : la période et les filtres choisis dans le vrai carnet n'y sont pas
+  window.dispatchEvent(new Event('bougette:space'));
+  const before = new Map(transactions().map(t => [t.id, t])), was = { ...balances() }, free = budgetReport().available;
+  // les cases ont leur place en haut : l'app et ses feuilles descendent d'autant (html.learning)
+  const root = document.documentElement;
+  root.classList.add('learning');
+  const box = document.createElement('div');
+  box.className = 'ln-box';
+  const cols = L.steps.length > 4 ? 3 : 2;
+  box.innerHTML = `<div class="ln-cases" role="group" aria-label="À faire, dans l’ordre que tu veux" style="--n:${cols}">${L.steps.map((x, i) =>
+    `<button type="button" class="ln-case${i < cols ? ' top' : ''}" data-i="${i}" aria-pressed="false" aria-label="${x.say}"><i>${icon('check')}</i><span>${x.box}</span></button>`).join('')}</div>
+    <button type="button" class="iconbtn" data-quit aria-label="Quitter l’exercice">${icon('x')}</button>`;
   const halo = document.createElement('div');
   halo.className = 'ln-halo';
-  document.body.append(halo, bar);
-  $('[data-quit]', bar).onclick = () => { buzz(6); endTry(); };
+  document.body.append(halo, box);
+  $('[data-quit]', box).onclick = () => { buzz(6); endTry(); };
+  const cases = $$('.ln-case', box);
 
-  const say = $('[data-say]', bar);
-  /** @type {any} */ let timer = null;
-  /** @type {any} */ let follow = null;
-  const dark = () => { clearTimeout(timer); clearInterval(follow); halo.classList.remove('on'); say.hidden = true; };
-  /** Éclaire le prochain bouton, et le suit s'il bouge. */
-  const light = () => {
-    const to = nextStep(L);
-    if (!to) { arm(ASTRAY); return; }
-    if (!reachable(to.el)) to.el.scrollIntoView({ block: 'center' });
-    const place = () => {
-      const n = nextStep(L);
-      if (!n) { arm(ASTRAY); return; }
-      const r = n.el.getBoundingClientRect(), m = 6;
-      Object.assign(halo.style, { left: `${r.x - m}px`, top: `${r.y - m}px`, width: `${r.width + 2 * m}px`, height: `${r.height + 2 * m}px`, borderRadius: `${Math.min(28, r.height / 2 + m)}px` });
-      if (say.textContent !== n.say) say.textContent = n.say;
-    };
-    place();
-    halo.classList.add('on'); say.hidden = false;
-    clearInterval(follow);
-    follow = setInterval(place, 200);
+  // toucher une case montre où c'est, de bouton en bouton jusqu'à elle ; toucher ailleurs l'arrête
+  /** @type {{ i: number, el: HTMLElement|null, timer: any }|null} */
+  let help = null;
+  const dark = () => { if (help) clearInterval(help.timer); help = null; halo.classList.remove('on'); };
+  const place = () => {
+    if (!help) return;
+    const el = whereIs(L.steps[help.i]);
+    if (!el) { halo.classList.remove('on'); return; }
+    if (el !== help.el) { help.el = el; if (!reachable(el)) el.scrollIntoView({ block: 'center' }); }
+    const r = el.getBoundingClientRect(), m = 6;
+    Object.assign(halo.style, { left: `${r.x - m}px`, top: `${r.y - m}px`, width: `${r.width + 2 * m}px`, height: `${r.height + 2 * m}px`, borderRadius: `${Math.min(28, r.height / 2 + m)}px` });
+    halo.classList.add('on');
   };
-  const arm = (/** @type {number} */ ms) => { dark(); timer = setTimeout(light, ms); };
+  const show = (/** @type {number} */ i) => { dark(); help = { i, el: null, timer: setInterval(place, 100) }; place(); };
   const onTap = (/** @type {Event} */ e) => {
-    if (bar.contains(/** @type {Node} */ (e.target))) return;
-    const n = nextStep(L);
-    arm(n && n.el.contains(/** @type {Node} */ (e.target)) ? HESITATE : ASTRAY);
+    const t = /** @type {Node} */ (e.target);
+    if (help && !box.contains(t) && !help.el?.contains(t)) dark();
   };
   document.addEventListener('click', onTap, true);
-  arm(HESITATE);
+  cases.forEach((c, i) => (c.onclick = () => { buzz(6); if (!on[i]) show(i); }));
 
-  const off = subscribe(() => {
-    if (!trying || trying.won || !L.done({ txs: transactions(), before, wallets: accounts() })) return;
+  // rien ne se coche depuis un moment : la prochaine case bat doucement (la toucher montre où c'est), l'écran reste libre
+  const idle = () => cases.forEach((c, i) => c.classList.toggle('beat', Date.now() - last > IDLE && i === on.indexOf(false)));
+  let last = Date.now();
+  /** @type {boolean[]} */
+  let on = L.steps.map(() => false);
+  const look = () => {
+    if (!trying || trying.won) return;
+    const t = ticks(L, screenNow(), { txs: transactions(), before, wallets: accounts(), dues: schedules() }, on);
+    t.on.forEach((v, i) => {
+      if (v === on[i]) return;
+      cases[i].classList.toggle('on', v);
+      cases[i].setAttribute('aria-pressed', String(v));
+      if (v) { buzz(8); if (help?.i === i) dark(); }
+      last = Date.now();
+    });
+    on = t.on;
+    idle();
+    if (t.done) win();
+  };
+  const watch = setInterval(look, 120);
+
+  const win = () => {
+    if (!trying) return;
     trying.won = true;
-    document.removeEventListener('click', onTap, true);
+    clearInterval(watch);
     dark();
-    // la saisie finit son mouvement, puis la réussite
+    // la saisie finit son mouvement ; puis les cases laissent la place à « Continuer », et on regarde tant qu'on veut
     setTimeout(() => {
       if (!trying) return;
-      closeAllSheets();
-      afterSheets(() => { if (trying) paintWin(L, was); });
+      buzz(25);
+      box.classList.add('done');
+      box.innerHTML = `<span class="ln-ok">${icon('check')}</span><b role="status">${L.end}</b><button type="button" class="btn" data-next>Continuer</button>`;
+      $('[data-next]', box).onclick = () => { buzz(6); endTry(); };
+      confetti(box);
     }, reducedMotion() ? 300 : 1100);
-  });
+  };
   trying = {
     L, ctx, won: false,
-    stop() { off(); dark(); document.removeEventListener('click', onTap, true); bar.remove(); halo.remove(); $$('.ln-win, .ln-cf').forEach(e => e.remove()); document.documentElement.classList.remove('learning'); },
+    rows() {
+      const now = balances();
+      /** @type {Row[]} */
+      const list = accounts().filter(a => (was[a.id] || 0) !== (now[a.id] || 0)).map(a => ({ name: a.name, from: was[a.id] || 0, to: now[a.id] || 0, cur: a.currency }));
+      const left = budgetReport().available;
+      return list.length || left === free ? list : [{ name: 'Disponible', from: free, to: left, cur: 'XOF' }];
+    },
+    stop() { clearInterval(watch); dark(); document.removeEventListener('click', onTap, true); box.remove(); halo.remove(); $$('.ln-cf').forEach(e => e.remove()); root.classList.remove('learning'); },
   };
   ctx.go('#/', { replace: true });
-  return true;
 }
 
-/** Réussi : les soldes que le geste a changés, qui comptent jusqu'à leur nouvelle valeur. @param {Lesson} L @param {Record<string, number>} was */
-function paintWin(L, was) {
-  document.getElementById('toast')?.classList.remove('show');
-  const now = balances();
-  const rows = L.won.map(id => ({ a: account(id), from: was[id] || 0, to: now[id] || 0 })).filter(r => r.a);
-  const amt = (/** @type {number} */ v, /** @type {any} */ a) => money(v, { cur: a.currency });
-  const win = document.createElement('div');
-  win.className = 'ln-win';
-  win.innerHTML = `<div class="ln-win-s" role="dialog" aria-modal="true" aria-label="${L.end}">${headHTML('mid')}<h2>${L.end}</h2>
-    ${rows.map((r, k) => `<div class="ln-bal"><span>${esc(r.a.name)}</span><b data-n="${k}">${amt(r.from, r.a)}</b></div>`).join('')}
-    <button type="button" class="btn primary" data-next>Continuer</button></div>`;
-  document.body.append(win);
-  buzz(25);
-  const next = $('[data-next]', win);
-  next.onclick = () => { buzz(6); endTry(); };
-  next.focus({ preventScroll: true });
-  const nums = $$('[data-n]', win), t0 = performance.now(), D = reducedMotion() ? 1 : 900;
-  const tick = (/** @type {number} */ t) => {
-    if (!win.isConnected) return;
-    const p = Math.min(1, Math.max(0, (t - t0 - 350) / D)), e = 1 - (1 - p) ** 3;
-    rows.forEach((r, k) => { nums[k].textContent = amt(p < 1 ? Math.round((r.from + (r.to - r.from) * e) / 25) * 25 : r.to, r.a); });
-    if (p < 1) requestAnimationFrame(tick);
-  };
-  requestAnimationFrame(tick);
+/** @param {HTMLElement} from */
+function confetti(from) {
   if (reducedMotion()) return;
-  const tints = ['--accent-text', '--gain', '--c3', '--c5', '--ink'];
+  const r = from.getBoundingClientRect(), tints = ['--accent-text', '--gain', '--c3', '--c5', '--ink'];
   for (let k = 0; k < 26; k++) {
-    const c = document.createElement('i'), a = Math.random() * 6.28, d = 90 + Math.random() * 170;
+    const c = document.createElement('i'), a = Math.random() * 3.14, d = 90 + Math.random() * 190;
     c.className = 'ln-cf';
-    c.style.cssText = `background:var(${tints[k % 5]});--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d - 60}px;--r:${Math.random() * 700}deg`;
+    c.style.cssText = `left:${r.x + r.width / 2}px;top:${r.bottom - 12}px;background:var(${tints[k % 5]});--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d}px;--r:${Math.random() * 700}deg`;
     document.body.append(c);
     setTimeout(() => c.remove(), 1200);
   }
 }
 
-/** Sortir d'« À toi » : réussi, à la suite de la leçon ; sinon, de nouveau au film. Appelée aussi par Retour. */
+/** Sortir de l'exercice : réussi, à la suite de la leçon ; sinon, de nouveau au film. Appelée aussi par Retour. */
 export async function endTry() {
   if (!trying) return;
-  const { L, ctx, won, stop } = trying;
+  const { L, ctx, won, stop, rows } = trying;
+  made = won ? { id: L.id, rows: rows() } : null;
   trying = null;
   stop();
+  // ce qu'une feuille note en se fermant (« à répartir », un écart) reste dans l'exercice : elle finit avant qu'on en sorte
   closeAllSheets({ silent: true });
+  settleSheets();
+  $('#toast')?.remove(); // « Voir », « Annuler » parlent de l'exercice : ils partent avec lui
   await leavePractice();
+  window.dispatchEvent(new Event('bougette:space'));
   resumeCopies();
   resumeCloud();
   ctx.go(lessonHash(L.id, won ? 2 : 0), { replace: true });

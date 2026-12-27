@@ -49,6 +49,10 @@ if (typeof document !== 'undefined') {
   window.addEventListener('resize', () => setTimeout(keep, 60));
 }
 export function afterSheets(fn) { if (pendingBacks) settled.push(fn); else fn(); }
+/** Les feuilles fermées qui finissent leur mouvement : leur onClose attend. @type {Set<() => void>} */
+const leaving = new Set();
+/** Finir tout de suite ces fermetures (sortir de l'exercice d'Apprendre : ce qu'une feuille note en se fermant y reste). */
+export const settleSheets = () => [...leaving].forEach(done => done());
 // ferme la feuille du dessus (bouton retour Android), en passant par son garde-fou
 export function closeTopSheet() { const t = stack[stack.length - 1]; if (t) t.dismiss('back'); }
 
@@ -79,7 +83,8 @@ export function openSheet(html, { cls = '', onClose = null, label = '', beforeCl
       if (!fromHistory) { pendingBacks++; history.back(); }
       layer.classList.remove('open');
       sheet.style.transform = '';
-      const done = () => { layer.remove(); if (onClose) onClose(); };
+      const done = () => { if (!leaving.delete(done)) return; layer.remove(); if (onClose) onClose(); };
+      leaving.add(done);
       if (reducedMotion()) done(); else setTimeout(done, 460);
       if (!stack.length) document.documentElement.classList.remove('has-sheet');
     },

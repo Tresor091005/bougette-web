@@ -233,7 +233,7 @@ export function render(app, { go }) {
       <button type="button" class="iconbtn round bell" data-inbox aria-label="Notifications${n ? ` (${n} nouvelle${n > 1 ? 's' : ''})` : ''}">${icon('bell')}${n ? '<i class="dot" aria-hidden="true"></i>' : ''}</button>
     </div>
     <div class="pf-grid">
-      ${lesson ? `<div class="pf-t w pf-learn"><button type="button" class="pf-lgo" data-learn="${lesson.id}">${filmHTML(lesson.id)}<span class="pf-lt"><span class="pf-l">Apprendre</span><b>${lesson.title}</b><span class="pf-s">1 minute</span></span></button>
+      ${lesson ? `<div class="pf-t w pf-learn"><button type="button" class="pf-lgo" data-learn="${lesson.id}">${filmHTML(lesson.id)}<span class="pf-lt"><span class="pf-l">Apprendre</span><b>${lesson.ask}</b><span class="pf-s">1 minute</span></span></button>
         <button type="button" class="iconbtn pf-lx" data-learn-off aria-label="Ranger les leçons">${icon('x')}</button></div>` : ''}
       <button type="button" class="pf-t blue" data-go="#/mois"><span class="pf-l">Ton argent tient<i>:</i></span>
         <span class="pf-col pf-hold"><b class="pf-v sm">${esc(hold.v)}</b><span class="pf-s">${hold.d}</span></span></button>

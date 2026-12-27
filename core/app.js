@@ -101,8 +101,9 @@ const ROUTES = {
   apprendre: { mod: learnScreen.pathScreen },
   'apprendre/lecon': { mod: learnScreen.lessonScreen },
 };
-// pendant l'exercice d'Apprendre (« À toi »), l'espace d'exercice ne montre que les pages du quotidien (ni réglages, ni espaces, ni données)
-const PRACTICE_ROUTES = new Set(['', 'operations', 'mois', 'portefeuilles', 'soldes', 'rapport', 'mois/categorie', 'mois/categories', 'mois/habitudes', 'rapport/categorie', 'rapport/operations', 'apprendre/lecon']);
+// pendant l'exercice d'Apprendre (« J'essaie »), l'espace d'exercice ne montre que les pages du quotidien (ni réglages, ni espaces, ni données)
+const PRACTICE_ROUTES = new Set(['', 'operations', 'mois', 'portefeuilles', 'soldes', 'rapport', 'rapport/net', 'rapport/detail', 'rapport/categorie', 'rapport/operations', 'mois/categorie', 'mois/categories', 'mois/habitudes',
+  'mois/echeance', 'mois/echeances', 'mois/echeances/terminees', 'mois/epargne', 'epargne', 'epargne/terminees', 'apprendre/lecon']);
 // anciennes adresses : Budgets et Analyses ne sont plus des onglets (D9), leur contenu vit dans Mois
 const REDIRECTS = { budgets: 'mois', analyses: 'mois', comptes: 'portefeuilles' };
 // Dock (D9) : Accueil · Journal · + · Budget · Moi ; l'onglet actif en graisse fill (D7).
@@ -160,7 +161,7 @@ function render({ keepScroll = false, y: backY = undefined } = {}) {
   if (onboarded && name === 'bienvenue') { go('#/', { replace: true }); return; }
   if (REDIRECTS[name]) { go('#/' + REDIRECTS[name], { replace: true }); return; }
   if (!ROUTES[name]) name = '';
-  if (inPractice() && !PRACTICE_ROUTES.has(name)) { go('#/', { replace: true }); return; }
+  if (inPractice() && !PRACTICE_ROUTES.has(name)) { toast('Pas dans l’exercice.'); go('#/', { replace: true }); return; }
   const route = ROUTES[name];
   const same = current && current.name === name;
   const y = window.scrollY;
@@ -272,6 +273,8 @@ window.appBack = () => {
 window.appQuickEntry = () => {
   if (!settings().onboarded) return true;
   if (isLocked()) { showLock(() => window.appQuickEntry()); return true; } // la saisie s'ouvre après le code
+  // pendant l'exercice d'Apprendre : il se ferme d'abord, l'opération est pour le vrai carnet
+  if (learnScreen.trialOpen()) { window.addEventListener('hashchange', () => window.appQuickEntry(), { once: true }); learnScreen.endTry(); return true; }
   if (document.querySelector('.entry-sheet')) return true; // déjà ouverte
   if (sheetOpen()) closeAllSheets({ silent: true });
   if (routeName() === '') { openEntry({}); return true; }

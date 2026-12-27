@@ -344,6 +344,7 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
       exprEl.innerHTML = pad && pad.caret() < expr.length ? exprCharsHTML(expr, { cur: a.currency, caret: pad.caret() })
         : exprHTML(expr, { cur: a.currency, typed: !!key && key !== 'del' && key !== 'caret' });
       const gap = actual - real;
+      s.el.toggleAttribute('data-gap', !!gap); // un autre montant que celui de Bougette (Apprendre le lit)
       say.innerHTML = !gap ? 'C’est ce que dit Bougette.' : !accountTxCount(a.id) ? `Le solde de départ passera à <b>${amt(actual)}</b>.`
         : gap < 0 ? `Il manque <b>${amt(-gap)}</b> par rapport à Bougette.` : `Il y a <b>${amt(gap)}</b> de plus que dans Bougette.`;
       ok.innerHTML = `${icon('check')}${gap ? (accountTxCount(a.id) ? 'Continuer' : `Corriger à ${amt(actual)}`) : 'C’est juste'}`;

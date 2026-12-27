@@ -1,55 +1,13 @@
-// Généré par tools/learn-shots.mjs : pour chaque image, où toucher (dans un écran de 360 × 806), et ce qu'on en dit.
-/** @typedef {{ box: number[], say: string, key?: boolean, up?: boolean }} Shot key : une touche du pavé ; up : une feuille monte */
-export const SIZE = [360, 806];
-/** @type {Record<string, Shot[]>} */
+// Généré par tools/learn-films.mjs : pour chaque leçon, la durée de son film (en secondes) et ses consignes, dans l'ordre.
+/** @typedef {{ d: number, say: string[] }} Film */
+/** @type {Record<string, Film>} */
 export const FILMS = {
-  noter: [
-    {"box":[153,732,54,54],"say":"Touche le +","up":true},
-    {"box":[129,575,102,48],"say":"Tape le montant","key":true},
-    {"box":[129,685,102,48],"say":"Tape le montant","key":true},
-    {"box":[129,685,102,48],"say":"Tape le montant","key":true},
-    {"box":[20,376,71,36],"say":"Touche Zem"},
-    {"box":[20,740,320,52],"say":"Puis Ajouter"},
-  ],
-  revenu: [
-    {"box":[153,732,54,54],"say":"Touche le +","up":true},
-    {"box":[110,53,87,40],"say":"Touche Revenu"},
-    {"box":[129,575,102,48],"say":"Tape le montant","key":true},
-    {"box":[20,685,102,48],"say":"Tape le montant","key":true},
-    {"box":[20,376,86,36],"say":"Touche Famille"},
-    {"box":[20,740,320,52],"say":"Puis Ajouter"},
-  ],
-  corriger: [
-    {"box":[95,734,50,50],"say":"Ouvre ton Journal"},
-    {"box":[61,418,279,56],"say":"Touche l’opération","up":true},
-    {"box":[20,734,155,52],"say":"Touche Modifier"},
-    {"box":[238,685,102,48],"say":"Efface l’ancien montant","key":true},
-    {"box":[238,685,102,48],"say":"Efface l’ancien montant","key":true},
-    {"box":[238,685,102,48],"say":"Efface l’ancien montant","key":true},
-    {"box":[20,630,102,48],"say":"Tape le montant","key":true},
-    {"box":[129,685,102,48],"say":"Tape le montant","key":true},
-    {"box":[129,685,102,48],"say":"Tape le montant","key":true},
-    {"box":[20,740,320,52],"say":"Puis Enregistrer"},
-  ],
-  annuler: [
-    {"box":[95,734,50,50],"say":"Ouvre ton Journal"},
-    {"box":[61,530,279,56],"say":"Touche celle de trop","up":true},
-    {"box":[185,734,155,52],"say":"Touche Annuler l’opération"},
-  ],
-  virer: [
-    {"box":[153,732,54,54],"say":"Touche le +","up":true},
-    {"box":[196,53,87,40],"say":"Touche Virement"},
-    {"box":[20,106,138,44],"say":"D’où part l’argent ?","up":true},
-    {"box":[20,724,320,60],"say":"Choisis MTN MoMo"},
-    {"box":[202,106,138,44],"say":"Et où il arrive ?","up":true},
-    {"box":[20,724,320,60],"say":"Choisis Espèces"},
-    {"box":[129,575,102,48],"say":"Tape le montant","key":true},
-    {"box":[20,685,102,48],"say":"Tape le montant","key":true},
-    {"box":[20,740,320,52],"say":"Puis Virer"},
-  ],
-  solde: [
-    {"box":[32,504,296,44],"say":"Ouvre Mes soldes"},
-    {"box":[20,322,320,60],"say":"Touche Espèces","up":true},
-    {"box":[20,734,320,52],"say":"C’est le bon compte ? Valide"},
-  ],
+  ou: {d: 17.2,say: ["Ouvre ton Journal","Touche « Voir le rapport »","Descends jusqu’à l’anneau","Touche la plus grosse part"]},
+  solde: {d: 20.97,say: ["Touche Mes soldes","Choisis Espèces","Efface l’ancien montant","Tape ce que tu as vraiment","Continue","Corrige d’un coup","Confirme"]},
+  minute: {d: 33.93,say: ["Touche le +","Touche le jour","Choisis un jour à venir","Ça revient chaque mois","Valide","Tape le montant","Choisis la catégorie","Donne-lui un nom","Valide","Puis Programmer"]},
+  noter: {d: 12.73,say: ["Touche le +","Tape le montant","Touche Zem","Puis Ajouter"]},
+  revenu: {d: 14.97,say: ["Touche le +","Touche Revenu","Tape le montant","Touche Famille","Puis Ajouter"]},
+  virer: {d: 23.2,say: ["Touche le +","Touche Virement","D’où part l’argent ?","Choisis MTN MoMo","Et où il arrive ?","Choisis Espèces","Tape le montant","Puis Virer"]},
+  corriger: {d: 18.53,say: ["Ouvre ton Journal","Touche l’opération","Touche Modifier","Efface l’ancien montant","Tape le montant","Puis Enregistrer"]},
+  annuler: {d: 12.1,say: ["Ouvre ton Journal","Touche celle de trop","Touche Annuler l’opération"]},
 };
