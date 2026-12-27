@@ -353,8 +353,7 @@
 .budget-sheet .hint { margin: 0; }
 
 /* ================= Budget : socle (complété plus bas, D11 revu) ================= */
-.m-top { align-items: flex-start; padding-top: var(--sp-5); min-height: 64px; }
-.m-top .muted { font-size: var(--fs-2nd); margin-top: var(--sp-2); }
+.m-top { min-height: 64px; } /* le titre et son « ? » à la hauteur de ceux du Journal */
 
 .mrow { align-items: center; padding: 0; }
 .mrow-go { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-6); padding: var(--sp-6) 0; text-align: left; }

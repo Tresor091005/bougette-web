@@ -16,7 +16,7 @@ import { money, esc, today, windowOf, windowFor, shortDate, addDays, approx } fr
 import { icon } from '../core/icons.js';
 import { buzz, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, fitText, $, $$ } from '../core/ui.js';
 import { pickAccount, pickCategory, pickDate } from './pickers.js';
-import { topbarHTML, wireBack, sheetHead, rowHTML, sectionHTML } from './parts.js';
+import { topbarHTML, helpBtnHTML, wireBack, sheetHead, rowHTML, sectionHTML } from './parts.js';
 import { txRow } from './common.js';
 import { UNITS, tabsFor, tabHTML, centerTab, swipePeriods, reportHref, reportState } from './period-bar.js';
 import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub, oftenPrice, aside, asideBy } from '../domain/report.js';
@@ -84,7 +84,7 @@ function screen(app, ctx, { route, title, back, head = false, pre = () => '', wi
   };
 
   app.innerHTML = `<div class="screen rep no-tabs">
-    ${topbarHTML({ title, right: `<button type="button" class="iconbtn" data-cal aria-label="Choisir la période">${icon('calendar-blank')}</button>` })}
+    ${topbarHTML({ title, right: `${route ? '' : helpBtnHTML('ou')}<button type="button" class="iconbtn" data-cal aria-label="Choisir la période">${icon('calendar-blank')}</button>` })}
     ${head ? balanceHTML(env) : ''}${pre(env)}
     <div data-period></div>
     <div data-body></div>

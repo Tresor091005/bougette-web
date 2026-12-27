@@ -45,7 +45,7 @@ import { accountPill } from './pickers.js';
 import { openBudgetSheet, pickHoldUntil, untilDate } from './budget-sheet.js';
 import { openAccountSheet } from './accounts.js';
 import { planRowHTML, wireCatRows } from './budget-cats.js';
-import { titleLink, listPageHTML, wireListPage, rowHTML, sectionHTML, emptyState } from './parts.js';
+import { titleLink, helpBtnHTML, listPageHTML, wireListPage, rowHTML, sectionHTML, emptyState } from './parts.js';
 
 const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
 // Sections courtes (2026-11-10, règle commune le 2026-11-12) : ce qui va mal s'affiche toujours (budget dépassé, réserve
@@ -227,7 +227,7 @@ export function render(app, ctx) {
   const take = avail < 0 && emBal > 0 ? Math.min(emBal, -avail) : 0;
 
   app.innerHTML = `<div class="screen month">
-    <div class="topbar m-top"><h1 class="title">Plan</h1></div>
+    <div class="topbar m-top"><h1 class="title">Plan</h1><div class="right">${helpBtnHTML('minute')}</div></div>
 
     <section class="hero b-hero">
       <div class="label">Disponible</div>
