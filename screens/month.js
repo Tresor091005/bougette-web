@@ -31,7 +31,7 @@
 // Tout est une lecture (src/domain/budgets.js) ; posé sur le papier, sans cartes (D0).
 import {
   settings, budgetReport, waitingFor, incoming, savingsAccounts,
-  savingsReport, emergencyAccount, pref, habitsAhead, budgetView, dueItems, schedules,
+  savingsReport, emergencyAccount, pref, habitsAhead, budgetView, dueItems, schedules, debtOfDue,
 } from '../core/store.js';
 import { duesSectionHTML, wireDues } from './dues-ui.js';
 import { DUE, RES } from '../domain/words.js';
@@ -218,7 +218,8 @@ export function render(app, ctx) {
   // une estimation : arrondie au pas de la devise (D0) ; la Marge suit, Disponible reste exact
   const ahead = approx(habitsAhead());
   // échéances (D18) : une ligne par échéance, son étape en cours ; ce qui attend une réponse toujours, puis jusqu'à 3
-  const dues = dueItems();
+  // ce qu'on te doit n'est pas ici (D24) : rien à payer, ni compté dans Disponible ; « Toutes les … » et sa page le montrent
+  const dues = dueItems().filter(d => debtOfDue(d)?.dir !== 'in');
   const duesShown = shortList(dues, d => d.state === 'late' || d.state === 'today');
   // servir quand ça tombe (2026-12-11, avec l'utilisateur) : Disponible sous zéro, un fonds d'urgence qui a de l'argent —
   // en prendre ce qu'il faut (pas plus qu'il n'a), un virement qu'on confirme dans la saisie

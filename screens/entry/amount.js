@@ -8,7 +8,8 @@ import { today, esc, money, currencyOf } from '../../core/format.js';
 import { byAmountStart, proposeCategory, usualAmounts } from '../../domain/suggest.js';
 import { entryProblem, consequence, overText, goVerb } from '../../domain/entry-rules.js';
 import { openCheckSheet, checkSayHTML } from '../accounts.js';
-import { checking, cur, candidate, after, savingsSpend, padLocked, openOfWallet, validIds, impact, planning, ruleOf } from './state.js';
+import { checking, cur, candidate, after, savingsSpend, padLocked, openOfWallet, validIds, impact, planning, ruleOf, isLoan, withDebt } from './state.js';
+import { loanSay, loanVerb } from './loan.js';
 import { planSay, planLack, paintAsk } from './plan.js';
 import { paintCats, paintImpact } from './cats.js';
 import { RES } from '../../domain/words.js';
@@ -31,12 +32,14 @@ function findProblem(E) {
       planned: false, date: today(), today: today(), cur: cur(E),
     });
   }
+  // un prêt : le portefeuille en cause est le tien (aucun pour ce qui datait d'avant) ; qui, c'est le bouton qui le demande
+  const loan = isLoan(E), mine = account(loan && !st.before ? st.mine : loan ? st.who || st.mine : st.accountId);
   return entryProblem({
-    expr: pad ? pad.expr() : '', amount: st.amount, type: st.type, accountId: st.accountId, toAccountId: st.toAccountId,
-    wallet: account(st.accountId), toWallet: st.toAccountId ? account(st.toAccountId) : null,
+    expr: pad ? pad.expr() : '', amount: st.amount, type: st.type, accountId: loan ? st.mine : st.accountId, toAccountId: loan ? st.who : st.toAccountId,
+    wallet: mine, toWallet: loan ? account(st.who) : st.toAccountId ? account(st.toAccountId) : null,
     reserve: v ? { name: v.reserve.name, target: v.target } : null,
     planned: st.planned, date: st.date, today: today(), canPlan: E.canPlan, cur: cur(E),
-    balance: () => { const chk = checkBalance(tx, candidate(E)); return chk && { chk, wallet: account(chk.accountId) }; },
+    balance: () => { if (loan && (st.before || !st.accountId)) return null; const chk = checkBalance(tx, candidate(E)); return chk && { chk, wallet: account(chk.accountId) }; },
     warning: () => { const w = plannedWarning(tx, candidate(E)); return w && { wallet: account(w.accountId), after: w.after, date: w.date }; },
   });
 }
@@ -69,6 +72,7 @@ export function paintAmount(E, key = null) {
     : exprHTML(expr, { cur: cur(E), typed: !!key && key !== 'del' && key !== 'set' && key !== 'caret' });
   exprEl.classList.toggle('err', short);
   exprEl.classList.toggle('income', st.type === 'income' && !short);
+  exprEl.classList.toggle('proposed', !!pad && pad.proposed());
   const hasOp = pad && pad.hasOp();
   resEl.textContent = `= ${m(st.amount, cur(E))}`;
   resEl.classList.toggle('hide', !hasOp);
@@ -82,6 +86,7 @@ export function paintAmount(E, key = null) {
     const a = account(st.accountId);
     const over = overText(impact(E), cur(E));
     if (planning(E)) sayEl.innerHTML = `<span>${planSay(E)}</span>`;
+    else if (withDebt(E)) sayEl.innerHTML = loanSay(E); // où vous en serez, pas ce qu'il restera
     // les frais d'un virement sortent aussi du portefeuille (2026-12-11, avec l'utilisateur)
     else sayEl.innerHTML = consequence({ amount: st.amount, wallet: a, type: st.type, planned: st.planned, date: st.date, today: today(), after: a ? after(E, a.id) - (feeToSave(E)?.amount || 0) : 0 })
       + (over ? `<span class="e-over">${over}</span>` : '');
@@ -141,6 +146,19 @@ function paintGo(E) {
     goBtn.classList.remove('need');
     return;
   }
+  // entre toi et quelqu'un : « Prêter 10 000 F à Koffi » ; éteint tant qu'on ne sait pas avec qui
+  if (isLoan(E)) {
+    const { verb, to } = loanVerb(E), fee = feeToSave(E), noOne = !!st.amount && !st.who;
+    if (short) goLbl.textContent = 'Solde insuffisant';
+    else if (problem && problem.label) goLbl.textContent = problem.label;
+    else if (noOne) goLbl.textContent = 'Choisis quelqu’un';
+    else {
+      goLbl.innerHTML = `${icon('check')}${st.amount && fee ? `<span class="go-t">${verb} <small>${m(st.amount, cur(E))}</small></span><span class="go-c">· + ${m(fee.amount, cur(E))} de frais</span>` : `<span class="go-to">${st.amount ? `${verb} ${m(st.amount, cur(E))} ${to}` : verb}</span>`}`;
+    }
+    goBtn.disabled = !st.amount || noOne || !!(problem && problem.block);
+    goBtn.classList.toggle('need', !short && noOne);
+    return;
+  }
   const verb = goVerb({ editing: E.editing, due: !!E.due, planned: st.planned, type: st.type, reserve: !!st.reserveId && savingsSpend(E) });
   // une opération sans catégorie ne s'enregistre pas : le bouton reste éteint et dit ce qui manque
   const noCat = st.type !== 'transfer' && !st.categoryId;
@@ -163,8 +181,8 @@ function paintGo(E) {
 // tout (montant, portefeuilles, catégorie, note), il ne reste qu'à toucher Ajouter.
 // les frais d'un retrait ou de la banque suivent une autre opération : jamais un modèle à part
 const FOLLOWERS = new Set(['fees-momo', 'fees-bank']);
-/** Une opération qui ne peut plus servir de suggestion (portefeuille archivé, catégorie disparue, frais qui suivent). @param {any} x */
-const unusable = x => !account(x.accountId) || account(x.accountId).archived || (x.type === 'transfer'
+/** Une opération qui ne peut pas servir de suggestion (portefeuille archivé, catégorie disparue, frais qui suivent, ou avec quelqu'un). @param {any} x */
+const unusable = x => !account(x.accountId) || account(x.accountId).archived || account(x.accountId).debt || account(x.toAccountId)?.debt || (x.type === 'transfer'
   ? !account(x.toAccountId) || account(x.toAccountId).archived
   : !validIds(x.type).includes(x.categoryId) || FOLLOWERS.has(x.categoryId));
 // Montants habituels (ROADMAP 1a) : catégorie touchée avant le montant → ses 2 ou 3 montants les plus fréquents en
@@ -177,7 +195,7 @@ function paintTemplates(E) {
   const blank = !checking(E) && !st.amount && !(pad && pad.expr()) && !savingsSpend(E) && !planning(E);
   const usual = blank && !E.editing && !E.due && st.type !== 'transfer' && st.categoryId && !st.auto
     ? usualAmounts(transactions(), { categoryId: st.categoryId, type: st.type, today: today() }) : [];
-  const typed = !checking(E) && !savingsSpend(E) && !planning(E) && pad ? pad.expr() : '';
+  const typed = !checking(E) && !savingsSpend(E) && !planning(E) && !withDebt(E) && pad ? pad.expr() : '';
   const digits = /^[1-9]\d*$/.test(typed) ? typed : '';
   const major = (/** @type {any} */ x) => String(Math.round(x.amount / 10 ** currencyOf(accCur(x.accountId)).dec));
   const list = usual.length || !digits || E.editing || E.due ? []

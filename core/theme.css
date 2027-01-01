@@ -343,7 +343,8 @@ html.has-sheet .dock { pointer-events: none; }
   transition: transform .32s var(--spring), opacity .2s var(--ease-out);
 }
 #toast:not(:has(button)) { padding-right: var(--sp-8); }
-#toast.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+#toast.show { opacity: 1; transform: translate(-50%, 0); }
+#toast.show button { pointer-events: auto; } /* seul son bouton se touche : le message laisse passer l'appui vers ce qu'il recouvre */
 #toast button { color: var(--paper); font-weight: 500; height: 48px; padding: 0 var(--sp-5); text-decoration: underline; text-underline-offset: 3px; }
 html.has-sheet #toast { bottom: calc(var(--sab) + 24px); }
 

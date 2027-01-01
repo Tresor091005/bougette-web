@@ -8,7 +8,8 @@ import { farFromPlanned, entryDraft } from '../../domain/entry-rules.js';
 import { openAccountSheet } from '../accounts.js';
 import { openIncomeSheet } from '../budget-sheet.js';
 import { assigned } from '../../core/assign.js';
-import { checking, cur, savingsSpend, usableReserves, planning } from './state.js';
+import { checking, cur, savingsSpend, usableReserves, planning, isLoan, withDebt } from './state.js';
+import { saveDebt } from './loan.js';
 import { savePlan } from './plan.js';
 import { chooseTo } from './wallets.js';
 import { feeToSave } from './fee.js';
@@ -33,7 +34,8 @@ export async function save(E, openEntry) {
   if (planning(E)) return savePlan(E);
   if (!st.amount || (E.problem && E.problem.block)) { shake(exprEl); return; }
   // portefeuille d'arrivée manquant : il se choisit au passage, puis on enregistre aussitôt
-  if (st.type === 'transfer' && !st.toAccountId) {
+  if (isLoan(E) && !st.who) return; // le bouton est éteint tant qu'on ne sait pas avec qui
+  if (st.type === 'transfer' && !st.toAccountId && !isLoan(E)) {
     if (!(await chooseTo(E)) || (E.problem && E.problem.block)) return;
   }
   if (st.type !== 'transfer' && !st.categoryId) return; // le bouton est éteint tant qu'il manque la catégorie
@@ -46,7 +48,9 @@ export async function save(E, openEntry) {
   E.saving = true;
   /** @type {any} */
   const data = { ...entryDraft(st), note: st.note.trim() };
-  pref('lastAccount', st.accountId);
+  // (avec quelqu'un : ton portefeuille, s'il y en a un)
+  const mine = withDebt(E) ? (isLoan(E) && !st.before ? st.mine : null) : st.accountId;
+  if (mine) pref('lastAccount', mine);
   // D5 : bouton tassé, coche dessinée (260 ms), vibration 12 ms, puis la feuille descend (460 ms)
   buzz(12);
   goBtn.classList.add('done');
@@ -54,7 +58,7 @@ export async function save(E, openEntry) {
   if (savingsSpend(E) && st.reserveId && usableReserves(E).some(v => v.reserve.id === st.reserveId)) data.reserve = st.reserveId;
   // les frais d'un virement, enregistrés avec lui (2026-12-11)
   const fee = feeToSave(E);
-  const write = editing ? updateTx(tx.id, data) : due ? confirmDue(due, data) : addTx(data, { fee });
+  const write = E.writing = withDebt(E) ? saveDebt(E, fee) : editing ? updateTx(tx.id, data) : due ? confirmDue(due, data) : addTx(data, { fee });
   const closeIn = reducedMotion() ? 0 : 320, here = openSpaceId();
   setTimeout(() => s.close(), closeIn);
   // l'exercice d'Apprendre peut se fermer entre-temps : la suite ne passe pas dans l'espace d'à côté

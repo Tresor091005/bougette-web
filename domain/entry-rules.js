@@ -2,6 +2,7 @@
 // DOM ni du magasin : l'écran passe ce qu'il faut (portefeuilles, réserve, soldes). Les textes sont ceux affichés.
 import { MAX_AMOUNT, dividesByZero } from './money.js';
 import { money, esc, shortDate } from './format.js';
+import { ofName } from './words.js';
 
 /** @typedef {{ type: string, amount: number, accountId: string|null, toAccountId?: string|null, categoryId?: string|null, date?: string, planned?: boolean, note?: string, id?: string }} EntryDraft */
 /** @typedef {{ name: string, currency: string, archived?: boolean }} WalletLike */
@@ -107,7 +108,7 @@ export function entryProblem(o) {
     const can = chk.kind !== 'past' && acc && !acc.archived;
     return {
       block: true, short: true, text: balanceMessage(chk, acc).text,
-      ...(can ? { link: `Vérifier le solde de ${esc(acc.name)}`, fix: 'check', walletId: chk.accountId } : {}),
+      ...(can ? { link: `Vérifier le solde ${ofName(esc(acc.name))}`, fix: 'check', walletId: chk.accountId } : {}),
     };
   }
   const w = o.warning?.();

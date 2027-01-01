@@ -2,6 +2,7 @@
 // Le solde d'un portefeuille à une date = écritures payées jusqu'à ce jour ; un solde de départ compte à toutes les dates.
 import { isWallet } from './projection.js';
 import { settingsOf, draftOf } from './queries.js';
+import { isDebtRow } from './defaults.js';
 
 /** @typedef {import('./projection.js').State} State */
 /** @typedef {import('./queries.js').Draft} Draft */
@@ -16,13 +17,14 @@ const idSet = xs => new Set(/** @type {string[]} */ (xs.filter(Boolean)));
 const deltaOf = (e, id) => e.lines.reduce((s, l) => (l.account === id ? s + l.amount : s), 0);
 
 /**
- * Le portefeuille refuse-t-il les soldes négatifs ? (réglage global, sauf exception du portefeuille)
+ * Le portefeuille refuse-t-il les soldes négatifs ? (réglage global, sauf exception du portefeuille ; jamais quelqu'un à qui
+ * tu dois de l'argent, D24 : son solde est justement sous zéro)
  * @param {State} s
  * @param {string} walletId
  */
 export function blocksNegative(s, walletId) {
   const a = s.accounts.get(walletId);
-  return !!a && a.kind === 'wallet' && settingsOf(s).blockNegative && !a.allow_negative;
+  return !!a && a.kind === 'wallet' && settingsOf(s).blockNegative && !a.allow_negative && !isDebtRow(a);
 }
 
 /**

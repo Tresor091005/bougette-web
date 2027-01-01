@@ -2,12 +2,12 @@
 // verrouillage, mises à jour, données et sauvegarde). Chaque ligne ouvre son écran ou sa feuille. Pas de compte : tout
 // reste sur le téléphone. La page Développeur est cachée (2026-11-21) : sept touchers sur la version (Moi › À propos)
 // l'ouvrent ; ensuite, sur ce téléphone, sa ligne apparaît dans « Outils ».
-import { settings, setSettings, totalBalance, uiStyle, soldesState } from '../core/store.js';
+import { settings, setSettings, totalBalance, uiStyle, soldesState, debtTotals } from '../core/store.js';
 import { soldesSay } from './soldes.js';
 import { currency, money, ordinal, esc } from '../core/format.js';
 import { currentSpace } from '../core/spaces.js';
 import { icon } from '../core/icons.js';
-import { openSheet, buzz, toast, $, $$ } from '../core/ui.js';
+import { openSheet, buzz, toast, fitText, $, $$ } from '../core/ui.js';
 import { pickMonthStart, monthStartLabel } from './pickers.js';
 import { openSpacesSheet } from './spaces.js';
 import { spaceAvatar } from '../core/avatar.js';
@@ -18,6 +18,7 @@ import { syncLine } from './google.js';
 import { reviewItems } from '../core/review.js';
 import { devUnlocked } from './developer.js';
 import { rowHTML, sectionHTML, sheetHead } from './parts.js';
+import { DEBTS } from '../domain/debts.js';
 import { versionLabel, updateAvailable, checkUpdate, installUpdate, installDownloaded } from '../core/update.js';
 
 // le numéro de version en clair (D20 : une version porte sa date et son heure)
@@ -93,6 +94,10 @@ export function render(app, { go }) {
   const row = (attrs, ic, title, sub) => rowHTML({ attrs, pill: `<span class="pill acc">${icon(ic)}</span>`, title, sub, end: caret });
   const display = [uiStyle() === 'proto' ? 'Proto' : 'Carnet', st.haptics ? 'vibrations' : '', st.showVoided ? 'annulées visibles' : ''].filter(Boolean).join(' · ');
 
+  const [sums] = debtTotals(); // la monnaie principale, ou la première où il y a quelque chose
+  const debtLine = !sums ? 'Qui te doit, à qui tu dois'
+    : [sums.owed ? `On te doit ${money(sums.owed, { cur: sums.cur })}` : '', sums.owe ? `${sums.owed ? 'tu' : 'Tu'} dois ${money(sums.owe, { cur: sums.cur })}` : ''].filter(Boolean).join(' · ');
+
   // l'espace en tête (D19, revu le 2026-11-19, avec l'utilisateur : la ligne « Espace » était trop cachée) : sa tête, son
   // nom dessous ; la toucher ouvre la liste des espaces, un toucher en ouvre un autre
   const space = currentSpace();
@@ -110,6 +115,7 @@ export function render(app, { go }) {
       <div class="group">
         ${row('data-go="#/portefeuilles"', 'wallet', 'Portefeuilles', money(totalBalance()))}
         ${row('data-go="#/soldes"', 'check-circle', 'Mes soldes', esc(soldesSay(soldesState())))}
+        ${row('data-go="#/dettes"', 'handshake', DEBTS.name, debtLine)}
         ${row('data-go="#/reglages/categories"', 'tag', 'Catégories', 'Ranger, créer, archiver')}
         ${row('data-start', 'calendar-blank', 'Début du mois', `${monthStartLabel(st.monthStart)} de chaque mois`)}
         ${row('data-go="#/reglages/monnaie"', 'coin', 'Monnaie et format', `${cur.long} · ${money(1234567)}`)}
@@ -132,6 +138,7 @@ export function render(app, { go }) {
   </div>`;
 
   $$('[data-go]', app).forEach(b => (b.onclick = () => go(b.dataset.go)));
+  fitText(app, '[data-go="#/dettes"] .s', 10); // deux montants sur une ligne
   $('[data-spaces]', app).onclick = () => { buzz(6); openSpacesSheet({ go }); };
   $('[data-start]', app).onclick = async () => {
     const d = await pickMonthStart(st.monthStart);

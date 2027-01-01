@@ -8,12 +8,14 @@ export { typical };
 import { period, shiftWindow, parse, shortDate } from './format.js';
 
 /** @typedef {{ start: string, end: string }} Span  dates « AAAA-MM-JJ », bornes comprises */
-/** @typedef {{ cur: string, curOf: (t: any) => string, acc?: string|null, cat?: string|null, top?: (id: string) => string, skip?: Set<string>, only?: Set<string>|null }} Scope
+/** @typedef {{ cur: string, curOf: (t: any) => string, acc?: string|null, cat?: string|null, top?: (id: string) => string, skip?: Set<string>, only?: Set<string>|null, debts?: Set<string>|null }} Scope
  * cur : la devise comptée (les autres ne s'additionnent pas) ; curOf : la devise d'une opération ; acc : un portefeuille ;
  * cat : une catégorie principale (avec ses sous-catégories) ; top : la catégorie principale d'une catégorie ; skip : des
  * opérations à laisser de côté (les dépenses prévues, pour comparer à d'habitude). only (2026-11-30, avec l'utilisateur) : les
  * portefeuilles comptés dans le total, sans portefeuille choisi : le rapport regarde le même argent que l'accueil ; les entrées
- * et sorties des autres n'y comptent pas, ce qui passe vers eux est « mis de côté » (aside). */
+ * et sorties des autres n'y comptent pas, ce qui passe vers eux est « mis de côté » (aside). debts (D24, 2027-01-01, avec
+ * l'utilisateur) : à qui tu prêtes et à qui tu dois — un achat à crédit est une dépense du jour de l'achat ; prêter, rendre,
+ * emprunter ne sont ni des dépenses, ni des revenus, ni de l'argent mis de côté (debtFlow). */
 
 /** Nombre de jours d'une période. @param {Span} s */
 export const spanDays = s => daysBetween(s.start, s.end) + 1;
@@ -21,9 +23,12 @@ export const spanDays = s => daysBetween(s.start, s.end) + 1;
 /** Une opération compte-t-elle ? Ni annulée, ni prévue, dans la devise, et dans le portefeuille s'il y en a un. @param {any} t @param {Scope} sc */
 export function counted(t, sc) {
   if (t.void || t.planned || sc.curOf(t) !== sc.cur || sc.skip?.has(t.id)) return false;
-  if (!sc.acc && sc.only && t.type !== 'transfer' && !sc.only.has(t.accountId)) return false;
+  if (!sc.acc && sc.only && t.type !== 'transfer' && !sc.only.has(t.accountId) && !sc.debts?.has(t.accountId)) return false;
+  if (!sc.acc && t.type === 'transfer' && withDebt(t, sc)) return false;
   return !sc.acc || t.accountId === sc.acc || t.toAccountId === sc.acc;
 }
+/** Un virement avec quelqu'un de « Prêts et dettes » ? @param {any} t @param {Scope} sc */
+const withDebt = (t, sc) => !!sc.debts && (sc.debts.has(t.accountId) || sc.debts.has(t.toAccountId));
 const inSpan = (/** @type {any} */ t, /** @type {Span} */ s) => t.date >= s.start && t.date <= s.end;
 const topOfCat = (/** @type {Scope} */ sc, /** @type {string|null|undefined} */ id) => (id ? (sc.top ? sc.top(id) : id) : null);
 
@@ -57,7 +62,7 @@ export function aside(list, span, sc) {
   let out = 0, back = 0;
   if (!sc.only || sc.acc) return { out, back };
   for (const t of list) {
-    if (t.type !== 'transfer' || !inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur) continue;
+    if (t.type !== 'transfer' || !inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur || withDebt(t, sc)) continue;
     const a = sc.only.has(t.accountId), b = sc.only.has(t.toAccountId);
     if (a && !b) out += t.amount; else if (!a && b) back += t.amount;
   }
@@ -76,7 +81,7 @@ export function asideBy(list, span, sc) {
   const by = new Map();
   if (!sc.only || sc.acc) return by;
   for (const t of list) {
-    if (t.type !== 'transfer' || !inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur) continue;
+    if (t.type !== 'transfer' || !inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur || withDebt(t, sc)) continue;
     const a = sc.only.has(t.accountId), b = sc.only.has(t.toAccountId);
     if (a === b) continue;
     const id = a ? t.toAccountId : t.accountId, x = by.get(id) || { out: 0, back: 0 };
@@ -84,6 +89,31 @@ export function asideBy(list, span, sc) {
     by.set(id, x);
   }
   return by;
+}
+
+/**
+ * Prêts et dettes sur une période (D24) : par personne, l'effet sur l'argent regardé (only) de ce qui n'est ni une dépense ni
+ * un revenu. Prêter et rembourser le font baisser ; être remboursé et emprunter le font monter ; un achat à crédit compte dans
+ * les dépenses sans qu'aucun portefeuille n'ait payé : la même somme revient ici. Ainsi : solde au début + net − out + back
+ * + net des dettes = solde à la fin.
+ * @param {any[]} list @param {Span} span @param {Scope} sc @returns {{ net: number, by: Map<string, number> }}
+ */
+export function debtFlow(list, span, sc) {
+  /** @type {Map<string, number>} */
+  const by = new Map();
+  let net = 0;
+  if (!sc.only || !sc.debts || sc.acc) return { net, by };
+  for (const t of list) {
+    if (!inSpan(t, span) || t.void || t.planned || sc.curOf(t) !== sc.cur) continue;
+    const from = sc.debts.has(t.accountId), to = t.type === 'transfer' && sc.debts.has(t.toAccountId);
+    if (!from && !to) continue;
+    const mine = t.type !== 'transfer' || sc.only.has(from ? t.toAccountId : t.accountId);
+    if (!mine) continue; // entre un portefeuille hors du total et quelqu'un : l'argent regardé n'a pas bougé
+    const n = (t.type === 'income' || to ? -1 : 1) * t.amount, who = from ? t.accountId : t.toAccountId;
+    by.set(who, (by.get(who) || 0) + n);
+    net += n;
+  }
+  return { net, by };
 }
 
 /**

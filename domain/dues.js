@@ -7,6 +7,7 @@ import { linesOf, isWallet } from './projection.js';
 import { linesToMove } from './ledger.js';
 import { reserveChain } from './reserves.js';
 import { byMonth } from './month-start.js';
+import { isDebtRow } from './defaults.js';
 
 /** @typedef {import('./projection.js').State} State */
 /** @typedef {import('./projection.js').Row} Row */
@@ -153,8 +154,16 @@ export function adjustsOf(s) {
     while (root.from_id && s.schedules.has(root.from_id) && !seen.has(root.from_id)) { root = /** @type {Row} */ (s.schedules.get(root.from_id)); seen.add(root.id); }
     if (root.amounts) out.set(row.id, JSON.parse(root.amounts));
   }
+  // une promesse de rendre (D24) vaut ce qu'il en reste : ce qui a déjà été rendu n'est plus attendu
+  for (const p of promisesOf(s).values()) {
+    if (!p.left) continue;
+    const { [p.date]: _, ...own } = out.get(p.schedule) || {};
+    out.set(p.schedule, p.left === s.schedules.get(p.schedule)?.amount ? own : { ...own, [p.date]: p.left });
+  }
   return out;
 }
+/** Ce que vaut une fois : ce qui en reste pour une promesse (D24), sinon son montant changé, sinon celui de la règle. @param {State} s @param {Schedule} r @param {string} d */
+export const amountOn = (s, r, d) => promisesOf(s).get(`${r.id}@${d}`)?.left || (adjustedOn(s, r, d) ?? r.amount);
 /** Le montant changé d'une fois, ou null (celui de la règle). @param {State} s @param {Schedule} r @param {string} d */
 export function adjustedOn(s, r, d) {
   const root = chainOf(s, r.id)[0];
@@ -244,8 +253,116 @@ export function doneOf(s) {
   for (const e of s.entries.values()) if (e.schedule_id && e.due_on && e.status !== 'void') m.set(`${e.schedule_id}@${e.due_on}`, e.id);
   return m;
 }
-/** Une date est-elle encore à régler (ni confirmée, ni passée) ? @param {State} s @param {Schedule} r @param {string} d @param {Map<string, string>} [done] */
-export const isPending = (s, r, d, done = doneOf(s)) => !r.skips.includes(d) && !done.has(`${r.id}@${d}`);
+/**
+ * Une date est-elle encore à régler (ni confirmée, ni passée) ? Une promesse de rendre (D24) l'est tant qu'il en reste.
+ * @param {State} s @param {Schedule} r @param {string} d @param {Map<string, string>} [done]
+ */
+export const isPending = (s, r, d, done = doneOf(s)) => !r.skips.includes(d) && !done.has(`${r.id}@${d}`)
+  && (!debtOf(s, r) || !!promisesOf(s).get(`${r.id}@${d}`)?.left);
+
+/** Quelqu'un à qui on prête ou à qui on doit (D24) : un portefeuille à part. @param {State} s @param {string|null|undefined} id */
+export const isDebt = (s, id) => isDebtRow(id ? s.accounts.get(id) : null);
+/** Une promesse de rendre : un virement programmé entre quelqu'un et un portefeuille. Qui, ou null. @param {State} s @param {{ kind: string, wallet: string, to: string|null }} r */
+export const debtOf = (s, r) => (r.kind !== 'transfer' ? null : isDebt(s, r.wallet) ? r.wallet : isDebt(s, r.to) ? r.to : null);
+/** La promesse née avec un prêt porte le nom de son opération : annuler ce prêt annule sa date, le rétablir la rend. @param {string} entry */
+export const promiseId = entry => `rendu:${entry}`;
+/** Ce qu'il coûte en plus aussi : l'écriture notée avec lui le suit (loanFollows, commands.js). @param {string} entry */
+export const costId = entry => `cout:${entry}`;
+/** Ce qu'un prêt ajoute entre toi et quelqu'un, avec ce qu'il coûte en plus (positif : on te doit). @param {State} s @param {string} entry @param {string} who */
+export const addedBy = (s, entry, who) => [entry, costId(entry)].reduce((n, id) => n + (s.entries.get(id)?.status === 'posted' ? linesOf(s, id).find(l => l.account === who)?.amount || 0 : 0), 0);
+
+/**
+ * Une fois promise (D24) : dir 'in' (on te rend) ou 'out' (tu rends) ; paid, ce qui a déjà été rendu dessus ; left, ce qu'il
+ * en reste à rendre ; rank / times : « 3 sur 6 » dans sa promesse ; over : d'un prêt d'avant, depuis que vous avez été quittes.
+ * @typedef {{ key: string, who: string, schedule: string, date: string, dir: 'in'|'out', paid: number, left: number, rank: number, times: number, over: boolean }} Promised
+ */
+/** @type {WeakMap<State, { head: State['head'], book: Map<string, Promised> }>} */
+const BOOKS = new WeakMap();
+/**
+ * Ce qui reste promis entre toi et les autres (D24, 2027-01-01, avec l'utilisateur) : « règle@date » → la fois. Rien n'est
+ * écrit quand un paiement arrive, ni quand on corrige ou qu'on annule : tout se relit dans l'ordre où ça a été noté.
+ * Une promesse couvre ce qui n'a pas encore de date : celle d'un prêt, ce prêt seulement, avec ce qu'il coûte en plus ; celle
+ * faite sur la page de quelqu'un, tout. Un prêt corrigé en moins, les dernières dates cèdent ; en plus, la dernière prend la
+ * différence. Un paiement se retire de la date la plus proche ; quittes, plus rien n'est promis.
+ * Gardé tant que l'état ne change pas (chaque événement pose une nouvelle tête).
+ * @param {State} s @returns {Map<string, Promised>}
+ */
+export function promisesOf(s) {
+  const hit = BOOKS.get(s);
+  if (hit && hit.head === s.head) return hit.book;
+  const book = readPromises(s);
+  BOOKS.set(s, { head: s.head, book });
+  return book;
+}
+/** @param {State} s */
+function readPromises(s) {
+  /** @type {Map<string, Promised>} */
+  const book = new Map();
+  /** @type {Map<string, { at: string, d?: number, r?: Schedule }[]>} qui → ce qui a été noté (d), ce qui a été promis (r) */
+  const steps = new Map();
+  for (const row of s.schedules.values()) {
+    const r = scheduleOf(row), who = debtOf(s, r);
+    if (who) steps.set(who, [...(steps.get(who) || []), { at: row.created_at, r }]);
+  }
+  if (!steps.size) return book;
+  for (const e of s.entries.values()) {
+    if (e.status !== 'posted') continue;
+    for (const l of linesOf(s, e.id)) steps.get(l.account)?.push({ at: e.created_at, d: l.amount });
+  }
+  for (const [who, all] of steps) {
+    // au même instant, le prêt vient avant sa promesse
+    all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0) || (a.r ? 1 : 0) - (b.r ? 1 : 0));
+    let bal = 0;
+    /** @type {Promised[]} */
+    let open = [];
+    for (const { r, d = 0 } of all) {
+      if (r) {
+        const loan = r.id.startsWith('rendu:') ? r.id.slice(6) : null;
+        const free = (r.wallet === who) === bal > 0 ? Math.abs(bal) - open.reduce((n, p) => n + p.left, 0) : 0;
+        const list = promisedDates(r, who, loan ? Math.min(free, Math.abs(addedBy(s, loan, who))) : free);
+        for (const p of list) book.set(p.key, p);
+        open = [...open, ...list].sort(byDate);
+        continue;
+      }
+      const before = bal;
+      bal += d;
+      if (!before || d > 0 === before > 0) continue; // prêté ou emprunté de plus : rien n'est rendu
+      const even = Math.abs(d) >= Math.abs(before);
+      let paid = even ? Infinity : Math.abs(d);
+      for (const p of open) {
+        const x = Math.min(p.left, paid);
+        p.left -= x;
+        p.paid += x;
+        paid -= x;
+        p.over = even;
+      }
+      if (even) open = [];
+    }
+  }
+  return book;
+}
+/** Une promesse a une fin ; une règle sans fin (elle ne vient pas de l'app) n'est lue que sur ses premières fois. */
+const MAX_PROMISED = 400;
+/**
+ * Les dates d'une promesse, et ce que chacune porte pour couvrir ce montant : tant à chaque fois, la dernière prend le reste —
+ * sauf si la promesse s'est arrêtée là (une autre l'a remplacée). @param {Schedule} r @param {string} who @param {number} cover
+ */
+function promisedDates(r, who, cover) {
+  /** @type {Promised[]} */
+  const list = [];
+  let rest = cover;
+  for (const { date, i } of chainDates([r])) {
+    if (i > MAX_PROMISED) break;
+    if (r.skips.includes(date)) continue;
+    const left = Math.min(r.amounts[date] ?? r.amount, rest);
+    rest -= left;
+    list.push({ key: `${r.id}@${date}`, who, schedule: r.id, date, dir: r.wallet === who ? 'in' : 'out', paid: 0, left, rank: list.length + 1, times: 0, over: false });
+  }
+  if (list.length && !r.stopped) list[list.length - 1].left += rest;
+  const times = list.filter(p => p.left).length;
+  for (const p of list) p.times = times;
+  return list;
+}
 
 /** Compte absent, archivé ou supprimé. @param {State} s @param {string|null} id */
 const gone = (s, id) => { const a = id ? s.accounts.get(id) : null; return !a || !!a.archived_at || !!a.deleted_at; };
@@ -255,6 +372,9 @@ const gone = (s, id) => { const a = id ? s.accounts.get(id) : null; return !a ||
  * @param {State} s @param {{ kind: string, wallet: string, to: string|null, category: string|null }} r
  */
 export function pausedOf(s, r) {
+  // une promesse de rendre (D24) tient même si le portefeuille prévu a été rangé : elle se paiera depuis un autre
+  const who = debtOf(s, r);
+  if (who) return gone(s, who);
   if (gone(s, r.wallet)) return true;
   return r.kind === 'transfer' ? gone(s, r.to) : gone(s, r.category);
 }
@@ -617,8 +737,9 @@ export function dueItems(s, today) {
       else break;
     }
     if (!first) continue;
-    const total = chainTotal(chain);
-    out.push({ ...viewOf(s, first.r, first.date, today, done, contextOf(s, first.r, adj, moves), total != null ? first.i : null, total), head: head.id, lateCount: late });
+    // une promesse (D24) ne compte que les fois qui portent encore quelque chose (un prêt corrigé en moins)
+    const p = promisesOf(s).get(`${first.r.id}@${first.date}`), total = p ? (p.times > 1 ? p.times : null) : chainTotal(chain);
+    out.push({ ...viewOf(s, first.r, first.date, today, done, contextOf(s, first.r, adj, moves), total != null ? p?.rank ?? first.i : null, total), head: head.id, lateCount: late });
   }
   for (const d of plannedDues(s, today, '9999-12-31')) {
     out.push({ ...d, state: d.date < today ? 'late' : d.date === today ? 'today' : 'soon', rank: null, times: null, paidOn: null, planned: d.amount, plannedCur: d.currency, head: null, lateCount: d.date < today ? 1 : 0 });
@@ -730,6 +851,7 @@ export function endedDues(s, today) {
   for (const head of all) {
     if (continued.has(head.id)) continue;
     if (head.every && head.times == null && !head.end && !head.stopped) continue;
+    if (debtOf(s, head)) continue; // une promesse tenue se lit sur la page de la personne (D24)
     let open = false, last = null, paidCount = 0, paid = 0, skipped = 0, mixed = false;
     const chain = chainOf(s, head.id);
     for (const x of chainDates(chain)) {
@@ -815,7 +937,8 @@ function aheadOf(s, r, from, done) {
  * même devise, même calendrier (mêmes jours de départ, même rythme, même écart : les mêmes dates à partir d'aujourd'hui,
  * réglées d'avance aux mêmes) et même fin (les mêmes dernières dates, ou aucune). Le montant et le nom ne comptent pas.
  * Pour un virement, la réserve qu'il remplissait (une ancienne collecte) ne compte pas : regroupées, elles versent pour
- * toute l'épargne. Les plus anciennes d'abord (la première créée), sans elle-même.
+ * toute l'épargne. Ce qui est promis entre toi et quelqu'un (D24) ne se regroupe pas : chaque prêt garde sa date. Les plus
+ * anciennes d'abord (la première créée), sans elle-même.
  * @param {State} s @param {string} id (une règle de l'échéance) @param {string} today @returns {Schedule[]}
  */
 export function twinsOf(s, id, today) {
@@ -827,7 +950,7 @@ export function twinsOf(s, id, today) {
   // ni une fois à régler déplacée (2026-11-30 : regroupée, elle perdrait sa date)
   const adj = adjustsOf(s), moves = movesOf(s);
   const live = (/** @type {Schedule|null} */ r) => {
-    if (!r || r.stopped || pausedOf(s, r)) return false;
+    if (!r || r.stopped || pausedOf(s, r) || debtOf(s, r)) return false;
     const m = adj.get(r.id), mv = moves.get(r.id);
     if (m && Object.keys(m).some(d => d >= today && isDateOf(r, d) && isPending(s, r, d, done))) return false;
     if (mv && Object.keys(mv).some(d => isDateOf(r, d) && isPending(s, r, d, done))) return false;

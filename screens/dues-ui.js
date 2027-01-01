@@ -9,12 +9,13 @@
 // les actions du moment restent en clair (Confirmer, Passer). Rien ne s'écrit tout seul. « Échéances terminées » (2026-11-12) : en bas de
 // Budget, celles qui n'ont plus rien à régler ni à venir, pour les relire (leur page, en lecture seule).
 import { DUE, RES } from '../domain/words.js';
-import { account, category, dueItems, endedDues, budgetReport, duesUntil } from '../core/store.js';
+import { account, category, dueItems, endedDues, budgetReport, duesUntil, debtOfDue } from '../core/store.js';
 import { esc, today, money, shortDate } from '../core/format.js';
 import { chip, buzz, $, $$ } from '../core/ui.js';
 import { accountPill, fillsHTML } from './pickers.js';
 import { openDueSheet, dueHref, endedLabel, dueMoney, dueTitle, dayShort } from './due-page.js';
 import { openOperation } from './history.js';
+import { debtHref } from './debt-sheets.js';
 import { titleLink, endedHTML, listPageHTML, wireListPage, sectionHTML, emptyState, topbarHTML, wireBack } from './parts.js';
 import { icon } from '../core/icons.js';
 
@@ -30,15 +31,16 @@ function when(d) {
   return `Le ${dayShort(d.date)}${rank}${flags}`;
 }
 
-/** Une ligne : une échéance et son étape en cours. @param {DueItem} d */
+/** Une ligne : une échéance et son étape en cours ; ce qui est promis entre toi et quelqu'un (D24) a sa tête, en + si on te rend. @param {DueItem} d */
 function rowHTML(d) {
   const c = d.category ? category(d.category) : null;
-  const pill = d.kind === 'transfer' ? accountPill(account(d.to || '') || { kind: 'cash' }, 'sm') : chip(c);
+  const met = debtOfDue(d), back = met?.dir === 'in';
+  const pill = met ? accountPill(met.who) : d.kind === 'transfer' ? accountPill(account(d.to || '') || { kind: 'cash' }, 'sm') : chip(c);
   // pas d'action sur la ligne (2026-11-22, avec l'utilisateur : les gélules prenaient trop de place, un rond ✓ jurait) :
   // la toucher ouvre sa page, où sont Confirmer et Passer
   return `<div class="row mrow due-row" data-due="${esc(d.key)}">
     <button type="button" class="mrow-go" data-due-go="${esc(d.key)}" aria-label="${esc(dueTitle(d))}">${pill}
-      <span class="main"><span class="l1"><span class="t">${esc(dueTitle(d))}</span><span class="v${d.kind === 'income' ? ' in' : ''}">${dueMoney(d)}</span></span>
+      <span class="main"><span class="l1"><span class="t">${esc(dueTitle(d))}</span><span class="v${d.kind === 'income' || back ? ' in' : ''}">${back ? money(d.amount, { cur: d.currency, sign: true }) : dueMoney(d)}</span></span>
         <span class="l2"><span class="s">${when(d)}</span></span>${d.kind === 'transfer' ? fillsHTML(d.reserve) : ''}</span></button></div>`;
 }
 
@@ -89,14 +91,16 @@ function endedSectionHTML(list) {
 export function wireDues(root, items, ctx) {
   const byKey = new Map(items.map(d => [d.key, d]));
   $$('[data-new-due]', root).forEach(b => (b.onclick = () => { buzz(6); openDueSheet({ openEntry: ctx.openEntry }); }));
-  // toucher la ligne : la page de l'échéance, sur son étape en cours (une ancienne opération prévue : sa fiche) ;
-  // une terminée : sa page, en lecture seule
+  // toucher la ligne : la page de l'échéance, sur son étape en cours (une ancienne opération prévue : sa fiche ; entre toi et
+  // quelqu'un, D24 : sa page à lui) ; une terminée : sa page, en lecture seule
   $$('[data-due-go]', root).forEach(b => (b.onclick = () => {
     const d = byKey.get(b.dataset.dueGo || '');
     if (!d) return;
     buzz(6);
     if (!d.schedule && d.entry) return openOperation(d.entry);
-    if (d.schedule) ctx.go(dueHref(d.head || d.schedule, d.on));
+    const met = debtOfDue(d);
+    if (met) ctx.go(debtHref(met.who.id));
+    else if (d.schedule) ctx.go(dueHref(d.head || d.schedule, d.on));
   }));
   $$('[data-due-done]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go(dueHref(b.dataset.dueDone || '')); }));
   $$('[data-dues-ended]', root).forEach(b => (b.onclick = () => { buzz(6); ctx.go('#/mois/echeances/terminees'); }));
@@ -116,7 +120,7 @@ export const allDuesScreen = {
     // en face ; ce mois-ci, ou jusqu'à la date choisie pour Disponible (2026-12-23, avec l'utilisateur : la tuile « À payer
     // d'ici le 4 févr » disait 47 000 F, la page 800 F)
     const rep = budgetReport(), cur = rep.cur;
-    const late = items.filter(d => d.state === 'late').length;
+    const late = items.filter(d => d.state === 'late' && debtOfDue(d)?.dir !== 'in').length; // ce qu'on te doit n'est pas à payer
     const inflow = duesUntil(rep.until).filter(d => d.kind === 'income' && !d.paused && d.currency === cur).reduce((n, d) => n + d.amount, 0);
     const sub = [late ? `<span class="loss">dont ${late} en retard</span>` : '', inflow ? `${money(inflow, { cur })} à recevoir` : ''].filter(Boolean).join(' · ');
     app.innerHTML = listPageHTML({ title: DUE.Many, fab: DUE.New,

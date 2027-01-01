@@ -85,7 +85,10 @@ export function openSheet(html, { cls = '', onClose = null, label = '', beforeCl
       sheet.style.transform = '';
       const done = () => { if (!leaving.delete(done)) return; layer.remove(); if (onClose) onClose(); };
       leaving.add(done);
-      if (reducedMotion()) done(); else setTimeout(done, 460);
+      // sans mouvement : dès que l'historique a reculé, pas avant — une feuille ouverte par onClose y perdrait son entrée,
+      // et sa fermeture quitterait la page (2027-01-01)
+      if (reducedMotion()) afterSheets(done);
+      setTimeout(done, 460);
       if (!stack.length) document.documentElement.classList.remove('has-sheet');
     },
     async dismiss(reason, { fromHistory = false } = {}) {
@@ -202,6 +205,17 @@ export function wireArrange(screen, btn, key, onToggle) {
 export const arrangeBtnHTML = () => '<button type="button" class="iconbtn" data-arrange aria-label="Ranger"></button>';
 // Bouton + flottant des pages de gestion : ajouter sans défiler jusqu'en bas de la liste.
 export const fabHTML = label => `<button type="button" class="fab-add" data-add aria-label="${String(label).replace(/"/g, '&quot;')}">${icon('plus')}</button>`;
+
+/**
+ * Partager un texte : le menu de partage d'Android (WhatsApp, SMS…), celui du navigateur, sinon il est copié.
+ * @param {string} text @param {{ title?: string, copied?: string }} [o] copied : ce qu'on dit une fois copié
+ */
+export async function shareText(text, { title = 'Bougette', copied = 'Copié.' } = {}) {
+  const a = /** @type {any} */ (globalThis).BougetteAndroid;
+  try { if (a?.shareText) { if (!a.shareText(text)) toast('Impossible de partager.'); return; } } catch (e) { /* le navigateur */ }
+  try { if (navigator.share) { await navigator.share({ title, text }); return; } } catch (e) { if (/** @type {any} */ (e)?.name === 'AbortError') return; }
+  try { await navigator.clipboard.writeText(text); toast(copied); } catch (e) { toast('Impossible de partager.'); }
+}
 
 // Menu d'actions (bouton ⋯) : une ligne par action. title, label et note sont du HTML : l'appelant échappe les noms
 // saisis (esc). Idem pour confirmSheet (title, text). items : { key, icon, label, danger?, off? (éteinte), note? (raison
@@ -346,12 +360,15 @@ export const fromMinor = (a, cur) => {
 // (1 2 3 / … / 000 ou décimale, 0, effacer). Pas de touche « = » : le résultat se lit en direct.
 // Renvoie { value(), expr(), hasOp(), resolve(), set(minor) } ; onChange(minor, expr, key) à chaque touche.
 // cur : devise du portefeuille ; la touche décimale n'apparaît que si le format affiche des décimales et que la devise en a.
-/** @param {HTMLElement} host @param {{ initial?: number, ops?: boolean, cur?: any, onChange?: Function, onEnter?: Function | null }} [o] */
-export function keypad(host, { initial = 0, ops = true, cur, onChange = () => {}, onEnter = null } = {}) {
+// replace : le montant de départ n'est que proposé (ce qui reste dû, D24) — le premier chiffre tapé le remplace, comme un
+// texte sélectionné ; un opérateur le continue, toucher le montant le garde.
+/** @param {HTMLElement} host @param {{ initial?: number, replace?: boolean, ops?: boolean, cur?: any, onChange?: Function, onEnter?: Function | null }} [o] */
+export function keypad(host, { initial = 0, replace = false, ops = true, cur, onChange = () => {}, onEnter = null } = {}) {
   let expr = fromMinor(initial, cur);
   // curseur (2026-11-10) : position dans l'expression ; à la fin par défaut. Toucher un chiffre le déplace (setCaret) ;
   // le pavé insère et efface alors à cet endroit.
   let pos = expr.length;
+  let proposed = replace && !!expr;
   const idec = inputDec(cur);
   const dec = idec > 0;
   const digits = ['1', '2', '3', '4', '5', '6', '7', '8', '9', dec ? ',' : '000', '0', 'del'];
@@ -396,6 +413,12 @@ export function keypad(host, { initial = 0, ops = true, cur, onChange = () => {}
   }
   function press(k) {
     if (host.classList.contains('locked')) return; // pavé éteint (ex. réserve à choisir d'abord)
+    if (proposed) {
+      if (k === '000') return;
+      proposed = false;
+      if (k === 'del') k = 'clear';
+      else if (!OPS[k]) { expr = ''; pos = 0; }
+    }
     if (pos < expr.length) return pressAt(k);
     const before = expr;
     if (k === 'del') expr = expr.slice(0, -1);
@@ -465,10 +488,12 @@ export function keypad(host, { initial = 0, ops = true, cur, onChange = () => {}
     expr: () => expr,
     hasOp: () => /[+−×÷]./.test(expr),
     resolve() { const v = exprMinor(expr, cur); expr = fromMinor(v, cur); pos = expr.length; emit('='); return v; },
-    set(minor) { expr = fromMinor(minor, cur); pos = expr.length; emit('set'); },
+    set(minor) { proposed = false; expr = fromMinor(minor, cur); pos = expr.length; emit('set'); },
+    /** Le montant de départ, pas encore touché ? */
+    proposed: () => proposed,
     caret: () => pos,
     /** @param {number} i */
-    setCaret(i) { const n = Math.max(0, Math.min(expr.length, i)); if (n === pos) return; pos = n; emit('caret'); },
+    setCaret(i) { const n = Math.max(0, Math.min(expr.length, i)), kept = proposed; proposed = false; if (n === pos && !kept) return; pos = n; emit('caret'); },
   };
 }
 

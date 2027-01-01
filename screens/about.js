@@ -4,7 +4,7 @@
 // Apprendre Bougette (2026-12-14) : les leçons (screens/learn.js).
 import { icon } from '../core/icons.js';
 import { wordmark } from '../core/wordmark.js';
-import { buzz, toast, $ } from '../core/ui.js';
+import { buzz, toast, shareText, $ } from '../core/ui.js';
 import { esc } from '../core/format.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML } from './parts.js';
 import { PRIVACY, TERMS, LICENSES, SITE, UPDATED, SUPPORT_WHATSAPP, LATEST_APK } from '../core/legal.js';
@@ -28,13 +28,7 @@ export function openExternal(url) {
  * Partager Bougette (2026-11-24, avec l'utilisateur) : les deux liens, la dernière version Android (l'APK) et la version
  * web (iPhone, ordinateur). Android : son menu de partage ; navigateur : le partage du système, sinon copié.
  */
-async function shareApp() {
-  const text = `Je suis mon argent avec Bougette.\nAndroid : ${LATEST_APK}\niPhone ou ordinateur : ${SITE}`;
-  const a = /** @type {any} */ (globalThis).BougetteAndroid;
-  try { if (a?.shareText) { if (!a.shareText(text)) toast('Impossible de partager.'); return; } } catch (e) { /* le navigateur */ }
-  try { if (navigator.share) { await navigator.share({ title: 'Bougette', text }); return; } } catch (e) { if (/** @type {any} */ (e)?.name === 'AbortError') return; }
-  try { await navigator.clipboard.writeText(text); toast('Liens copiés.'); } catch (e) { toast('Impossible de partager.'); }
-}
+const shareApp = () => shareText(`Je suis mon argent avec Bougette.\nAndroid : ${LATEST_APK}\niPhone ou ordinateur : ${SITE}`, { copied: 'Liens copiés.' });
 /** WhatsApp, message prérempli. @param {'bug'|'idea'} kind */
 function writeUs(kind) {
   const head = kind === 'bug' ? 'Bougette · un problème' : 'Bougette · une idée';

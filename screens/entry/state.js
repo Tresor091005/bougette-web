@@ -3,10 +3,14 @@
 // Une seule feuille pour noter et programmer (2026-11-26, avec l'utilisateur) : la date décide. Aujourd'hui ou passée :
 // on note (la saisie habituelle, rien de plus). À venir, ou une répétition (st.when) : on programme (planning) et la
 // feuille se transforme sur place.
+// Avec quelqu'un (D24, 2027-01-01) : l'onglet « Prêt » (loan.js) est un virement entre un de tes portefeuilles (st.mine) et
+// une personne (st.who), dans un sens ou dans l'autre (st.owe) ; un achat à crédit, une dépense dont le « portefeuille » est
+// la personne. Ni l'un ni l'autre ne se programme : c'est déjà arrivé, et la date promise se dit à part (« Rendu quand ? »).
 import { account, category, accounts, categories, subcategories, pref, accCur, balances, savingsReport, spendImpact, dueRange, scheduleById, openCheck } from '../../core/store.js';
 import { today } from '../../core/format.js';
 import { UNTRACKED } from '../../domain/defaults.js';
 import { entryDraft, balanceAfter, entrySig, edited, reserveUsable, clampDate } from '../../domain/entry-rules.js';
+import { promiseWallet } from '../debt-sheets.js';
 
 /** « Non suivi » : jamais proposé (l'écart d'une vérification n'est pas une habitude). */
 export const UNTRACKED_IDS = new Set(Object.values(UNTRACKED));
@@ -17,7 +21,8 @@ export const UNTRACKED_IDS = new Set(Object.values(UNTRACKED));
  *   tx: any, copy: any, due: any, onSaved: (() => void)|null,
  *   editing: boolean, canPlan: boolean, held: boolean, bounds: { min: string|null, max: string }|null,
  *   prePlan: { accountId: string, reserveId: string|null, other: boolean, swapped: string|null }|null,
- *   aside: boolean,
+ *   kept: { to: string|null, asked: boolean, st: Record<string, any> }|null,
+ *   aside: boolean, debts: 'sides'|'title'|null, added: string[], writing: Promise<any>|null,
  *   canCheck?: boolean, check?: () => void,
  *   canFuture: boolean, planAsked: boolean, prefer: string|null, wasPlanning: boolean, onCreated: ((made: any) => void)|null, plan: Record<string, any>|null,
  *   planned: { amount: number, currency: string }|null,
@@ -32,10 +37,12 @@ export const UNTRACKED_IDS = new Set(Object.values(UNTRACKED));
 /**
  * L'état de départ de la saisie (sans la feuille : openEntry la monte).
  * copy : une opération à refaire (Dupliquer) ; date : la date proposée ; reserveId : la réserve utilisée (D17) ;
- * amount : un montant proposé (sans opération de départ).
+ * amount : un montant proposé (sans opération de départ). type 'loan' : l'onglet « Prêt », avec who (la personne) et owe (l'argent
+ * vient d'elle) ; debts : ce que dit le haut de la feuille — 'sides' (« On me doit | Je dois »), 'title' (un titre : avec qui, on
+ * le sait déjà), sinon les types. Une opération « c'était avant » qu'on corrige : tx.before.
  * @returns {Entry}
  */
-export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, due, date, amount = 0, onSaved, plan = null, onCreated = null, aside = false }) {
+export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, due, date, amount = 0, onSaved, plan = null, onCreated = null, aside = false, debts = null, who = null, owe = false }) {
   const editing = !!tx;
   // programmer (2026-11-26) : une nouvelle opération seulement (une copie y a droit) ; ni modifier, ni confirmer, ni utiliser une réserve
   const canFuture = !editing && !due && !reserveId;
@@ -50,6 +57,7 @@ export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, 
   const canPlan = editing && !!tx.planned; // seule une opération déjà prévue garde « Prévu »
   const firstAcc = accounts()[0]?.id;
   const last = account(pref('lastAccount'));
+  const usual = openCheck()?.wallet || (last && !last.archived && !last.debt ? last.id : firstAcc);
   // un portefeuille archivé depuis ne se reprend pas (on prend celui par défaut)
   const live = id => (id && account(id) && !account(id).archived ? id : null);
   // une échéance à confirmer avec d'autres valeurs (D18) : la saisie préremplie ; « Ajouter » la confirme (date : la
@@ -69,7 +77,7 @@ export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, 
     type: src?.type || type,
     amount: src?.amount || amount || 0,
     // une vérification ouverte : la saisie part sur ce portefeuille (2026-12-10, avec l'utilisateur)
-    accountId: tx?.accountId || live(ref?.accountId) || accountId || openCheck()?.wallet || (last && !last.archived ? last.id : firstAcc),
+    accountId: tx?.accountId || live(ref?.accountId) || accountId || usual,
     toAccountId: tx?.toAccountId || live(ref?.toAccountId) || toAccountId || null,
     categoryId: tx?.categoryId || (ref?.categoryId && category(ref.categoryId) && !category(ref.categoryId).archived ? ref.categoryId : null),
     date: tx?.date || date || plan?.start || (due ? (due.date < today() ? due.date : today()) : today()),
@@ -83,15 +91,27 @@ export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, 
     endMode: plan?.times && when0?.every ? 'times' : plan?.end && when0?.every ? 'date' : 'never', // la fin d'une règle qui se répète
     end: when0?.every ? plan?.end || null : null,
     times: when0?.every ? plan?.times || null : null,
+    // avec quelqu'un (D24) : la personne, le sens (true : l'argent vient d'elle), ton portefeuille, « c'était avant », « Rendu quand ? », ce que ça coûte en plus
+    who: null, owe: false, mine: null, before: false, back: null, cost: 0,
   };
   // une échéance à confirmer : sa date dans ce qui est permis (de la fois d'avant à aujourd'hui) ; une opération déjà
   // notée garde la sienne (seul un changement de date est contrôlé)
   if (due && bounds) st.date = clampDate(st.date, bounds);
-  const opType = st.type === 'check' ? 'expense' : st.type; // le type d'opération où l'on revient en quittant la vérification
+  const met = [st.accountId, st.toAccountId].find(id => account(id)?.debt) || null;
+  const loan = st.type === 'loan' || !!tx?.before || (st.type === 'transfer' && !!met);
+  if (loan) {
+    st.before = !!tx?.before;
+    st.who = tx?.before ? tx.who : met || who;
+    st.owe = tx?.before ? tx.owe : met ? met === st.accountId : !!owe;
+    const own = met ? (st.owe ? st.toAccountId : st.accountId) : st.accountId, w = account(st.who);
+    st.mine = w && account(own)?.currency !== w.currency ? promiseWallet(w.currency) : own || usual;
+    st.type = 'transfer';
+  } else if (met) { st.who = met; st.owe = true; st.mine = usual; } // à crédit
+  const opType = loan ? 'loan' : st.type === 'check' ? 'expense' : st.type; // le type d'opération où l'on revient en quittant la vérification
   if (st.type === 'transfer' && st.toAccountId === st.accountId) st.toAccountId = null;
   const E = /** @type {Entry} */ ({
     tx, copy, due, onSaved, editing, canPlan, held, bounds, planned, st, opType,
-    canFuture, planAsked, plan, onCreated, wasPlanning: false, prePlan: null, aside,
+    canFuture, planAsked, plan, onCreated, wasPlanning: false, prePlan: null, kept: null, aside, debts, added: [], writing: null,
     // la répétition pré-cochée dans « Quand ? » pour un seul jour touché : chaque mois quand on veut programmer sans date
     prefer: planAsked ? 'month' : null,
     // une copie (Dupliquer) ou une opération à programmer arrive remplie : elle n'est « à perdre » que si on y a changé quelque chose
@@ -102,17 +122,23 @@ export function entryState({ type, tx, copy, accountId, toAccountId, reserveId, 
   syncMode(E);
   // une saisie qui arrive remplie (copie, opération à programmer, mise de côté préremplie avec ce qui manque) : rien à
   // perdre tant qu'on n'y a rien changé
-  if (copy || plan || aside) E.copyFrom = sigOf(st, opType, planAsked);
+  if (copy || plan || aside || (debts && amount)) E.copyFrom = sigOf(st, opType, planAsked);
   return E;
 }
 
 /** Ce qu'on a rempli, pour savoir si quelque chose a changé depuis l'ouverture (le temps choisi compte aussi). @param {any} st @param {string} opType @param {boolean} asked */
-const sigOf = (st, opType, asked) => JSON.stringify([entrySig(st, opType), st.when, st.endMode, st.end, st.times, asked]);
+const sigOf = (st, opType, asked) => JSON.stringify([entrySig(st, opType), st.when, st.endMode, st.end, st.times, asked, st.before, st.back, st.cost]);
 
 /** @param {Entry} E */
 export const checking = E => E.st.type === 'check';
-/** La devise de la saisie : celle du portefeuille. @param {Entry} E */
-export const cur = E => accCur(E.st.accountId);
+/** L'onglet « Prêt ». @param {Entry} E */
+export const isLoan = E => E.opType === 'loan';
+/** Un achat à crédit : une dépense due à quelqu'un, sortie d'aucun portefeuille. @param {Entry} E */
+export const onCredit = E => E.st.type === 'expense' && !!account(E.st.accountId)?.debt;
+/** Entre toi et quelqu'un. @param {Entry} E */
+export const withDebt = E => isLoan(E) || onCredit(E);
+/** La devise de la saisie : celle du portefeuille (d'un prêt, tant qu'il manque quelqu'un, celle du tien). @param {Entry} E */
+export const cur = E => accCur(isLoan(E) ? E.st.accountId || E.st.toAccountId || E.st.mine : E.st.accountId);
 /** Opération telle qu'elle serait enregistrée (pour les contrôles). @param {Entry} E @returns {any} */
 export const candidate = E => ({ id: E.tx?.id, ...entryDraft(E.st) });
 /** Solde d'un portefeuille après l'opération (en remplaçant sa version enregistrée si on modifie). @param {Entry} E @param {string} accId */
@@ -122,14 +148,14 @@ export const after = (E, accId) => balanceAfter(balances()[accId] || 0, E.tx, ca
 // opération qu'on modifie, un changement ; en vérification, un montant différent de celui proposé (ou un montant tapé avant). La croix ferme
 // toujours sans demander ; l'enregistrement aussi.
 /** @param {Entry} E */
-const started = E => (E.copy || E.plan || E.aside ? sigOf(E.st, E.opType, E.planAsked) !== E.copyFrom : !!E.st.amount || !!E.st.when);
+const started = E => (E.copyFrom !== null ? sigOf(E.st, E.opType, E.planAsked) !== E.copyFrom : !!E.st.amount || !!E.st.when);
 /** @param {Entry} E */
 export function dirty(E) {
   const { st, pad } = E;
   if (E.saving) return false;
   // (en vérification, l'opération commencée avant est gardée pour le retour : elle compte aussi)
   if (checking(E)) return st.actual !== E.checkFrom || !!(pad && pad.hasOp()) || started(E);
-  if (!E.editing) return started(E) || !!(pad && (E.copy || E.plan || E.aside ? pad.hasOp() : pad.expr()));
+  if (!E.editing) return started(E) || !!(pad && (E.copyFrom !== null ? pad.hasOp() : pad.expr()));
   return edited(E.tx, candidate(E), st.note);
 }
 
@@ -150,14 +176,14 @@ export const usableReserves = E => (account(E.st.accountId)?.savings ? savingsRe
 /** @param {Entry} E */
 export const padLocked = E => !planning(E) && savingsSpend(E) && (E.st.reserveId ? usableReserves(E).find(v => v.reserve.id === E.st.reserveId)?.reserve.mode === 'once' : !(E.st.other && E.st.categoryId));
 /** L'effet de la dépense sur le budget (ou l'habitude) de la catégorie choisie, ou null. @param {Entry} E */
-export const impact = E => (E.st.type !== 'expense' || E.st.planned || checking(E) || savingsSpend(E) || planning(E) || !E.st.categoryId ? null
+export const impact = E => (E.st.type !== 'expense' || E.st.planned || checking(E) || savingsSpend(E) || planning(E) || onCredit(E) || !E.st.categoryId ? null
   : spendImpact({ categoryId: E.st.categoryId, accountId: E.st.accountId, amount: E.st.amount, date: E.st.date, except: E.editing ? E.tx.id : null }));
 
 /**
  * Programmer ? (2026-11-26) : une nouvelle opération dont la date est à venir, ou qui se répète, ou dont on vient de dire
  * qu'on veut la programmer (date pas encore choisie). Sinon on note : la saisie habituelle. @param {Entry} E
  */
-export const planning = E => E.canFuture && !checking(E) && (E.planAsked || !!E.st.when || E.st.date > today());
+export const planning = E => E.canFuture && !checking(E) && !withDebt(E) && (E.planAsked || !!E.st.when || E.st.date > today());
 /** La règle de « Quand ? » telle qu'elle serait programmée : celle qui se répète, ou la date seule. @param {Entry} E @returns {import('../../domain/when.js').When} */
 export const ruleOf = E => E.st.when || { start: E.st.date, days: [], every: null, interval: 1 };
 
@@ -194,6 +220,12 @@ export function syncMode(E) {
       st.accountId = w.id;
       if (st.toAccountId === w.id) st.toAccountId = null;
     }
+  }
+  // un prêt : les deux portefeuilles du virement se déduisent de la personne, du sens et du tien
+  if (isLoan(E)) {
+    const mine = st.before ? null : st.mine;
+    st.accountId = st.owe ? st.who : mine;
+    st.toAccountId = st.owe ? mine : st.who;
   }
   E.wasPlanning = now;
 }

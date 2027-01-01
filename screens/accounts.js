@@ -8,7 +8,7 @@
 // opérations (le Journal filtré), Archiver, Supprimer (éteint s'il a des opérations). Archivés dépliés sur place en bas ; + flottant pour un
 // nouveau portefeuille. Même modèle que Moi › Catégories. Soldes négatifs toujours refusés : pas de réglage ici.
 import {
-  accounts, allAccounts, account, balances, totalBalance, otherTotals, addAccount, updateAccount, reorderAccounts, checkWallet,
+  accounts, allAccounts, account, nameProblem, balances, totalBalance, otherTotals, addAccount, updateAccount, reorderAccounts, checkWallet,
   deleteAccount, accountTxCount, currencyLockCount, settings, KIND_LABEL, openReserves, setOpenCheck, closeCheck, checkedOn, transactions,
 } from '../core/store.js';
 import { RES } from '../domain/words.js';
@@ -141,7 +141,7 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
   }
   paint();
   const err = (/** @type {string} */ text) => {
-    errEl.innerHTML = noticeHTML(text);
+    errEl.innerHTML = noticeHTML(esc(text)); // le nom d'un autre portefeuille peut y être
     buzz(14);
   };
   $('[data-close]', el).onclick = () => { buzz(6); s.close(); };
@@ -193,7 +193,8 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
     errEl.innerHTML = '';
     const full = name.trim().replace(/\s+/g, ' ');
     if (!full) return err('Donne-lui un nom.');
-    if (allAccounts().some(x => x.id !== a?.id && x.name.toLowerCase() === full.toLowerCase())) return err('Un portefeuille porte déjà ce nom.');
+    const taken = nameProblem(full, a?.id);
+    if (taken) return err(taken);
     // la fin du numéro dans le nom (revu le 2026-11-20, avec l'utilisateur : on ne limite pas ce qu'il écrit) : on compare
     // ses 4 derniers chiffres au plus à ceux d'un autre portefeuille du même type et genre, pour bien les distinguer
     const last4 = (/** @type {string} */ n) => /\s(\d+)$/.exec(n)?.[1].slice(-4) || null;

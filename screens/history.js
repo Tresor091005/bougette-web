@@ -7,7 +7,7 @@
 // si elle ne répète pas la catégorie. Pas de « Supprimer »
 // pour les opérations. La chronologie est dérivée du journal (entry_history).
 import { DUE } from '../domain/words.js';
-import { entryHistory, accountName, moveById, category, account, accCur, eventMeta, deviceId, budgetOfTx } from '../core/store.js';
+import { entryHistory, accountName, moveById, beforeById, category, account, accCur, eventMeta, deviceId, budgetOfTx, debtOfMove, debtById } from '../core/store.js';
 import { openReserveMenu } from './reserves.js';
 import { openSheet, toast, buzz, chip, splitAmount, fitText, $ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
@@ -15,7 +15,9 @@ import { money, esc, shortDate, iso, parse, dayLabel, today } from '../core/form
 import { openEntry } from './entry.js';
 import { voidOperation, restoreOperation, originOf, noteIsOrigin, originIcon } from './common.js';
 import { openDueSheet } from './due-page.js';
-import { flagDot } from './pickers.js';
+import { flagDot, debtPill } from './pickers.js';
+import { debtTitle, debtHref, nowOwes } from './debt-sheets.js';
+import { DEBTS } from '../domain/debts.js';
 import { firstDateFrom, addDays } from '../domain/dues.js';
 
 const fmtTime = new Intl.DateTimeFormat('fr-FR', { hour: 'numeric', minute: '2-digit' });
@@ -83,28 +85,34 @@ function timeline(txId) {
  */
 /** go : la navigation de l'écran (sans elle, l'adresse change). @param {string} txId @param {(hash: string) => any} [go] */
 export function openOperation(txId, go = h => { location.hash = h; }) {
-  const t = moveById(txId);
+  /** @type {any} */
+  const t = moveById(txId) || beforeById(txId);
   if (!t) return null;
   const cat = category(t.categoryId);
-  const cur = accCur(t.accountId);
-  const title = t.type === 'transfer' ? 'Virement' : cat?.name || 'Sans catégorie';
+  // avec quelqu'un (D24, 2027-01-01) : sa tête, « Prêt à Koffi », et sous le montant où vous en êtes, qui ouvre sa page
+  const met = debtOfMove(t), debt = met && t.type === 'transfer' ? met : null, who = met ? debtById(met.who.id) : null;
+  const cur = accCur(t.accountId || t.toAccountId);
+  const title = debt ? debtTitle(debt, t.owe) : t.type === 'transfer' ? 'Virement' : cat?.name || 'Sans catégorie';
   const note = (t.note || '').trim();
   // d'où elle vient (2026-11-13, avec l'utilisateur) : une ligne sous le montant, qui ouvre son origine
   const origin = originOf(t);
   const noteLine = note && note.toLowerCase() !== title.toLowerCase() && !noteIsOrigin(t, origin) ? note : '';
   // Répéter (D18, 2026-11-13) : une opération notée à la main (pas une échéance, une réserve ni une vérification) devient
   // une échéance préremplie, chaque mois, prochaine date un mois après elle (au plus tôt demain)
-  const canRepeat = !t.void && !t.planned && !origin;
-  const pill = t.type === 'transfer' ? `<span class="pill acc xl">${icon('arrows-left-right')}</span>` : chip(cat, 'xl');
+  const canRepeat = !t.void && !t.planned && !origin && !met;
+  const pill = debt ? debtPill(debt.who, 'xl') : t.type === 'transfer' ? `<span class="pill acc xl">${icon('arrows-left-right')}</span>` : chip(cat, 'xl');
   const created = t.createdAt ? iso(new Date(t.createdAt)) : t.date;
   const status = t.void ? 'Annulée' : t.planned ? (t.date < today() ? 'En retard' : 'À venir') : 'Payée';
   const acc = account(t.accountId), to = account(t.toAccountId);
+  const mine = debt ? account(t.accountId === debt.who.id ? t.toAccountId : t.accountId) : null;
   const facts = [
-    t.type === 'transfer'
+    debt ? ['Portefeuille', mine ? `${esc(mine.name)}${flagDot(mine.id)}` : 'Aucun, c’était avant']
+      : met ? ['Portefeuille', `À crédit chez ${esc(met.who.name)}`]
+      : t.type === 'transfer'
       ? ['De → À', `${esc(acc?.name || accountName(t.accountId))}${flagDot(t.accountId)} → ${esc(to?.name || accountName(t.toAccountId))}${t.toAccountId ? flagDot(t.toAccountId) : ''}`]
       : ['Portefeuille', `${esc(acc?.name || accountName(t.accountId))}${flagDot(t.accountId)}`],
     ['Date', longDate(t.date)],
-    ['Statut', status],
+    ...(met && !t.void ? [] : [['Statut', status]]), // un prêt n'est ni payé ni à venir : il est noté
   ];
   // le budget où elle compte (2026-11-13) : il ne la crée pas, mais c'est là qu'elle pèse ; le toucher ouvre sa catégorie
   const bud = budgetOfTx(t);
@@ -115,14 +123,15 @@ export function openOperation(txId, go = h => { location.hash = h; }) {
   facts.push(['Saisie le', rec ? atLabel(rec.at) : longDate(created)]);
   const changes = tl.n - 1;
   const s = openSheet(`<div class="op-sheet${t.void ? ' is-void' : ''}">
-    <div class="op-head"><span class="eyebrow">${KIND[t.type] === title ? '' : KIND[t.type]}</span>
+    <div class="op-head"><span class="eyebrow">${debt ? DEBTS.name : KIND[t.type] === title ? '' : KIND[t.type]}</span>
       ${canRepeat ? `<button type="button" class="iconbtn soft op-dup" data-repeat aria-label="Répéter : en faire ${DUE.a}">${icon('arrows-clockwise')}</button>` : ''}
-      <button type="button" class="iconbtn soft op-dup" data-dup aria-label="Dupliquer">${icon('copy')}</button>
+      ${t.before ? '' : `<button type="button" class="iconbtn soft op-dup" data-dup aria-label="Dupliquer">${icon('copy')}</button>`}
       <button type="button" class="iconbtn soft close" data-close aria-label="Fermer">${icon('x')}</button></div>
     <div class="op-id">${pill}<div class="op-what">${esc(title)}</div>
       <div class="op-amt${t.type === 'income' ? ' in' : ''}">${splitAmount(t.amount, { cur })}</div>
       ${noteLine ? `<p class="op-note">${esc(noteLine)}</p>` : ''}
-      ${origin ? `<button type="button" class="op-origin" data-origin>${originIcon(origin)}<span>${esc(origin.label)}</span>${icon('caret-right')}</button>` : ''}</div>
+      ${origin ? `<button type="button" class="op-origin" data-origin>${originIcon(origin)}<span>${esc(origin.label)}</span>${icon('caret-right')}</button>` : ''}
+      ${who ? `<button type="button" class="op-origin" data-who><span>${esc(nowOwes(who))}</span>${icon('caret-right')}</button>` : ''}</div>
     <div class="facts">${facts.map(([k, v]) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>
     ${changes > 0 ? `<button type="button" class="op-histbtn" data-hist aria-expanded="false"><span>Historique</span><span class="muted">${changes} modification${changes > 1 ? 's' : ''}${icon('caret-down')}</span></button>
     <ol class="tl" hidden>${tl.html}</ol>` : ''}
@@ -136,6 +145,8 @@ export function openOperation(txId, go = h => { location.hash = h; }) {
   const og = $('[data-origin]', s.el);
   // une dépense prévue : son menu, le même partout (2026-11-25) ; ce qu'il ouvre ailleurs referme la fiche
   if (og && origin) og.onclick = () => (origin.reserve ? (buzz(6), openReserveMenu({ id: origin.reserve.id, openEntry, go: away, fromTx: t.id })) : away(origin.href || '#/'));
+  const wo = $('[data-who]', s.el);
+  if (wo && who) wo.onclick = () => away(debtHref(who.id));
   const bo = $('[data-bud-open]', s.el);
   if (bo && bud) bo.onclick = () => away(`#/mois/categorie?c=${encodeURIComponent(bud.b.category)}`);
   // origine de la création : ce téléphone ou un autre appareil (d'après le journal)
@@ -150,7 +161,7 @@ export function openOperation(txId, go = h => { location.hash = h; }) {
   const recLi = $('li[data-act="recorded"]', s.el);
   if (recLi) eventMeta(Number(recLi.dataset.seq)).then(m => { if (m && recLi.isConnected) $('[data-dev]', recLi).textContent = m.device === deviceId() ? ' · sur ce téléphone' : ' · sur un autre appareil'; }).catch(() => {});
   const edit = $('[data-edit]', s.el);
-  if (edit) edit.onclick = () => { buzz(6); s.close(); setTimeout(() => openEntry({ tx: t }), 60); };
+  if (edit) edit.onclick = () => { buzz(6); s.close(); setTimeout(() => openEntry({ tx: t, ...(t.before ? { debts: 'title' } : {}) }), 60); };
   const rep = $('[data-repeat]', s.el);
   if (rep) rep.onclick = () => {
     buzz(6); s.close();

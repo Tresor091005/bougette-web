@@ -20,6 +20,9 @@
 // obligatoire pour programmer (la note d'une opération est facultative). Enregistrer programme (entry/plan.js,
 // plan-create.js). Seules les nouvelles opérations (et les copies) peuvent être programmées : modifier, confirmer une
 // échéance et utiliser une réserve restent ce qu'ils étaient.
+// Prêt (D24, 2027-01-01, avec l'utilisateur) : un quatrième type, entre toi et quelqu'un (entry/loan.js). Le même formulaire sert
+// au + de « Prêts et dettes » et aux boutons de la page de quelqu'un ; seul le haut change (debts). « À crédit », au bout de la
+// liste des portefeuilles d'une dépense : on paiera plus tard.
 // Vérifier un solde sans quitter le + (D9, nouvelle saisie seulement) : un rond à part sur la ligne des types (icône
 // balance), pas un 4e type — ce n'est pas une opération. La feuille dit à quoi ça sert, demande « Combien as-tu vraiment
 // dessus ? », pavé prérempli avec le solde de l'app, « C'est juste » ou « Corriger à … » ; catégories, modèles, date et
@@ -33,7 +36,7 @@
 // budget déjà partie dès le choix, puis de cette dépense à chaque chiffre (hachurée pour une habitude sans budget),
 // rouge si elle le fait dépasser ; une phrase seulement alors (« Sorties : 8 500 F de trop »). Rien de plus.
 // Toute écriture passe par le magasin (commandes du domaine) ; rien n'est écrit ici en direct.
-import { category, account, accounts, balances, transactions } from '../core/store.js';
+import { category, account, accounts, balances, transactions, debtOfDue, debtById, deleteDebt } from '../core/store.js';
 import { openSheet, keypad, exprCharsHTML, buzz, seg, wireSeg, shake, setSeg, afterSheets, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
 import { today, dayLabel, parse, addDays } from '../core/format.js';
@@ -42,15 +45,17 @@ import { pickWhen, whenPhrase } from './when-sheet.js';
 import { pickEnd } from './due-page.js';
 import { monthlyHabit } from '../domain/when.js';
 import { openAccountSheet, openCheckSheet } from './accounts.js';
-import { entryState, checking, cur, dirty, planning, planCat, syncMode } from './entry/state.js';
+import { entryState, checking, cur, dirty, isLoan, onCredit, planning, planCat, syncMode, withDebt } from './entry/state.js';
 import { endLabel } from './entry/plan.js';
 import { paintAmount } from './entry/amount.js';
 import { paintCats } from './entry/cats.js';
 import { paintFrom } from './entry/wallets.js';
+import { enterLoan, leaveLoan, loanTitle, paintBack } from './entry/loan.js';
 import { editNote } from './entry/sheets.js';
 import { save } from './entry/save.js';
 
-const TYPES = [['expense', 'Dépense'], ['income', 'Revenu'], ['transfer', 'Virement']];
+const TYPES = [['expense', 'Dépense'], ['income', 'Revenu'], ['transfer', 'Virement'], ['loan', 'Prêt']];
+const SIDES = [['lend', 'On me doit'], ['owe', 'Je dois']];
 const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 // Libellé court de la date : « Aujourd'hui », « Hier », « Mer. 4 nov. », « Mer 31 déc 2025 » une autre année.
 function dateLabel(d) {
@@ -78,22 +83,26 @@ export function entryNow() {
 // date : la date proposée (À revoir, D21 : une opération mise de côté par la synchro garde la sienne) ; onSaved : appelé
 // une fois l'opération enregistrée. amount : un montant proposé (« Mettre X de côté » après un revenu), modifiable.
 // La saisie est découpée dans src/screens/entry/ : état (state.js), montant et bouton (amount.js), catégories (cats.js),
-// réserves (reserves.js), portefeuilles (wallets.js), feuilles (sheets.js), enregistrement (save.js), programmer (plan.js).
+// réserves (reserves.js), portefeuilles (wallets.js), feuilles (sheets.js), enregistrement (save.js), programmer (plan.js), prêts et
+// achats à crédit (loan.js). type 'loan', who, owe, debts : entre toi et quelqu'un (entryState).
 // plan : une opération à programmer (kind, amount, accountId, toAccountId, categoryId, note, start, every, interval, days, by,
 // end, times — toutes facultatives ; sans start, la date reste à choisir) ; onCreated : la nouvelle, une fois créée.
-export function openEntry({ type = 'expense', tx = null, copy = null, accountId = null, toAccountId = null, reserveId = null, due = null, date = null, amount = 0, onSaved = null, plan = null, onCreated = null, aside = false } = {}) {
+export function openEntry({ type = 'expense', tx = null, copy = null, accountId = null, toAccountId = null, reserveId = null, due = null, date = null, amount = 0, onSaved = null, plan = null, onCreated = null, aside = false, debts = null, who = null, owe = false } = {}) {
+  // une promesse (D24) ne se confirme pas comme un loyer : l'argent est rendu, en tout ou en partie
+  const back = due && debtOfDue(due);
+  if (back) { type = 'loan'; debts = 'title'; who = back.who.id; owe = back.dir === 'in'; amount = due.amount; due = null; }
   // aucun portefeuille (D10) : le + ouvre d'abord la fiche de création, puis la saisie sur le portefeuille créé
   if (!tx && !accounts().length) {
-    openAccountSheet(null, { savings: false, intro: 'Pour noter une opération, crée d’abord un portefeuille.', onSaved: a => openEntry({ type: type === 'transfer' ? 'expense' : type, accountId: a.id }) });
+    openAccountSheet(null, { savings: false, intro: 'Pour noter une opération, crée d’abord un portefeuille.', onSaved: a => openEntry({ type: type === 'transfer' ? 'expense' : type, accountId: a.id, debts, who, owe, amount }) });
     return null;
   }
   // aside : « Mettre de côté » sur une épargne (2026-11-27, avec l'utilisateur) — un virement vers elle (ou un revenu qui y
   // arrive), à n'importe quelle date ; pas de dépense, pas de vérification de solde
-  const E = entryState({ type, tx, copy, accountId, toAccountId, reserveId, due, date, amount, onSaved, plan, onCreated, aside });
+  const E = entryState({ type, tx, copy, accountId, toAccountId, reserveId, due, date, amount, onSaved, plan, onCreated, aside, debts, who, owe });
   const { st, editing, canPlan, held, bounds } = E;
 
   const s = openSheet(`<div class="entry">
-    <div class="e-head">${seg(TYPES, E.opType, `type-seg${held ? ' locked' : ''}`)}
+    <div class="e-head">${debts === 'title' ? '<h2 class="sheet-title" data-title></h2>' : debts ? seg(SIDES, owe ? 'owe' : 'lend', 'type-seg') : seg(TYPES, E.opType, `type-seg four${held ? ' locked' : ''}`)}
       ${''/* le rond balance (vérifier un solde) n'est plus là : « Vérifier » est à côté du portefeuille (2026-12-10, avec l'utilisateur) */}
       <button type="button" class="iconbtn soft close" data-close aria-label="Fermer">${icon('x')}</button></div>
     <div class="e-from" data-from></div>
@@ -121,7 +130,9 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
     <div data-pad></div>
     <button type="button" class="btn primary go" data-go><span class="lbl" data-gol></span>
       ${icon('check', 'chk')}</button>
-  </div>`, { cls: 'entry-sheet', label: editing ? 'Modifier l’opération' : 'Nouvelle opération', beforeClose: reason => (!dirty(E) ? true : reason === 'scrim' ? 'stay' : 'ask') });
+  </div>`, { cls: 'entry-sheet', label: editing ? 'Modifier l’opération' : 'Nouvelle opération', beforeClose: reason => (!dirty(E) ? true : reason === 'scrim' ? 'stay' : 'ask'),
+    // quelqu'un ajouté en passant, et rien noté avec : il s'en va avec la saisie
+    onClose: async () => { await E.writing; for (const id of E.added) { const d = debtById(id); if (d && !d.moves) await deleteDebt(id); } } });
 
   const el = s.el;
   Object.assign(E, {
@@ -132,7 +143,7 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
 
   function paintMeta() {
     // programmer : la pastille dit la règle (« Chaque mois, le 1er »), ou « Quand ? » tant que les jours ne sont pas choisis
-    const single = !st.when && !E.planAsked;
+    const single = !st.when && !E.planAsked && !withDebt(E); // (avec quelqu'un : la place est pour « Rendu quand ? »)
     $('[data-date]', el).textContent = E.planAsked ? 'Quand ?' : st.when ? whenPhrase(st.when) : dateLabel(st.date);
     // › vers le passé seulement quand on ne peut rien programmer : éteint (pas masqué : rien ne bouge sous le doigt) quand la
     // date atteint aujourd'hui. Une nouvelle opération peut aller vers demain (la feuille passe alors en « programmer ») ;
@@ -148,7 +159,7 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
     if (E.held) $('[data-notep]', el).setAttribute('aria-disabled', 'true');
     $('[data-notel]', el).textContent = st.note || 'Note';
     $('[data-notep]', el).classList.toggle('set', !!st.note);
-    paintEnd();
+    paintEnd(); paintBack(E);
     const plan = $('[data-plan]', el);
     if (!plan) return;
     plan.classList.toggle('on', st.planned);
@@ -195,6 +206,7 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
     const pad = E.pad = keypad(fresh, {
       cur: cur(E),
       initial: checking(E) ? st.actual : st.amount,
+      replace: !!debts && !!amount && st.amount === amount, // ce qui reste dû : proposé, le premier chiffre le remplace
       onChange: (minor, expr, key) => { if (checking(E)) st.actual = minor; else st.amount = minor; paintAmount(E, key); },
       // Entrée sur un bouton éteint : on règle le calcul et le bouton tremble (il dit ce qui manque)
       onEnter: () => { if (!goBtn.disabled) return goBtn.click(); if (pad.hasOp()) pad.resolve(); shake(goBtn); buzz([10, 40, 10]); },
@@ -203,9 +215,11 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
   // Ligne du haut : en vérification, aucun type n'est choisi et le rond est allumé.
   function paintHead() {
     const segEl = $('.type-seg', el), chk = $('[data-chk]', el);
+    if (debts === 'title') { $('[data-title]', el).innerHTML = loanTitle(E); return; }
+    if (debts) { setSeg(segEl, st.owe ? 'owe' : 'lend'); return; }
     segEl.classList.toggle('off', checking(E));
     if (checking(E)) $$('button[data-v]', segEl).forEach(b => { b.classList.remove('on'); b.setAttribute('aria-selected', 'false'); });
-    else setSeg(segEl, st.type);
+    else setSeg(segEl, E.opType);
     if (!chk) return;
     chk.hidden = planning(E); // programmer : rien à vérifier (le mode d'avant revient avec la vérification)
     chk.classList.toggle('on', checking(E));
@@ -246,12 +260,15 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
   refresh();
   shown = E;
 
+  const typeSeg = $('.type-seg', el);
   if (held) $$('.type-seg button', el).forEach(b => { b.disabled = true; });
-  // mettre de côté : pas de dépense ; un revenu arrive sur l'épargne, un virement y va depuis le portefeuille de départ
+  // mettre de côté : ni dépense ni prêt ; un revenu arrive sur l'épargne, un virement y va depuis le portefeuille de départ
   const asideTo = aside ? toAccountId : null, asideFrom = aside ? st.accountId : null;
-  if (aside) $$('.type-seg [data-v="expense"]', el).forEach(b => { /** @type {HTMLButtonElement} */ (b).disabled = true; });
-  wireSeg($('.type-seg', el), v => {
-    if (aside && v === 'expense') return;
+  if (aside) $$('.type-seg [data-v="expense"], .type-seg [data-v="loan"]', el).forEach(b => { /** @type {HTMLButtonElement} */ (b).disabled = true; });
+  if (typeSeg) wireSeg(typeSeg, v => {
+    if (debts) { if (onCredit(E)) enterLoan(E); st.owe = v === 'owe'; refresh(); return; }
+    if (v === 'loan') { enterLoan(E); refresh(); return; }
+    if (withDebt(E)) leaveLoan(E);
     if (aside && v === 'income' && asideTo) { st.accountId = asideTo; st.toAccountId = null; }
     if (aside && v === 'transfer' && asideTo) { st.accountId = asideFrom; st.toAccountId = asideTo; }
     st.type = E.opType = v;
@@ -289,8 +306,8 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
   }
   $('[data-datep]', el).onclick = async () => {
     buzz(6);
-    if (E.canFuture) return chooseWhen();
-    const d = await pickDate({ current: st.date, future: canPlan, min: bounds?.min || null, title: st.type === 'income' ? 'Date du revenu' : st.type === 'transfer' ? 'Date du virement' : 'Date de la dépense' });
+    if (E.canFuture && !withDebt(E)) return chooseWhen();
+    const d = await pickDate({ current: st.date, future: canPlan, min: bounds?.min || null, title: isLoan(E) ? 'C’était quand ?' : st.type === 'income' ? 'Date du revenu' : st.type === 'transfer' ? 'Date du virement' : 'Date de la dépense' });
     if (d && d !== st.date) { st.date = d; paintMeta(); paintAmount(E); }
   };
   $('[data-notep]', el).onclick = () => (E.held ? undefined : editNote(st.note).then(v => {

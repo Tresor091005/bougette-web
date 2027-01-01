@@ -3,6 +3,7 @@
 // mènent à #/mois),
 // dock flottant (D9) avec bouton + central, rendu à chaque changement des données.
 import * as soldesScreen from '../screens/soldes.js';
+import * as debtsScreen from '../screens/debts.js';
 import { step, backTarget } from '../domain/trail.js';
 import { inPractice, settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, openCheck, budgetView } from './store.js';
 import { icon } from './icons.js';
@@ -81,6 +82,9 @@ const ROUTES = {
   portefeuilles: { mod: accountsScreen },
   // Mes soldes (2026-12-11, avec l'utilisateur) : la page de la vérification, ouverte par sa tuile de l'accueil
   soldes: { mod: soldesScreen },
+  // Prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : la page, ouverte par sa tuile de l'accueil et depuis Moi, et celle de quelqu'un
+  dettes: { mod: debtsScreen },
+  'dettes/qui': { mod: debtsScreen.personScreen },
   'reglages/monnaie': { mod: currencyScreen },
   'reglages/affichage': { mod: displayScreen },
   'reglages/google': { mod: googleScreen },
@@ -102,7 +106,7 @@ const ROUTES = {
   'apprendre/lecon': { mod: learnScreen.lessonScreen },
 };
 // pendant l'exercice d'Apprendre (« J'essaie »), l'espace d'exercice ne montre que les pages du quotidien (ni réglages, ni espaces, ni données)
-const PRACTICE_ROUTES = new Set(['', 'operations', 'mois', 'portefeuilles', 'soldes', 'rapport', 'rapport/net', 'rapport/detail', 'rapport/categorie', 'rapport/operations', 'mois/categorie', 'mois/categories', 'mois/habitudes',
+const PRACTICE_ROUTES = new Set(['', 'operations', 'mois', 'portefeuilles', 'soldes', 'dettes', 'dettes/qui', 'rapport', 'rapport/net', 'rapport/detail', 'rapport/categorie', 'rapport/operations', 'mois/categorie', 'mois/categories', 'mois/habitudes',
   'mois/echeance', 'mois/echeances', 'mois/echeances/terminees', 'mois/epargne', 'epargne', 'epargne/terminees', 'apprendre/lecon']);
 // anciennes adresses : Budgets et Analyses ne sont plus des onglets (D9), leur contenu vit dans Mois
 const REDIRECTS = { budgets: 'mois', analyses: 'mois', comptes: 'portefeuilles' };

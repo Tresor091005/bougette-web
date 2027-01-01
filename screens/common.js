@@ -1,11 +1,12 @@
 // Morceaux d'écran partagés : ligne d'opération et son origine.
 import { DUE, RES } from '../domain/words.js';
-import { account, accounts, category, accCur, checkBalance, deleteTx, restoreTx, reserveOfEntry, txById, savingsReport, scheduleById } from '../core/store.js';
+import { account, accounts, category, accCur, checkBalance, deleteTx, restoreTx, reserveOfEntry, txById, savingsReport, scheduleById, debtOfMove } from '../core/store.js';
 import { UNTRACKED } from '../domain/defaults.js';
 import { balanceMessage } from '../domain/entry-rules.js';
 import { chip, confirmSheet, toast } from '../core/ui.js';
 import { openOperation } from './history.js';
 import { accountPill } from './pickers.js';
+import { debtTitle } from './debt-sheets.js';
 import { rowHTML } from './parts.js';
 import { icon, catIcon } from '../core/icons.js';
 /** L'icône d'où vient une opération : une réserve prend celle de sa catégorie (2026-11-18 : la tirelire, c'est l'épargne). @param {any} o */
@@ -17,11 +18,12 @@ export const CHECK_NOTE = 'Écart constaté en vérifiant le solde';
 /**
  * D'où vient une opération (2026-11-13, avec l'utilisateur) : le geste qui l'a créée ailleurs que dans la saisie — une
  * échéance confirmée (la fois réglée), une réserve utilisée, une vérification du solde (l'écart, en « Non suivi ») ;
- * null pour une saisie ordinaire. name : ce qu'on lit ; href : la page où ça se règle. @param {any} t
+ * null pour une saisie ordinaire, et entre toi et quelqu'un (D24 : son titre dit déjà tout). name : ce qu'on lit ; href : la
+ * page où ça se règle. @param {any} t
  * @returns {{ kind: 'due'|'reserve'|'check', icon: string, name: string, label: string, href?: string, reserve?: any, cat?: string|null }|null}
  */
 export function originOf(t) {
-  if (!t) return null;
+  if (!t || (t.type === 'transfer' && debtOfMove(t))) return null;
   if (t.schedule) {
     const r = scheduleById(t.schedule);
     const name = r?.note || (r?.kind === 'transfer' ? `Vers ${account(r.to || '')?.name || '…'}` : category(r?.category || '')?.name) || DUE.One;
@@ -47,7 +49,9 @@ export const noteIsOrigin = (t, o) => {
 // a plusieurs ; rien sous le montant d'un virement, son trajet est le titre). opts.date : date en sous-titre ; opts.when : texte
 // à la place de la date (« Dans 2 jours ») ; opts.acc : le portefeuille regardé (un virement s'y affiche signé : + s'il
 // y entre, − s'il en sort) ; opts.inGroup : la ligne est sous l'en-tête de sa catégorie (Journal regroupé
-// par catégorie) : la date en titre, la note et le portefeuille dessous. Une opération annulée (t.void) est barrée et grisée (D6) ; une opération
+// par catégorie) : la date en titre, la note et le portefeuille dessous. Avec quelqu'un (D24, 2027-01-01) : sa tête,
+// « Prêt à Koffi », le portefeuille sous le montant, signé sans couleur (ni une dépense ni un revenu) ; un achat à crédit dit
+// « À crédit » à la place du portefeuille. Une opération annulée (t.void) est barrée et grisée (D6) ; une opération
 // corrigée (t.amended) porte la marque crayon indigo.
 export function txRow(t, opts = {}) {
   const cat = category(t.categoryId);
@@ -59,14 +63,24 @@ export function txRow(t, opts = {}) {
   // d'où elle vient (2026-11-13) : en tête du sous-titre, son icône et son nom ; la note qui le répète s'efface
   const origin = originOf(t);
   const note = !noteIsOrigin(t, origin) && t.note && t.note.trim();
+  const met = debtOfMove(t), debt = met && t.type === 'transfer' ? met : null;
+  const mine = debt ? (acc === debt.who ? account(t.toAccountId) : acc) : null;
+  const from = met && !debt ? 'À crédit' : showWallet ? esc((debt ? mine : acc)?.name || '') : '';
+  // un paiement à une boutique ou à un prêteur se lit comme les autres : son nom, « Paiement » dessous
+  const pays = !!debt && debt.type === 'repay' && debt.who.kind !== 'person', said = debt ? (pays ? debt.who.name : debtTitle(debt)) : '';
   if (opts.inGroup) {
     // l'en-tête du groupe dit déjà la catégorie : la pastille est celle du portefeuille, la date en titre
-    pill = accountPill(acc);
+    pill = accountPill(met ? met.who : acc);
     title = esc(dayLabel(t.date));
     const group = t.type === 'transfer' ? 'Virement' : cat?.name || '';
-    const route = t.type === 'transfer' ? `${esc(acc?.name || '?')} → ${esc(account(t.toAccountId)?.name || '?')}` : '';
-    if (t.type !== 'transfer' && showWallet) under = esc(acc?.name || '');
-    sub = [note && note.toLowerCase() !== group.toLowerCase() ? esc(note) : '', route].filter(Boolean).join(' · ');
+    const route = debt ? esc(said) : t.type === 'transfer' ? `${esc(acc?.name || '?')} → ${esc(account(t.toAccountId)?.name || '?')}` : '';
+    if (t.type !== 'transfer' || debt) under = from;
+    sub = [debt ? route : '', note && note.toLowerCase() !== group.toLowerCase() ? esc(note) : '', debt ? '' : route].filter(Boolean).join(' · ');
+  } else if (debt) {
+    pill = accountPill(debt.who);
+    title = esc(said);
+    sub = [pays ? 'Paiement' : '', note ? esc(note) : ''].filter(Boolean).join(' · ');
+    under = from;
   } else if (t.type === 'transfer') {
     pill = `<span class="pill acc">${icon('arrows-left-right')}</span>`;
     // le trajet en titre (la pastille à flèches dit déjà « virement ») ; la note seule dessous, comme une dépense
@@ -77,7 +91,7 @@ export function txRow(t, opts = {}) {
     const name = cat?.name || 'Sans catégorie';
     title = esc(name);
     sub = note && note.toLowerCase() !== name.toLowerCase() ? esc(note) : '';
-    if (showWallet) under = esc(acc?.name || '');
+    under = from;
   }
   if (origin) sub = [`<span class="tx-res tx-origin" data-origin-kind="${origin.kind}">${originIcon(origin)}${esc(origin.name)}</span>`, sub].filter(Boolean).join(' · ');
   // sous-titre en morceaux joints par « · » (rien qui traîne quand la ligne n'a ni note ni portefeuille)
@@ -87,6 +101,7 @@ export function txRow(t, opts = {}) {
   sub = [state, when, sub, fix].filter(Boolean).join(' · ');
   const small = under ? `<small>${under}</small>` : '';
   const amt = t.type === 'income' ? `<span class="amt in">${money(t.amount, { sign: true, cur })}${small}</span>`
+    : debt ? `<span class="amt move">${money(acc === debt.who ? t.amount : -t.amount, { sign: acc === debt.who, cur })}${small}</span>`
     : t.type === 'transfer' ? `<span class="amt move">${opts.acc === t.toAccountId ? money(t.amount, { sign: true, cur }) : opts.acc === t.accountId ? money(-t.amount, { cur }) : money(t.amount, { cur })}</span>`
       : `<span class="amt out">${money(-t.amount, { cur })}${small}</span>`;
   return rowHTML({ cls: [t.planned ? 'planned' : '', t.void ? 'void' : ''].filter(Boolean).join(' '), attrs: `data-tx="${t.id}"`, pill, title, sub, end: amt });

@@ -19,6 +19,10 @@
 // Dépenses prévues (D17, revues le 2026-11-25) : le téléphone, l'assurance santé chaque année (utilisée, puis
 // reconduite pour l'année suivante, son rythme gardé), l'ordinateur petit à petit, les fêtes, et un voyage à Lomé sans
 // date (en pause).
+// Prêts et dettes (D24, 2027-01-01), les deux derniers mois : un téléphone à crédit en six fois (deux payées, la prochaine dans
+// quatre jours), Koffi qui a rendu une partie, Awa en retard, Junior sans date, et un achat à crédit chez Tanti Rose.
+
+import { costId } from './dues.js';
 
 /** @typedef {import('./commands.js').Command} Command */
 
@@ -70,16 +74,16 @@ export function demoCommands(today) {
   cmds.push({ type: 'settings.change', changes: { onboarded: true, balancesSet: true }, at: at(s0, 8) });
 
   let n = 0;
-  /** @param {string} date @param {Record<string, any>} t @returns {boolean} */
-  const add = (date, t) => {
+  /** @param {string} date @param {Record<string, any>} t @param {string|null} [id] @returns {boolean} */
+  const add = (date, t, id = null) => {
     if (!t.planned) {
-      if (t.type !== 'income' && (bal[t.accountId] ?? 0) < t.amount) return false; // jamais de négatif (le jour sans argent, on s'en passe)
+      if (t.type !== 'income' && !t.accountId.startsWith('debt-') && (bal[t.accountId] ?? 0) < t.amount) return false; // jamais de négatif (le jour sans argent, on s'en passe) ; à quelqu'un, on peut devoir
       if (t.type === 'expense') bal[t.accountId] -= t.amount;
       if (t.type === 'income') bal[t.accountId] += t.amount;
       if (t.type === 'transfer') { bal[t.accountId] -= t.amount; bal[t.toAccountId] += t.amount; }
     }
     const tx = { note: '', planned: false, date, ...t };
-    cmds.push({ type: 'entry.record', id: 'demo' + String(++n).padStart(4, '0'), tx, at: t.planned ? at(today, 18) : at(date, 9 + Math.floor(r() * 12)), today: t.planned ? today : date });
+    cmds.push({ type: 'entry.record', id: id || 'demo' + String(++n).padStart(4, '0'), tx, at: t.planned ? at(today, 18) : at(date, 9 + Math.floor(r() * 12)), today: t.planned ? today : date });
     return true;
   };
   // frais d'un retrait ou d'un envoi MoMo (comptés à part, jamais dans le virement)
@@ -149,6 +153,14 @@ export function demoCommands(today) {
     for (let m = 13; m <= 22; m++) { const y = Math.floor((startMonth + m) / 12), mo = (startMonth + m) % 12; if (mo === 11) return `${y}-12`; }
     return null;
   })();
+
+  // prêts et dettes (D24) : qui, et sa tête
+  const someone = (/** @type {string} */ date, /** @type {string} */ id, /** @type {string} */ name, /** @type {string} */ kind, /** @type {string} */ face) => { bal[id] = 0; cmds.push({ type: 'debt.create', id, name, kind, currency: 'XOF', face, at: at(date, 8), today: date }); };
+  /** ce qu'on vient de noter est promis pour plus tard */
+  const promise = (/** @type {string} */ date, /** @type {string} */ who, /** @type {Record<string, any>} */ plan) => cmds.push({ type: 'debt.promise', who, entry: lastId(), wallet: 'mtn', plan, at: at(date, 22), today: date });
+  // le crédit du téléphone : le même jour de chaque mois, la prochaine fois dans quatre jours ; deux déjà payées
+  let paid = 0;
+  const payDay = (/** @type {number} */ k) => { const x = day(plusDays(today, 4)), y = new Date(Date.UTC(x.getUTCFullYear(), x.getUTCMonth() + k, Math.min(x.getUTCDate(), 28))); return iso(y); };
 
   // une bonbonne de gaz toutes les 6 semaines (un rythme libre, D18), depuis le 14 du 19e mois
   let gasFrom = '';
@@ -260,6 +272,25 @@ export function demoCommands(today) {
     if (ds === plusDays(today, -30)) {
       cmds.push({ type: 'budget.create', id: 'budget-clothes-3m', category: 'shop-clothes', amount: 20000, period: 'custom', start: ds, end: plusDays(ds, 90), at: at(ds, 19), today: ds });
     }
+
+    // ---------- prêts et dettes ----------
+    if (ds === plusDays(payDay(-2), -3)) {
+      someone(ds, 'debt-phone', 'Crédit téléphone', 'shop', '');
+      add(ds, { type: 'expense', amount: 50000, accountId: 'debt-phone', categoryId: 'phone-device', note: 'Téléphone' });
+      add(ds, { type: 'expense', amount: 10000, accountId: 'debt-phone', categoryId: 'fees', note: 'Le coût du crédit' }, costId(lastId()));
+      promise(ds, 'debt-phone', { start: payDay(-2), every: 'month', interval: 1, amount: 10000 });
+    }
+    if (paid < 2 && ds >= payDay(paid - 2) && bal.mtn >= 15000 && add(ds, { type: 'transfer', amount: 10000, accountId: 'mtn', toAccountId: 'debt-phone' })) paid++;
+    // Awa, puis Koffi : le premier jour où il y a de quoi prêter (la paie tombe toujours dans ces quatre semaines)
+    for (const [id, name, face, from, until, amount, note, back] of /** @type {[string, string, string, number, number, number, string, number][]} */ ([['debt-awa', 'Awa', 'k5', -42, -14, 15000, 'Loyer', -12], ['debt-koffi', 'Koffi', 'afi', -43, -15, 10000, 'Réparer la moto', 4]])) {
+      if (id in bal || ds < plusDays(today, from) || ds > plusDays(today, until) || bal.mtn < amount + 5000) continue;
+      someone(ds, id, name, 'person', face);
+      if (add(ds, { type: 'transfer', amount, accountId: 'mtn', toAccountId: id, note })) promise(ds, id, { start: plusDays(today, back) });
+      break; // un seul par jour
+    }
+    if (ds === plusDays(today, -14) && bal['debt-koffi']) add(ds, { type: 'transfer', amount: 4000, accountId: 'debt-koffi', toAccountId: 'cash' });
+    if (!('debt-junior' in bal) && ds >= plusDays(today, -20) && bal.cash >= 3000) { someone(ds, 'debt-junior', 'Junior', 'person', 'junior'); add(ds, { type: 'transfer', amount: 2000, accountId: 'cash', toAccountId: 'debt-junior', note: 'Zem' }); }
+    if (ds === plusDays(today, -2)) { someone(ds, 'debt-rose', 'Tanti Rose', 'person', 'ama'); add(ds, { type: 'expense', amount: 2500, accountId: 'debt-rose', categoryId: 'food-market', note: 'Huile et riz' }); }
 
     // ---------- dépenses ----------
     // un plaisir ne passe que s'il reste de quoi tenir (zem, crédit) jusqu'à la prochaine rentrée

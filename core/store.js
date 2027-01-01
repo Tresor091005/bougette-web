@@ -13,6 +13,7 @@ import * as B from '../domain/budgets.js';
 import * as Fe from '../domain/fees.js';
 import * as V from '../domain/reserves.js';
 import * as D from '../domain/dues.js';
+import * as De from '../domain/debts.js';
 import { simulate } from '../domain/engine.js';
 import { txLines } from '../domain/ledger.js';
 import { detectCurrency, configureFormat, currencyOf, inPeriod, today, money } from './format.js';
@@ -233,8 +234,15 @@ attach(session);
 syncFormat();
 const wallets = () => lazy('wallets', Q.walletList);
 const cats = () => lazy('cats', Q.categoryList);
-export const accounts = () => lazy('activeWallets', () => wallets().filter(a => !a.archived));
-export const allAccounts = () => wallets();
+// Mes portefeuilles : sans les gens de « Prêts et dettes » (D24), qui en sont dans le grand livre mais jamais à l'écran ;
+// account(id) les trouve quand même (« Espèces → Koffi »).
+export const accounts = () => lazy('activeWallets', () => wallets().filter(a => !a.archived && !a.debt));
+export const allAccounts = () => lazy('ownWallets', () => wallets().filter(a => !a.debt));
+/** Ce qui empêche de prendre ce nom : un portefeuille, ou quelqu'un de Prêts et dettes (D24), le porte déjà ; null s'il est libre. @param {string} name @param {string|null} [except] */
+export function nameProblem(name, except = null) {
+  const n = name.trim().replace(/\s+/g, ' ').toLowerCase(), o = wallets().find(a => a.id !== except && a.name.toLowerCase() === n);
+  return !o ? null : o.debt ? `« ${o.name} » est déjà dans ${De.DEBTS.name}.` : 'Un portefeuille porte déjà ce nom.';
+}
 export const account = id => lazy('walletById', () => new Map(wallets().map(a => [a.id, a]))).get(id);
 // Catégories principales actives (les sous-catégories se lisent avec subcategories) ; allCategories : toutes, archivées et
 // sous-catégories comprises.
@@ -304,8 +312,13 @@ export const countedAccounts = () => accounts().filter(a => !a.excluded);
 // portefeuilles » passe par ces deux fonctions.
 /** Les portefeuilles du total. */
 export const inTotalIds = () => new Set(countedAccounts().map(a => a.id));
-/** Une opération se voit-elle sur « tous les portefeuilles » ? (elle touche au moins un portefeuille du total) @param {{ accountId?: string|null, toAccountId?: string|null }} t @param {Set<string>} [ids] */
-export const seenInAll = (t, ids = inTotalIds()) => (!!t.accountId && ids.has(t.accountId)) || (!!t.toAccountId && ids.has(t.toAccountId));
+/**
+ * Une opération se voit-elle sur « tous les portefeuilles » ? Elle touche au moins un portefeuille du total ; ou c'est un
+ * achat à crédit (D24) : une vraie dépense, même si rien n'est encore sorti. @param {{ accountId?: string|null, toAccountId?: string|null }} t @param {Set<string>} [ids]
+ */
+export const seenInAll = (t, ids = inTotalIds()) => (!!t.accountId && ids.has(t.accountId)) || (!!t.toAccountId && ids.has(t.toAccountId)) || onCredit(t);
+/** Une dépense (ou un revenu) qui n'est passée par aucun de tes portefeuilles : prise à crédit chez quelqu'un (D24). @param {{ accountId?: string|null, toAccountId?: string|null }} t */
+export const onCredit = t => !t.toAccountId && !!account(t.accountId)?.debt;
 // Total des portefeuilles actifs comptés d'une devise (par défaut la monnaie principale).
 export function totalBalance(upTo = null, cur = settings().currency) {
   const b = balances(upTo);
@@ -348,7 +361,7 @@ export const plannedList = () => transactions().filter(t => t.planned).sort((a, 
 
 
 // --- contrôles de cohérence (règles du domaine, sur le cache) ---
-export const blocksNegative = a => !!a && settings().blockNegative && !a.allowNegative;
+export const blocksNegative = a => !!a && !a.debt && settings().blockNegative && !a.allowNegative;
 // Opération de l'interface (éventuellement incomplète) → brouillon d'écriture.
 function draft(t) {
   if (!t || !t.amount || !t.accountId) return null;
@@ -386,7 +399,7 @@ export async function updateTx(id, patch) {
 }
 // « Supprimer » = annuler l'écriture : elle quitte les listes mais reste dans le journal et l'historique.
 export async function deleteTx(id) {
-  const t = Q.txById(S(), id);
+  const t = Q.txById(S(), id) || beforeById(id);
   if (!t) return null;
   return (await run([{ type: 'entry.void', id }])) ? t : null;
 }
@@ -536,8 +549,8 @@ export const scheduleById = id => D.scheduleById(S(), id);
 /** La prochaine date encore à régler d'une règle, ou null. @param {string} id */
 export const scheduleNext = id => { const r = D.scheduleById(S(), id); return r ? D.nextPending(S(), r, today()) : null; };
 export const schedules = () => lazy('schedules', s => D.schedulesOf(s));
-/** Une échéance en retard ou du jour (pastille, cloche). */
-export const duesToLook = () => lazy('duesLook:' + today(), s => D.duesOf(s, today(), today()).filter(d => !d.paused));
+/** Une échéance en retard ou du jour (pastille, cloche). Ce qu'on te doit n'en est pas (D24) : rien à payer, et ça ne dépend pas de toi. */
+export const duesToLook = () => lazy('duesLook:' + today(), s => D.duesOf(s, today(), today()).filter(d => !d.paused && debtOfDue(d)?.dir !== 'in'));
 // data : { kind, amount, accountId, toAccountId, categoryId, note, start, every, end, times, reserve }
 export async function createDue(data, { onError: own = null } = {}) {
   const id = uid();
@@ -678,6 +691,73 @@ export const closeReserve = id => run([{ type: 'reserve.close', id }]);
 export const pauseReserve = id => run([{ type: 'reserve.pause', id }]);
 export const resumeReserve = (id, due) => run([{ type: 'reserve.resume', id, due }]);
 export const setSettings = patch => run([{ type: 'settings.change', changes: patch }]);
+
+// --- prêts et dettes (D24) : qui te doit, à qui tu dois ; tout est une lecture, comme les budgets et les réserves ---
+/** Tout le monde, en retard d'abord, puis par date promise ; les comptes réglés à la fin. */
+export const debts = () => lazy('debts:' + today(), s => De.debtsOf(s, today()));
+export const debtById = id => debts().find(d => d.id === id) || null;
+/** « On te doit » et « Tu dois », par monnaie (la principale d'abord) ; rien pour celles où il n'y a rien. */
+export const debtTotals = () => De.totalsOf(debts(), settings().currency);
+/** Ce qui s'est passé entre toi et quelqu'un, du plus ancien au plus récent. @param {string} id */
+export const debtTalk = id => lazy('debtTalk:' + id, s => De.talkOf(s, id));
+/** Un « c'était avant » (aucun portefeuille n'a bougé), sous la forme d'une opération, ou null. @param {string} id */
+export const beforeById = id => De.beforeMove(S(), id);
+/**
+ * Une opération avec quelqu'un : qui (who), et ce qu'elle est dans votre histoire (type : Talk, debts.js) ; annulée, son sens
+ * seul. null quand elle ne concerne que toi. @param {{ id?: string, type?: string, accountId?: string|null, toAccountId?: string|null }|null|undefined} t
+ * @returns {{ who: any, type: string }|null}
+ */
+export function debtOfMove(t) {
+  const a = t ? account(t.accountId) : null, b = t ? account(t.toAccountId) : null, who = a?.debt ? a : b?.debt ? b : null;
+  if (!t || !who) return null;
+  const types = lazy('debtTypes', () => new Map(debts().flatMap(d => debtTalk(d.id).map(x => [x.id, x.type]))));
+  return { who, type: types.get(t.id) || (t.type !== 'transfer' ? 'credit' : who === b ? 'lend' : 'borrow') };
+}
+/** Tous ceux de « Prêts et dettes » (le rapport : ni dépense ni revenu, debtFlow). */
+export const debtIds = () => lazy('debtIds', () => new Set(wallets().filter(a => a.debt).map(a => a.id)));
+/**
+ * Une échéance de « Prêts et dettes » : avec qui, et si on te rend ('in') ou si c'est toi qui rends ('out') ; null sinon.
+ * @param {{ kind: string, wallet?: string|null, to?: string|null }|null|undefined} d
+ */
+export function debtOfDue(d) {
+  if (!d || d.kind !== 'transfer') return null;
+  const from = account(d.wallet), to = account(d.to);
+  return from?.debt ? { who: from, dir: 'in' } : to?.debt ? { who: to, dir: 'out' } : null;
+}
+/** Ajouter quelqu'un. Renvoie son identifiant, ou null si c'est refusé. @param {{ name: string, kind: string, face: string, currency?: string|null }} x */
+export async function addDebt({ name, kind, face, currency = null }, { onError: own = null } = {}) {
+  const id = uid();
+  return (await runOwn([{ type: 'debt.create', id, name, kind, face, currency: currency || settings().currency }], own)) ? id : null;
+}
+/**
+ * Noter un prêt, une dette ou un achat à crédit, en un seul enregistrement : l'opération, ce que ça coûte en plus (une
+ * dépense de frais), et la date promise. how : 'lend' (je prête), 'borrow' (on me prête),
+ * 'credit' (un achat à crédit : category), 'before' (d'avant Bougette : owe, aucun portefeuille ne bouge). wallet : d'où part
+ * l'argent, où il arrive, ou d'où il repartira.
+ * @param {{ who: string, how: 'lend'|'borrow'|'credit'|'before', owe?: boolean,
+ *   amount: number, cost?: number, wallet?: string|null, category?: string|null, date?: string, note?: string, fee?: { amount: number, categoryId: string, note?: string }|null,
+ *   plan?: { start: string, every?: string|null, interval?: number, amount?: number }|null }} x
+ */
+export function noteDebt({ who, how, owe = false, amount, cost = 0, wallet = null, category: cat = null, date = today(), note = '', fee = null, plan = null }, { onError: own = null } = {}) {
+  const entry = uid(), tx = { amount, date, note, planned: false };
+  return runOwn([
+    how === 'before' ? { type: 'debt.before', id: entry, who, owe, amount, date, note }
+      : { type: 'entry.record', id: entry, tx: how === 'credit' ? { ...tx, type: 'expense', accountId: who, categoryId: cat }
+        : { ...tx, type: 'transfer', ...(how === 'lend' ? { accountId: wallet, toAccountId: who } : { accountId: who, toAccountId: wallet }) } },
+    ...(cost > 0 ? [{ type: 'entry.record', id: D.costId(entry), tx: { type: 'expense', amount: cost, accountId: who, categoryId: costCategory(), date, note: 'Le coût du crédit', planned: false } }] : []),
+    ...(fee && fee.amount > 0 ? [{ type: 'entry.record', id: uid(), tx: { type: 'expense', amount: fee.amount, accountId: wallet, categoryId: fee.categoryId, date, note: fee.note || '', planned: false } }] : []),
+    ...(plan ? [{ type: 'debt.promise', who, entry, wallet, plan }] : []),
+  ], own);
+}
+/** La catégorie de ce qu'un crédit coûte en plus : les frais financiers, ou la première de ses sous-catégories encore là ; null si tout a été rangé. */
+export const costCategory = () => [category('fees'), ...subcategories('fees')].find(c => c && !c.archived)?.id || null;
+export const updateDebt = (id, changes, { onError: own = null } = {}) => runOwn([{ type: 'debt.update', id, changes }], own);
+/** Retirer quelqu'un : seulement sans opération (le domaine le refuse sinon). @param {string} id */
+export const deleteDebt = async id => !!(await run([{ type: 'debt.delete', id }]));
+/** Corriger ce qui datait d'avant. @param {{ id: string, who: string, owe: boolean, amount: number, date: string, note: string }} x */
+export const updateBefore = (x, { onError: own = null } = {}) => runOwn([{ type: 'debt.before', ...x }], own);
+/** « Rendu quand ? » pour tout ce qui reste dû, à la place de ce qui était promis. @param {string} who @param {string|null} wallet @param {{ start: string, every?: string|null, interval?: number, amount?: number }|null} plan */
+export const promiseDebt = (who, wallet, plan, { onError: own = null } = {}) => runOwn([{ type: 'debt.promise', who, wallet, plan }], own);
 
 // Export CSV (séparateur « ; », virgule décimale, lisible par un tableur en français).
 // Le montant est dans l'unité de la devise de son portefeuille (colonne « devise »).

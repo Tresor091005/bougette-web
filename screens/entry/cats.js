@@ -10,8 +10,9 @@ import { icon, catIcon } from '../../core/icons.js';
 import { today, esc } from '../../core/format.js';
 import { suggestCategories } from '../../domain/suggest.js';
 import { openCategorySheet } from '../categories.js';
-import { checking, savingsSpend, openOfWallet, validIds, planning, planCat } from './state.js';
+import { checking, savingsSpend, openOfWallet, validIds, planning, planCat, isLoan } from './state.js';
 import { paintReserves } from './reserves.js';
+import { paintWho } from './loan.js';
 import { pickEntryCategory, editNote } from './sheets.js';
 import { paintAsk } from './plan.js';
 import { RES } from '../../domain/words.js';
@@ -53,6 +54,8 @@ export function paintCats(E) {
   host.classList.remove('list', 'e-plan');
   // programmer : plus de suggestions, deux pastilles (la catégorie, le nom)
   if (planning(E)) return paintPlan(E, host);
+  // un prêt : à la place de la catégorie, avec qui (loan.js)
+  if (isLoan(E) && !checking(E)) return paintWho(E, host);
   if (st.type === 'transfer' && !checking(E)) { E.shownFor = null; host.hidden = true; return; }
   // une échéance se confirme dans sa catégorie (et son opération la garde) : on la voit, on ne la change pas ici (on
   // modifie l'échéance). Payée depuis une épargne sans sa réserve : une dépense ordinaire si ce portefeuille le permet,

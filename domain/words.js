@@ -27,6 +27,8 @@ export const TERMS = {
 
 const cap = (/** @type {string} */ s) => s.charAt(0).toUpperCase() + s.slice(1);
 const vowel = (/** @type {string} */ s) => /^[aeiouyhàâéèêëîïôöûü]/i.test(s);
+/** « d’Awa », « de Koffi », « de Yao » : « de » devant un nom propre (déjà échappé, pour un écran). @param {string} name */
+export const ofName = name => (/^([aeiouàâäéèêëîïôöûü]|h[eéèêioy]|y[^aeiouy])/i.test(name) ? 'd’' : 'de ') + name;
 
 /** Toutes les formes d'un mot. @param {TermDef} d */
 export function term(d) {

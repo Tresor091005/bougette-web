@@ -11,15 +11,17 @@
 // période, le portefeuille, le type et la catégorie vivent dans l'adresse (?acc=&from=&to=&type=&cat=). Une seule devise :
 // celle du portefeuille choisi, sinon la principale. Les calculs sont dans src/domain/report.js, les dessins dans
 // report-charts.js.
-import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries, inTotalIds } from '../core/store.js';
+import { settings, moves, account, category, topOf, txCur, balances, totalBalance, otherTotals, reservedEntries, inTotalIds, debtIds } from '../core/store.js';
 import { money, esc, today, windowOf, windowFor, shortDate, addDays, approx } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { buzz, afterSheets, openSheet, seg, wireSeg, chip, splitAmount, fitText, $, $$ } from '../core/ui.js';
-import { pickAccount, pickCategory, pickDate } from './pickers.js';
+import { pickAccount, pickCategory, pickDate, debtPill } from './pickers.js';
+import { debtHref } from './debt-sheets.js';
 import { topbarHTML, helpBtnHTML, wireBack, sheetHead, rowHTML, sectionHTML } from './parts.js';
 import { txRow } from './common.js';
 import { UNITS, tabsFor, tabHTML, centerTab, swipePeriods, reportHref, reportState } from './period-bar.js';
-import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub, oftenPrice, aside, asideBy } from '../domain/report.js';
+import { flows, byCategory, routes, inside, gaps, trends, percents, perDay, previousSpans, compare, subPeriods, spanDays, usualBySub, oftenPrice, aside, asideBy, debtFlow } from '../domain/report.js';
+import { DEBTS } from '../domain/debts.js';
 import { habitTone } from '../domain/pace.js';
 import { habitInfoHTML } from './habit.js';
 import { RES } from '../domain/words.js';
@@ -66,8 +68,8 @@ function screen(app, ctx, { route, title, back, head = false, pre = () => '', wi
   // l'argent regardé (revu le 2026-12-10, avec l'utilisateur : « c'est le solde qui compte » — le même qu'à l'accueil, au
   // Journal et dans Moi › Portefeuilles) : les portefeuilles comptés dans le total, épargnes du total comprises (une épargne
   // du total est un portefeuille comme un autre ici) ; ce qui sort du total ou y revient, épargne ou pas, se dit « Mis de
-  // côté / Repris » — une seule forme
-  const sc = { cur, curOf: txCur, acc: fl.acc, top: topOf, only: fl.acc ? null : inTotalIds() };
+  // côté / Repris » — une seule forme ; prêter, rendre, emprunter ont leur ligne, « Prêts et dettes » (D24)
+  const sc = { cur, curOf: txCur, acc: fl.acc, top: topOf, only: fl.acc ? null : inTotalIds(), debts: debtIds() };
   const setFilters = (/** @type {any} */ patch) => {
     buzz(6);
     afterSheets(() => {
@@ -375,8 +377,9 @@ function mainBody(env) {
     wire(el) {
       wireDonut(env, el);
       wireBars(env, el, { pair: true });
-      const sv = $('[data-aside]', el);
+      const sv = $('[data-aside]', el), dt = $('[data-debts]', el);
       if (sv) sv.onclick = () => { buzz(6); openAsideSheet(env); };
+      if (dt) dt.onclick = () => { buzz(6); openDebtFlowSheet(env); };
       wireSeg($('.rp-type', el), v => {
         env.fl.type = v === 'expense' ? null : v;
         history.replaceState(history.state, '', reportHref(env.route, env.fl));
@@ -392,10 +395,24 @@ function mainBody(env) {
  * @param {any} env
  */
 function asideHTML(env) {
-  const a = aside(env.list, env.span, env.sc), cur = env.cur;
-  if (!a.out && !a.back) return '';
+  const a = aside(env.list, env.span, env.sc), cur = env.cur, lent = debtFlow(env.list, env.span, env.sc).net;
   const l = (/** @type {string} */ label, /** @type {string} */ v) => `<span class="rp-line"><span>${label}</span><b>${v}</b></span>`;
-  return `<button type="button" class="rp-lines rp-aside" data-aside>${a.out ? l('Mis de côté', esc(money(-a.out, { cur }))) : ''}${a.back ? l('Repris', esc(money(a.back, { cur, sign: true }))) : ''}</button>`;
+  // entre toi et les autres (D24) : ce que ça a changé dans ton solde, hors entrées et sorties
+  const debts = lent ? `<button type="button" class="rp-lines rp-aside" data-debts>${l(DEBTS.name, esc(money(lent, { cur, sign: lent > 0 })))}</button>` : '';
+  if (!a.out && !a.back) return debts;
+  return `${debts}<button type="button" class="rp-lines rp-aside" data-aside>${a.out ? l('Mis de côté', esc(money(-a.out, { cur }))) : ''}${a.back ? l('Repris', esc(money(a.back, { cur, sign: true }))) : ''}</button>`;
+}
+/** Le détail de « Prêts et dettes » : avec qui, et ce que ça a changé dans ton solde ; une ligne ouvre sa page. @param {any} env */
+function openDebtFlowSheet(env) {
+  const { by } = debtFlow(env.list, env.span, env.sc), { cur } = env;
+  const rows = [...by].filter(([, n]) => n).sort((p, q) => Math.abs(q[1]) - Math.abs(p[1]));
+  const credit = env.list.some((/** @type {any} */ t) => t.type === 'expense' && by.has(t.accountId) && t.date >= env.span.start && t.date <= env.span.end);
+  const s = openSheet(`<div class="acc-sheet hb-sheet"><h2 class="sheet-title">${DEBTS.name}</h2>
+    <div class="group">${rows.map(([id, n]) => { const a = /** @type {any} */ (account(id));
+      return rowHTML({ attrs: `data-who="${esc(id)}"`, pill: debtPill(a), title: esc(a.name), end: `<span class="amt move">${esc(money(n, { cur, sign: n > 0 }))}</span>` }); }).join('')}</div>
+    <p class="hb-line hb-note">Ni entrées ni sorties : ce que tu prêtes ou rends quitte ton solde, ce qu’on te rend ou te prête y arrive.${credit ? ' Un achat à crédit est dans tes sorties, mais l’argent n’est pas encore parti.' : ''}</p>
+  </div>`, { label: DEBTS.name });
+  $$('[data-who]', s.el).forEach(b => (b.onclick = () => { buzz(6); s.close(); afterSheets(() => env.ctx.go(debtHref(b.dataset.who || ''))); }));
 }
 /** Le détail de « Mis de côté / Repris » : portefeuille par portefeuille (asideBy). @param {any} env */
 function openAsideSheet(env) {

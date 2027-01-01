@@ -8,6 +8,7 @@ import { buzz, $ } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
 import { esc, money } from '../../core/format.js';
 import { amountSheet } from '../amount-sheet.js';
+import { costOffered, paintCost } from './loan.js';
 import { planning } from './state.js';
 
 /** @typedef {import('./state.js').Entry} Entry */
@@ -20,6 +21,8 @@ export function paintFee(E) {
   const { st, el } = E;
   const box = $('[data-fee]', el);
   if (!box) return;
+  // un emprunt, un achat à crédit (D24) : à la même place, ce que tu rendras en plus
+  if (costOffered(E)) { st.fee = null; return paintCost(E, box); }
   const sug = offered(E) ? suggestedFee(st.accountId, st.amount) : null;
   if (!sug) { st.fee = null; box.hidden = true; box.innerHTML = ''; return; }
   const key = `${st.accountId}:${st.amount}`;

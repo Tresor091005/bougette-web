@@ -1,6 +1,6 @@
 // Lectures pures sur l'état projeté : formes utilisées par l'interface (portefeuilles, catégories, opérations),
 // soldes, réglages. Aucune dépendance au DOM ni au stockage.
-import { DEFAULT_SETTINGS, SETTING_KEYS } from './defaults.js';
+import { DEFAULT_SETTINGS, SETTING_KEYS, isDebtRow } from './defaults.js';
 import { DEFAULT_FMT } from './format.js';
 import { linesToMove, MOVE_KINDS } from './ledger.js';
 import { linesOf, isWallet } from './projection.js';
@@ -9,7 +9,7 @@ import { linesOf, isWallet } from './projection.js';
 /** @typedef {import('./projection.js').Row} Row */
 /** @typedef {import('./ledger.js').Line} Line */
 /** @typedef {{ id: string, kind: string, occurred_on: string, status: string, lines: Line[], note?: string }} Draft */
-/** @typedef {{ id: string, name: string, kind: string, currency: string, ident: string, opening: number, color: string|null, archived: boolean, allowNegative: boolean, checkedAt: string|null, excluded: boolean, savings: boolean, spendOk: boolean, goal: { amount: number, on: string|null }|null, emergency: boolean }} Wallet */
+/** @typedef {{ id: string, name: string, kind: string, currency: string, ident: string, opening: number, color: string|null, archived: boolean, allowNegative: boolean, checkedAt: string|null, excluded: boolean, savings: boolean, spendOk: boolean, goal: { amount: number, on: string|null }|null, emergency: boolean, debt: boolean }} Wallet */
 /** @typedef {{ id: string, name: string, icon: string|null, emoji: string|null, color: string|null, type: string, archived: boolean, parent: string|null }} Category */
 /**
  * Une opération à la forme de l'interface. schedule / due : l'échéance qu'elle confirme (sa règle et la date prévue).
@@ -91,6 +91,8 @@ export function walletList(s) {
     savings: !!a.savings, spendOk: !!a.spend_ok || !!a.emergency,
     goal: a.goal_amount != null && !a.emergency ? { amount: a.goal_amount, on: a.goal_on ?? null } : null,
     emergency: !!a.emergency,
+    // quelqu'un de « Prêts et dettes » (D24) : jamais parmi les portefeuilles ; ident est alors la graine de sa tête
+    debt: isDebtRow(a),
   }));
 }
 

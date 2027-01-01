@@ -15,11 +15,13 @@
 import {
   settings, moves, account, accounts, category, byDateDesc, txCur, topOf, categoryLabel, allCategories,
   balances, totalBalance, otherTotals, reserveById, dueItems,
-  inTotalIds, seenInAll, openCheckOf, checkedOn, walletFlag, soldesState,
+  inTotalIds, seenInAll, openCheckOf, checkedOn, walletFlag, soldesState, debtOfMove,
 } from '../core/store.js';
 import { soldesLineHTML } from './pickers.js';
 import { soldesSay } from './soldes.js';
 import { RES } from '../domain/words.js';
+import { DEBTS } from '../domain/debts.js';
+import { debtTitle } from './debt-sheets.js';
 import { dueRowsHTML, wireDues } from './dues-ui.js';
 import { money, esc, today, period, parse, windowOf, windowFor, dayLabel, shortDate, addDays, yearDate } from '../core/format.js';
 import { icon, catIcon } from '../core/icons.js';
@@ -120,7 +122,8 @@ function filtered(fl, w, searching) {
     if (fl.type && t.type !== fl.type) return false;
     if (used && !used.has(t.id)) return false;
     if (q) {
-      const hay = words([t.note, categoryLabel(t.categoryId), account(t.accountId)?.name, account(t.toAccountId)?.name].join(' '));
+      const met = t.type === 'transfer' ? debtOfMove(t) : null; // « prêt », « rendu »… se cherchent aussi (D24)
+      const hay = words([t.note, categoryLabel(t.categoryId), account(t.accountId)?.name, account(t.toAccountId)?.name, met ? debtTitle(met) : ''].join(' '));
       const textHit = qWords.length && qWords.every(w => hay.includes(` ${w}`));
       if (!textHit && !(qNum && /^\d+$/.test(qNum) && String(t.amount).startsWith(qNum))) return false;
     }
@@ -207,20 +210,23 @@ function byCategoryHTML(list, cur, acc, rowOpts) {
   const order = new Map([...allCategories('expense'), ...allCategories('income')].map((c, i) => [c.id, i]));
   const groups = new Map();
   for (const t of list) {
-    const k = t.type === 'transfer' ? '~transfer' : t.categoryId || '~none';
+    const k = t.type === 'transfer' ? (debtOfMove(t) ? '~debts' : '~transfer') : t.categoryId || '~none';
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k).push(t);
   }
   const rows = [...groups].map(([k, ts]) => ({ k, ts, n: totals(ts, cur, acc, rowOpts.soon).net, abs: ts.filter(t => !t.void && txCur(t) === cur).reduce((s, t) => s + t.amount, 0) }));
-  rows.sort((a, b) => Number(a.k === '~transfer') - Number(b.k === '~transfer') || b.abs - a.abs || (order.get(a.k) ?? 1e9) - (order.get(b.k) ?? 1e9));
+  const last = (/** @type {string} */ k) => (k === '~transfer' ? 2 : k === '~debts' ? 1 : 0);
+  rows.sort((a, b) => last(a.k) - last(b.k) || b.abs - a.abs || (order.get(a.k) ?? 1e9) - (order.get(b.k) ?? 1e9));
   return rows.map(({ k, ts, n, abs }) => {
     const c = k.startsWith('~') ? null : category(k);
-    const pill = c ? chip(c) : `<span class="pill acc">${icon(k === '~transfer' ? 'arrows-left-right' : 'tag')}</span>`;
-    const name = c ? c.name : k === '~transfer' ? 'Virements' : 'Sans catégorie';
-    // les virements ne font ni entrer ni sortir d'argent (tous portefeuilles) : leur total est la somme déplacée
+    const pill = c ? chip(c) : `<span class="pill acc">${icon(k === '~transfer' ? 'arrows-left-right' : k === '~debts' ? 'handshake' : 'tag')}</span>`;
+    const name = c ? c.name : k === '~transfer' ? 'Virements' : k === '~debts' ? DEBTS.name : 'Sans catégorie';
+    // les virements ne font ni entrer ni sortir d'argent (tous portefeuilles) : leur total est la somme déplacée ; entre toi et
+    // les autres (D24), ce que ça change dans tes portefeuilles
+    const lent = k === '~debts' && !acc ? ts.reduce((s, t) => (t.void || txCur(t) !== cur ? s : s + (account(t.accountId)?.debt ? t.amount : -t.amount)), 0) : 0;
     const moved = k === '~transfer' && !acc ? abs : 0;
     return `<section class="catgroup"><div class="cathead">${pill}<div class="main"><div class="t">${esc(name)}</div>
-      <div class="s">${ts.length} opération${ts.length > 1 ? 's' : ''}</div></div><span class="tot${n > 0 ? ' gain' : n < 0 ? ' loss' : moved ? ' quiet' : ''}">${n ? money(n, { sign: n > 0, cur }) : moved ? money(moved, { cur }) : ''}</span></div>
+      <div class="s">${ts.length} opération${ts.length > 1 ? 's' : ''}</div></div><span class="tot${n > 0 ? ' gain' : n < 0 ? ' loss' : moved || lent ? ' quiet' : ''}">${n ? money(n, { sign: n > 0, cur }) : moved ? money(moved, { cur }) : lent ? money(lent, { sign: lent > 0, cur }) : ''}</span></div>
       <div class="group plain-list catitems">${ts.map(t => txRow(t, { ...rowOpts, inGroup: true })).join('')}</div></section>`;
   }).join('');
 }

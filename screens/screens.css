@@ -312,10 +312,22 @@
   .entry .key { height: 38px; font-size: 20px; } /* hors échelle : pavé */
   .entry .go { height: 46px; }
   .entry .keypad + .btn { margin-top: -1px; } /* le même écart que les touches (5 px) */
+  /* solde insuffisant : sa phrase et son lien prennent la place du résultat (sinon ils passent sous les pastilles) */
+  .entry .e-stage:has(.e-say.err) { min-height: min-content; }
+  .entry .e-say.err { margin-top: 0; }
+  .entry .e-result.hide:has(+ .e-say.err) { display: none; }
 }
 @media (max-height: 600px) {
   .entry .key { height: 34px; }
   .e-stage { min-height: 64px; }
+  .entry .e-stage { min-height: min-content; }
+  .entry .e-under { min-height: 24px; } /* hors échelle : la phrase, sans place gardée au résultat */
+  .entry .e-result.hide { display: none; }
+  .entry .e-say { margin-top: var(--sp-2); }
+}
+@media (max-height: 580px) {
+  .entry .key { height: 30px; }
+  .entry .keypad .op { height: 28px; }
 }
 
 /* feuille d'un budget */
@@ -1558,3 +1570,93 @@ html.locked :is(.ln-box, .ln-halo) { visibility: hidden; } /* l'app s'est verrou
 @keyframes lnGlow { 50% { outline: 8px solid rgba(255, 255, 255, .22); } }
 .ln-cf { position: fixed; z-index: 76; left: 50%; top: 45%; width: 8px; height: 12px; border-radius: var(--r-xs); pointer-events: none; animation: lnCf 1.1s cubic-bezier(.15, .7, .4, 1) forwards; }
 @keyframes lnCf { to { transform: translate(var(--x), var(--y)) rotate(var(--r)); opacity: 0; } }
+
+/* Prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : une personne a sa tête, la même partout ; l'anneau autour dit ce
+   qui a été rendu. Les bulles de « Entre vous » sont la seule boîte d'une page (D0) : on relit une discussion. */
+.dt-head { display: grid; place-content: center; flex: none; width: 40px; height: 40px; }
+.dt-head svg { display: block; width: 46px; height: 46px; } /* hors échelle : le visage n'occupe qu'une partie de son carré ; ainsi, il fait la taille d'une pastille */
+.dt-head.sm { width: 26px; height: 26px; }
+.dt-head.sm svg { width: 26px; height: 26px; }
+.dt-head.xl { width: 76px; height: 76px; }
+.dt-head.xl svg { width: 72px; height: 72px; }
+.dt-ring { position: relative; display: grid; place-items: center; flex: none; width: 48px; height: 48px; margin: -4px; } /* hors échelle : l'anneau déborde, les noms restent alignés sur ceux des autres listes */
+.dt-ring > svg { position: absolute; inset: 0; width: 48px; height: 48px; transform: rotate(-90deg); }
+.dt-ring > svg circle { fill: none; stroke: var(--rule); stroke-width: 2.5; stroke-linecap: round; }
+.dt-ring > svg circle.on { stroke: var(--ink); }
+.dt-ring .dt-head svg { width: 42px; height: 42px; }
+.dt-two { display: flex; justify-content: space-between; gap: var(--sp-8); }
+.dt-two > div { min-width: 0; }
+.dt-two .big { font-size: 32px; } /* hors échelle : chiffre, deux sur la ligne */
+.dt-two > :last-child { text-align: right; }
+.dt-two > :last-child .label { justify-content: flex-end; }
+.big.gain { color: var(--gain); }
+.big.loss { color: var(--loss); }
+.dt-bar { display: flex; gap: var(--sp-2); margin-top: var(--sp-7); }
+.dt-bar i { min-width: 12px; height: 12px; border-radius: 3px; background: var(--gain); } /* hors échelle : la coupure entre les deux */
+.dt-bar i:first-child { border-radius: var(--r-pill) 3px 3px var(--r-pill); } /* hors échelle : idem */
+.dt-bar i.loss { background: var(--loss); border-radius: 3px var(--r-pill) var(--r-pill) 3px; } /* hors échelle : idem */
+.dt-note { margin-top: var(--sp-7); font-size: var(--fs-2nd); color: var(--ink-2); }
+/* toi et l'autre, et ce qu'il y a entre vous */
+.dt-duo { display: grid; grid-template-columns: 76px minmax(0, 1fr) 76px; align-items: center; margin-top: var(--sp-11); } /* hors échelle : la place des deux têtes */
+.dt-who { display: grid; justify-items: center; gap: var(--sp-3); min-width: 0; font-size: var(--fs-2nd); color: var(--ink-2); text-align: center; }
+.dt-who > span:last-child { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-way { min-width: 0; margin-top: -22px; padding: 0 var(--sp-3); text-align: center; } /* hors échelle : au milieu des têtes, pas des noms */
+.dt-way .label { font-size: var(--fs-body); color: var(--ink-2); }
+.dt-way .big { font-size: 32px; } /* hors échelle : chiffre */
+.dt-prog { margin-top: var(--sp-10); }
+.dt-prog .bar.thick, .dt-prog + .bar.thick { margin: 0; }
+.dt-prog p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-6); margin-top: var(--sp-5); font-size: var(--fs-2nd); color: var(--ink-2); }
+.dt-prog .loss { color: var(--loss); }
+.dt-pay { width: 100%; margin-top: var(--sp-10); }
+.dt-talk { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-5); }
+.dt-talk .link { align-self: center; margin: 0; }
+.dt-msg { display: flex; align-items: flex-end; gap: var(--sp-4); max-width: 84%; text-align: left; }
+.dt-msg.me { align-self: flex-end; }
+.dt-msg .b { min-width: 0; padding: var(--sp-5) var(--sp-7); border-radius: var(--r-2xl) var(--r-2xl) var(--r-2xl) 5px; background: var(--field); font-size: var(--fs-body); line-height: 1.35; overflow-wrap: anywhere; } /* hors échelle : le coin de la bulle */
+.dt-msg.me .b { border-radius: var(--r-2xl) var(--r-2xl) 5px var(--r-2xl); background: var(--accent-soft); } /* hors échelle : idem */
+.dt-msg .b b { font-weight: 600; white-space: nowrap; }
+.dt-msg .b small { display: block; margin-top: var(--sp-1); font-size: var(--fs-meta); color: var(--ink-2); }
+.dt-msg .pill.sm { width: 26px; height: 26px; }
+/* un crédit : une case par paiement */
+.dt-tab { display: grid; grid-template-columns: repeat(6, 1fr); gap: var(--sp-6) var(--sp-3); margin-top: var(--sp-9); }
+.dt-tab > div { min-width: 0; text-align: center; font-size: var(--fs-meta); color: var(--ink-3); }
+.dt-tab i { display: grid; place-items: center; height: 46px; margin-bottom: var(--sp-3); border-radius: 10px; background: repeating-linear-gradient(-45deg, var(--rule) 0 3px, transparent 3px 7px); color: var(--paper); } /* hors échelle : une case */
+.dt-tab i .ic { width: 20px; height: 20px; }
+.dt-tab .ok { color: var(--ink-2); }
+.dt-tab .ok i { background: var(--ink); }
+.dt-tab .next { color: var(--ink); }
+.dt-tab .next i { background: none; box-shadow: inset 0 0 0 2px var(--ink); color: var(--ink); font: 600 var(--fs-body) var(--sans); }
+.dt-tab .next.late i { box-shadow: inset 0 0 0 2px var(--loss); color: var(--loss); }
+/* ajouter quelqu'un */
+.dt-edit .dt-face { display: grid; justify-items: center; gap: var(--sp-2); width: 100%; margin: var(--sp-2) 0 var(--sp-5); font-size: var(--fs-meta); color: var(--ink-2); }
+.dt-parts-say { margin: var(--sp-7) 0 var(--sp-2); font-size: var(--fs-2nd); color: var(--ink-2); text-align: center; }
+/* le rappel, déjà écrit */
+.dt-letter { display: block; width: 100%; margin: var(--sp-2) 0 var(--sp-7); padding: var(--sp-7) var(--sp-8) var(--sp-8); border: 0; border-radius: var(--r-2xl) var(--r-2xl) 5px var(--r-2xl); background: var(--accent-soft); color: var(--ink); font: 400 16px/1.45 var(--sans); resize: none; overflow: hidden; } /* hors échelle : une bulle ; 16 px, sinon l'iPhone grossit la page en la touchant */
+.dt-tones { display: flex; gap: var(--sp-4); margin-bottom: var(--sp-9); }
+/* saisie : l'onglet « Prêt », l'achat à crédit */
+.e-head .seg.four { flex: 1 1 auto; min-width: 0; }
+.e-head .seg.four button { min-width: 0; padding: 0; }
+.e-head .sheet-title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.e-wallet .dt-head svg { width: 30px; height: 30px; margin-top: -3px; } /* hors échelle : le visage remplit son rond */
+.e-arrow.dt-go { background: var(--accent-soft); }
+.e-arrow.dt-go .ic { color: var(--accent-text); }
+.sc.dt-sc { gap: var(--sp-3); padding-left: var(--sp-4); }
+.dt-sc .dt-head { width: 24px; height: 24px; }
+.dt-sc .dt-head svg { width: 26px; height: 26px; margin-top: -3px; } /* hors échelle : idem */
+.dt-sc .pill.sm { width: 24px; height: 24px; }
+.go .go-to { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* dans les listes de Plan et du Journal, sa tête à la place de la pastille */
+:is(.month, .ops-dues) .mrow-go > .dt-head { width: 36px; height: 36px; }
+:is(.month, .ops-dues) .mrow-go > .dt-head svg { width: 42px; height: 42px; } /* hors échelle : comme les pastilles de 36 px */
+:is(.ops, .ended) .catitems .dt-head { width: 28px; height: 28px; }
+:is(.ops, .ended) .catitems .dt-head svg { width: 32px; height: 32px; } /* hors échelle : comme les pastilles de 28 px */
+/* l'accueil : la tuile, les têtes de chaque côté */
+.pf-who { display: grid; grid-template-columns: 82px auto; align-items: center; } /* hors échelle : les têtes l'une sous l'autre */
+.pf-stack { display: inline-flex; align-items: center; margin: calc(-1 * var(--sp-1)) 0; }
+.pf-stack .dt-head.sm { width: 24px; height: 24px; margin-right: -4px; }
+.pf-stack .dt-head.sm svg { width: 28px; height: 28px; margin-top: -3px; } /* hors échelle : le visage remplit son rond */
+.pf-stack .pill.sm { width: 24px; height: 24px; margin-left: var(--sp-2); }
+.pf-stack small { margin-left: var(--sp-5); font-size: var(--fs-meta); color: var(--ink-2); }
+.pf-wl .gain { color: var(--gain); }
+.pf-wl .loss { color: var(--loss); }
+.e-expr.proposed .nb { padding: 0 var(--sp-2); border-radius: var(--r-sm); background: var(--accent-soft); } /* un montant proposé, comme sélectionné : le premier chiffre le remplace */

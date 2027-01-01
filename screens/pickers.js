@@ -1,9 +1,10 @@
 // Feuilles de choix réutilisables : catégorie (la liste partagée de catlist.js), portefeuille (liste), devise, date, jour de
 // début du mois.
-import { accounts, balances, blocksNegative, reserveById, reserveChain, savingsReport, openReserves, walletFlag, soldesState } from '../core/store.js';
+import { accounts, balances, category, debtById, blocksNegative, reserveById, reserveChain, savingsReport, openReserves, walletFlag, soldesState } from '../core/store.js';
 import { openSheet, buzz, onSwipe, seg, wireSeg, $, $$ } from '../core/ui.js';
 import { monthStartLabel as msLabel } from '../domain/month-start.js';
-import { icon } from '../core/icons.js';
+import { icon, catIcon } from '../core/icons.js';
+import { spaceHead } from '../core/avatar.js';
 import { money, esc, ordinal, maskId, CURRENCIES, COMMON, currencyOf, today, approx, shortDate, yearDate } from '../core/format.js';
 import { catTreeHTML, catSearchHTML, wireCatSearch, paintTree, NONE_ILLU } from './catlist.js';
 import { rowHTML, fieldHTML, sheetHead, emptyState } from './parts.js';
@@ -58,7 +59,17 @@ export const flagDot = id => { const f = walletFlag(id); return f.tone ? `<i cla
  * seulement s'il y a quelque chose à voir. say : le texte de l'état (soldesSay). @param {(st: any) => string} say
  */
 export const soldesLineHTML = say => { const st = soldesState(); return st.state === 'ok' ? '' : `<button type="button" class="sd-line ${st.state}" data-go-soldes><i class="wflag ${st.state}"></i><span>${esc(say(st))}</span>${icon('caret-right')}</button>`; };
-export const accountPill = (a, size = '') => `<span class="pill ${size}" style="--c:var(--${defaultTint(a)})"${a?.savings ? ' aria-label="Épargne"' : ''}>${icon(a?.emergency ? 'lifebuoy' : a?.savings ? savingsIcon(a) : ACCOUNT_ICON[a?.kind] || 'wallet')}</span>`;
+/**
+ * Quelqu'un de « Prêts et dettes » (D24) : une personne a sa tête, toujours la même (comme un espace) ; une boutique, l'icône de
+ * ce qu'on y a pris ; un prêteur, la banque. size : '', 'sm' ou 'xl', comme une pastille.
+ * @param {{ id: string, kind: string, ident?: string }} a @param {string} [size]
+ */
+export function debtPill(a, size = '') {
+  if (a.kind === 'person') return `<span class="dt-head ${size}">${spaceHead({ id: a.id, seed: a.ident || undefined })}</span>`;
+  const goods = a.kind === 'shop' ? category(debtById(a.id)?.goods || '') : null;
+  return `<span class="pill ${size}" style="--c:var(--${goods?.color || 'c7'})">${goods ? catIcon(goods.icon) : icon(a.kind === 'lender' ? 'bank' : 'storefront')}</span>`;
+}
+export const accountPill = (a, size = '') => a?.debt ? debtPill(a, size) : `<span class="pill ${size}" style="--c:var(--${defaultTint(a)})"${a?.savings ? ' aria-label="Épargne"' : ''}>${icon(a?.emergency ? 'lifebuoy' : a?.savings ? savingsIcon(a) : ACCOUNT_ICON[a?.kind] || 'wallet')}</span>`;
 // Petit badge « négatif » (solde sous zéro alors que le négatif est refusé).
 export const negBadge = (a, bal) => (bal < 0 && blocksNegative(a) ? '<span class="badge-neg">négatif</span>' : '');
 
@@ -98,7 +109,8 @@ export const noWalletsHTML = (text = 'Pas encore de portefeuille') => emptyState
 // Liste de portefeuilles avec solde. exclude : portefeuille à masquer ; currency : seuls ceux de cette devise sont
 // proposés (virement : jamais entre deux devises, et on ne montre pas ce qu'on ne peut pas choisir).
 // spending (2026-11-13) : le portefeuille d'une dépense — une épargne qui ne permet pas les dépenses n'y est pas proposée
-export function pickAccount({ current = null, exclude = null, currency = null, title = 'Portefeuille', all = false, allLabel = 'Tous les portefeuilles', spending = false } = {}) {
+// extra (D24) : des lignes de plus, après les portefeuilles — « À crédit », « C'était avant » ; choisies, elles résolvent leur id
+export function pickAccount({ current = null, exclude = null, currency = null, title = 'Portefeuille', all = false, allLabel = 'Tous les portefeuilles', spending = false, extra = /** @type {{ id: string, icon: string, title: string, sub: string, on?: boolean }[]} */ ([]) } = {}) {
   return new Promise(resolve => {
     let picked = null;
     const bal = balances();
@@ -108,7 +120,7 @@ export function pickAccount({ current = null, exclude = null, currency = null, t
         const b = bal[a.id] || 0;
         return rowHTML({ attrs: `data-id="${a.id}"`, pill: accountPill(a), title: `${esc(a.name)}${negBadge(a, b)}${flagDot(a.id)}`,
           sub: money(b, { cur: a.currency }), subCls: b < 0 ? 'loss' : '', end: a.id === current ? icon('check', 'check') : '' });
-      }));
+      }), extra.map(x => rowHTML({ attrs: `data-id="${x.id}"`, pill: `<span class="pill acc">${icon(x.icon)}</span>`, title: x.title, sub: x.sub, end: x.on ? icon('check', 'check') : '' })));
     const none = currency ? `Aucun autre portefeuille en ${esc(currencyOf(currency).long)}.` : 'Pas encore de portefeuille.';
     const s = openSheet(`${sheetHead({ title })}${rows.length
       ? `<div class="group list-pick pick-end">${rows.join('')}</div>`
@@ -169,7 +181,7 @@ export function pickCurrency({ current, title = 'Devise' } = {}) {
 const fmtCalMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 const fmtMonthShort = new Intl.DateTimeFormat('fr-FR', { month: 'short' });
 const cap = t => t.charAt(0).toUpperCase() + t.slice(1);
-/** @param {{ current?: any, title?: string, future?: boolean, min?: string|null, max?: string|null, none?: string, quick?: { label: string, date: string }[] }} [o] */
+/** @param {{ current?: any, title?: string, future?: boolean, min?: string|null, max?: string|null, none?: string, quick?: { label: string, date: string, on?: boolean }[] }} [o] */
 // future : les jours à venir se choisissent (fin d'un budget) ; min : rien avant cette date (grisé et éteint) ; max : rien
 // après (2026-11-30, « Modifier cette fois » : une fois reste avant la suivante)
 export function pickDate({ current, title = 'Date', future = false, min = null, max = null, none = '', quick } = {}) {
@@ -179,7 +191,7 @@ export function pickDate({ current, title = 'Date', future = false, min = null, 
     const t0 = today(), y0 = Number(t0.slice(0, 4));
     let view = (current || t0).slice(0, 7), months = false;
     const s = openSheet(`${sheetHead({ title })}
-      <div class="dq${quick ? ' wrap' : ''}">${quick ? quick.map(q => `<button type="button" class="sc${q.date === current ? ' on' : ''}" data-d="${q.date}">${esc(q.label)}</button>`).join('') : `<button type="button" class="sc${t0 === current ? ' on' : ''}" data-d="${t0}">Aujourd’hui</button>`}${none ? `<button type="button" class="sc${current ? '' : ' on'}" data-d="">${esc(none)}</button>` : ''}</div>
+      <div class="dq${quick ? ' wrap' : ''}">${quick ? quick.map(q => `<button type="button" class="sc${q.on || q.date === current ? ' on' : ''}" data-d="${q.date}">${esc(q.label)}</button>`).join('') : `<button type="button" class="sc${t0 === current ? ' on' : ''}" data-d="${t0}">Aujourd’hui</button>`}${none ? `<button type="button" class="sc${current ? '' : ' on'}" data-d="">${esc(none)}</button>` : ''}</div>
       <div class="cal">
         <div class="cal-h"><button type="button" class="iconbtn" data-m="-1">${icon('caret-left')}</button>
           <button type="button" class="cal-t" data-title aria-expanded="false"><b></b>${icon('caret-down')}</button>

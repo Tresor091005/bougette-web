@@ -1,9 +1,9 @@
 // Accueil (D3, D1 revu le 2026-11-21 avec l'utilisateur : la même structure dans les deux styles, celle essayée d'abord
 // dans « Protofinance ») : une grille de tuiles, un chiffre par tuile (« 26 / 30 nov ») ; chaque style y garde ses
 // couleurs, ses polices et ses coins (src/core/proto.css, .pf-*). Jusqu'où tient l'argent (src/domain/pace.js (runway)),
-// Disponible, les dépenses du mois jour par jour face à d'habitude, les échéances à payer, les portefeuilles, les dernières
-// opérations.
-import { inPractice, pref, settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, category, reservedEntries, soldesState, incoming } from '../core/store.js';
+// Disponible, les dépenses du mois jour par jour face à d'habitude, les échéances à payer, qui te doit et à qui tu dois (D24), les
+// portefeuilles, les dernières opérations.
+import { inPractice, pref, settings, byDateDesc, seenInAll, accounts, countedAccounts, inTotalIds, waitingFor, balances, transactions, budgetReport, txCur, reservedEntries, soldesState, incoming, onCredit, debts, debtTotals, account } from '../core/store.js';
 import { DUE, RES } from '../domain/words.js';
 import { period, today, money, moneyShort, esc, parse, shortDate, stepOf } from '../core/format.js';
 import { buzz, toast, dockTip, reducedMotion, openSheet, $, $$ } from '../core/ui.js';
@@ -14,7 +14,10 @@ import { habitSay, habitLinesHTML } from './habit.js';
 import { unread } from '../core/inbox.js';
 import { openInboxSheet } from './backup.js';
 import { soldesSay } from './soldes.js';
-import { flagDot } from './pickers.js';
+import { flagDot, debtPill } from './pickers.js';
+import { dueTitle } from './due-page.js';
+import { day as shortDay, openReminder } from './debt-sheets.js';
+import { DEBTS } from '../domain/debts.js';
 import { openAccountSheet } from './accounts.js';
 import { currentSpace } from '../core/spaces.js';
 import { spaceAvatar } from '../core/avatar.js';
@@ -164,6 +167,9 @@ export function render(app, { go }) {
   // laissent de côté, avec l'épargne : spendsOf, budgets.js)
   const inTotal = inTotalIds();
   const moves = all.filter(x => txCur(x) === main && (x.type !== 'expense' || inTotal.has(x.accountId)));
+  // un achat à crédit (D24) est une dépense du jour, comme dans le Rapport ; mais aucun portefeuille n'a payé : il ne compte
+  // pas dans « Ton argent tient »
+  const spends = [...moves, ...all.filter(x => txCur(x) === main && x.type === 'expense' && onCredit(x))];
   const report = budgetReport();
   // sous zéro en attendant une rentrée du mois (2026-12-01, avec l'utilisateur) : sans couleur si l'argent tient jusque-là,
   // orange sinon ; rouge sans rentrée attendue (month.js, waitingText)
@@ -190,19 +196,29 @@ export function render(app, { go }) {
 
   // dépenses du mois (sans les prévues)
   let spent = 0;
-  for (const m of moves) if (m.type === 'expense' && !m.planned && m.date >= p.start && m.date <= p.end) spent += m.amount;
+  for (const m of spends) if (m.type === 'expense' && !m.planned && m.date >= p.start && m.date <= p.end) spent += m.amount;
 
   // le rythme face à d'habitude (2026-11-23, avec l'utilisateur) : dépensé depuis le début de la période, face à d'habitude
   // au même jour (la médiane des 3 d'avant, typical) ; la phrase est celle de partout (habit.js, 2026-11-30), sans ⓘ :
   // toucher la tuile ouvre déjà sa fiche
-  const habit = habitPace({ moves, today: t, current: p, previous: [1, 2, 3].map(k => period(t, st.monthStart, -k)), skip: reservedEntries() });
+  const habit = habitPace({ moves: spends, today: t, current: p, previous: [1, 2, 3].map(k => period(t, st.monthStart, -k)), skip: reservedEntries() });
   const habitS = habit.pct == null ? esc(habit.months ? 'Rien d’habitude à cette date' : 'Pas encore d’habitude')
     : habitSay(habit, { cur: main, day: t, info: false, bare: true });
 
   // échéances à payer d'ici la fin du mois, ou la date choisie (« Faire durer jusqu'au … », 2026-12-11, avec l'utilisateur)
   const dues = report.dues;
   const next = dues[0];
-  const dueName = next ? (next.note || category(next.category || '')?.name || DUE.One) : '';
+  const dueName = next ? dueTitle(next) : '';
+
+  // prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : ce qu'on te doit, ce que tu dois, et les têtes de chaque côté ;
+  // rien tant qu'il n'y a rien. Celui qui te doit depuis trop longtemps, en bas : on lui écrit d'un toucher
+  const people = debts().filter(d => d.amount), sums = debtTotals();
+  const lateOne = people.find(d => d.side === 'owed' && d.late);
+  // (une dette dans une autre monnaie a sa ligne)
+  const side = (/** @type {'owed'|'owe'} */ k) => sums.filter(t => t[k]).map(t => {
+    const list = people.filter(d => d.side === k && d.currency === t.cur);
+    return `<span class="pf-wl"><span class="pf-who">${DEBTS[k]}<span class="pf-stack">${list.slice(0, 4).map(d => debtPill(/** @type {any} */ (account(d.id)), 'sm')).join('')}${list.length > 4 ? `<small>+${list.length - 4}</small>` : ''}</span></span><span class="${k === 'owed' ? 'gain' : 'loss'}">${t.cur === main ? amt(t[k]) : esc(money(t[k], { cur: t.cur }))}</span></span>`;
+  }).join('');
 
   // seulement les portefeuilles comptés dans le total (2026-11-18, avec l'utilisateur) ; les autres restent dans Portefeuilles.
   // Aucun portefeuille (D10) : la tuile ouvre la fiche de création.
@@ -250,6 +266,11 @@ export function render(app, { go }) {
       <button type="button" class="pf-t w pay" data-go="#/mois/echeances"><span class="pf-l">À payer d’ici le ${esc(end)}<i>${dues.length}</i></span>
         <span class="pf-row"><b class="pf-v md">${amt(report.toPay)} <small>F</small></b>
           <span class="pf-d pf-next">${next ? `prochain<br><b>${esc(`${dueName} · ${shortDate(next.date)}`)}</b>` : 'rien à payer'}</span></span></button>
+
+      ${people.length ? `<div class="pf-t w list">
+        <button type="button" class="pf-wbody" data-go="#/dettes"><span class="pf-l">${DEBTS.name}<i>${people.length}</i></span>${side('owed')}${side('owe')}</button>
+        ${lateOne ? `<button type="button" class="pf-foot loss" data-write><span><i class="dot pf-dot" aria-hidden="true"></i>${esc(lateOne.name)} en retard depuis le ${shortDay(/** @type {string} */ (lateOne.late))}</span><span>Lui écrire ›</span></button>` : ''}
+      </div>` : ''}
 
       ${/* Mes soldes dans Portefeuilles (2026-12-11, avec l'utilisateur) : une ligne en bas de la tuile, son point dit l'état
         — sûrs, à vérifier, un écart — et la ligne se colore quand il faut agir ; elle mène à Mes soldes */ ''}
@@ -301,6 +322,8 @@ export function render(app, { go }) {
   $('[data-inbox]', app).onclick = () => { buzz(6); openInboxSheet(); };
   // la tête de l'espace (D19, 2026-11-21) : un toucher ouvre la liste des espaces
   $('[data-spaces]', app).onclick = () => { buzz(6); if (inPractice()) return; openSpacesSheet({ go: h => { location.hash = h; } }); };
+  const write = $('[data-write]', app);
+  if (write && lateOne) write.onclick = () => { buzz(6); openReminder(lateOne); };
   const nw = $('[data-new-wallet]', app);
   if (nw) nw.onclick = () => { buzz(6); openAccountSheet(null, { savings: false }); };
 }

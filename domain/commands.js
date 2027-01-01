@@ -1,7 +1,7 @@
 // Commandes : toute écriture métier passe par ici. decide(état, commande) valide avec les règles du domaine
 // et renvoie les événements à enregistrer ; si la validation échoue, une DomainError est levée et rien n'est écrit.
 import { CURRENCIES, GROUPS, currencyOf, shortDate, money, stepChoices } from './format.js';
-import { KINDS, DEFAULT_CATEGORIES, SETTING_KEYS, initialSettings, UNTRACKED } from './defaults.js';
+import { KINDS, DEBT_KINDS, isDebtRow, DEFAULT_CATEGORIES, SETTING_KEYS, initialSettings, UNTRACKED } from './defaults.js';
 import { canonical } from './canonical.js';
 import { DUE, RES } from './words.js';
 import { txLines, balanceLines, MOVE_KINDS, linesToMove } from './ledger.js';
@@ -17,6 +17,7 @@ import { isMonthStart, byOptions } from './month-start.js';
 import {
   scheduleById, isDateOf, isPending, reserveFor, adjustedOn, rootOf, EVERY, MAX_INTERVAL, datesOf, addDays, doneOf, handledDates, dateAfter, schedulesOf, indexAt, nthDate,
   chainOf, ownCount, continueAt, confirmRange, nextOpenDate, settledIn, nextPending, stopErases, movedOn, moveBounds, staleMoves, pendingIn,
+  amountOn, isDebt, debtOf, promiseId, costId, addedBy, promisesOf,
 } from './dues.js';
 
 /** @typedef {import('./projection.js').State} State */
@@ -78,6 +79,10 @@ const M = {
   badCatKind: 'Type de catégorie inconnu.',
   badKind: 'Type d’opération inconnu.',
   badOrder: 'Ordre invalide.',
+  noDebt: 'Cette personne n’est pas dans Prêts et dettes.',
+  debtKind: 'Choisis : une personne, une boutique ou un prêteur.',
+  debtApart: 'Ce que vous vous devez se note dans Prêts et dettes.',
+  future: 'Cette date n’est pas encore arrivée : choisis aujourd’hui ou avant.',
 };
 /** @param {string} name */
 const archivedWallet = name => `Le portefeuille ${name} est archivé.`;
@@ -109,6 +114,18 @@ function wallet(s, id) {
   if (!a || a.kind !== 'wallet' || a.deleted_at) fail(M.noWallet, 'not_found');
   return a;
 }
+/** Un portefeuille à soi : pas quelqu'un de « Prêts et dettes » (D24), qui a ses propres commandes. @param {State} s @param {string} id */
+function ownWallet(s, id) {
+  const a = wallet(s, id);
+  if (isDebtRow(a)) fail(M.noWallet, 'not_found');
+  return a;
+}
+/** Quelqu'un à qui on prête ou à qui on doit (D24). @param {State} s @param {string} id */
+function debtWallet(s, id) {
+  const a = s.accounts.get(id);
+  if (!a || !isDebtRow(a) || a.deleted_at) fail(M.noDebt, 'not_found');
+  return a;
+}
 /** @param {State} s @param {string} id */
 function category(s, id) {
   const a = s.accounts.get(id);
@@ -135,7 +152,15 @@ function entry(s, id) {
 /** @param {State} s @param {string} kind @param {string} name @param {string|null} except */
 function nameTaken(s, kind, name, except) {
   const n = name.toLowerCase();
-  return [...s.accounts.values()].some(a => a.kind === kind && !a.deleted_at && a.id !== except && a.name.toLowerCase() === n);
+  return [...s.accounts.values()].find(a => a.kind === kind && !a.deleted_at && a.id !== except && a.name.toLowerCase() === n) || null;
+}
+/** Le nom d'un portefeuille ou de quelqu'un (D24) : un seul à la fois, les deux confondus (« Espèces → Koffi » reste clair). @param {State} s @param {any} v @param {string|null} except */
+function walletName(s, v, except) {
+  const name = clean(v, 28);
+  if (!name) fail(M.name, 'name');
+  const o = nameTaken(s, 'wallet', name, except);
+  if (o) fail(isDebtRow(o) ? `« ${o.name} » est déjà dans Prêts et dettes.` : M.walletName, 'name');
+  return name;
 }
 
 /**
@@ -249,6 +274,7 @@ function moveDraft(s, id, tx, ctx, old) {
     const t = wallet(s, tx.toAccountId);
     if (t.archived_at && !usedBefore(t.id)) fail(archivedWallet(t.name), 'archived');
     if (t.currency !== w.currency) fail(M.currency, 'currency');
+    if (isDebtRow(w) && isDebtRow(t)) fail('Choisis un de tes portefeuilles.', 'same_wallet');
   } else {
     // épargne (D17) : pas de dépense directe, sauf « Permettre les dépenses » (une ancienne dépense reste modifiable)
     // une dépense qui utilise une réserve de ce portefeuille est toujours permise (utiliser une réserve = la dépenser)
@@ -259,7 +285,7 @@ function moveDraft(s, id, tx, ctx, old) {
     if (c.kind !== tx.type) fail(catOfKind(tx.type), 'category');
     if (c.archived_at && !usedBefore(c.id)) fail(archivedCat(c.name), 'archived');
   }
-  if (!tx.planned && tx.date > ctx.today) fail('Cette date n’est pas encore arrivée : choisis aujourd’hui ou avant.', 'future');
+  if (!tx.planned && tx.date > ctx.today) fail(M.future, 'future');
   return { id, kind: tx.type, occurred_on: tx.date, status: tx.planned ? 'planned' : 'posted', note: clean(tx.note, 120), lines: txLines(tx, w.currency) };
 }
 
@@ -350,9 +376,7 @@ const DECIDERS = {
   },
 
   'wallet.create'(s, c, ctx) {
-    const name = clean(c.name, 28);
-    if (!name) fail(M.name, 'name');
-    if (nameTaken(s, 'wallet', name, null)) fail(M.walletName, 'name');
+    const name = walletName(s, c.name, null);
     const subtype = KINDS.includes(c.subtype) ? c.subtype : fail(M.badWalletKind);
     const currency = SETTING_CHECK.currency(c.currency) ? c.currency : fail(M.badCurrency);
     const identifier = subtype === 'cash' ? '' : clean(c.identifier, 34);
@@ -377,15 +401,13 @@ const DECIDERS = {
   },
 
   'wallet.update'(s, { id, changes = {} }, ctx) {
-    const w = wallet(s, id);
+    const w = ownWallet(s, id);
     /** @type {Record<string, any>} */
     const ch = {};
     /** @type {NewEvent[]} */
     const events = [];
     if ('name' in changes) {
-      const name = clean(changes.name, 28);
-      if (!name) fail(M.name, 'name');
-      if (nameTaken(s, 'wallet', name, id)) fail(M.walletName, 'name');
+      const name = walletName(s, changes.name, id);
       if (name !== w.name) ch.name = name;
     }
     const subtype = 'kind' in changes ? changes.kind : changes.subtype;
@@ -445,7 +467,7 @@ const DECIDERS = {
   // Sans opération seulement. Son solde de départ et ses corrections sont annulés d'abord : le montant quitte
   // les totaux par une écriture visible dans le journal, pas en silence.
   'wallet.delete'(s, { id }) {
-    const w = wallet(s, id);
+    const w = ownWallet(s, id);
     if (moveCount(s, id)) fail(`${w.name} a des opérations : archive-le plutôt.`, 'used');
     if (reservesOf(s, { wallet: id, open: true }).length) fail(openReserves(w.name), 'reserves');
     const live = entriesOn(s, id).filter(e => e.status !== 'void');
@@ -457,7 +479,7 @@ const DECIDERS = {
 
   // Solde de départ : écriture opening contre « Solde initial ».
   'wallet.setOpening'(s, { id, amount }, ctx) {
-    const w = wallet(s, id);
+    const w = ownWallet(s, id);
     if (!Number.isSafeInteger(amount)) fail(M.badBalance);
     if (Math.abs(amount) > MAX_AMOUNT) fail('Ce solde est trop grand.');
     const { events, oldD, newD } = openingEvents(s, w, amount, ctx);
@@ -472,7 +494,7 @@ const DECIDERS = {
   // a été archivée ou supprimée, et redevient principale si sa catégorie parente n'est plus active. Avec ou sans écart,
   // la vérification est notée (date de la dernière).
   'wallet.check'(s, { id, actual }, ctx) {
-    const w = wallet(s, id);
+    const w = ownWallet(s, id);
     if (w.archived_at) fail(archivedWallet(w.name));
     if (!Number.isSafeInteger(actual)) fail(M.badBalance, 'balance');
     const current = walletBalances(s)[id] || 0;
@@ -677,18 +699,20 @@ const DECIDERS = {
     if (d.status !== e.status) changes.status = d.status;
     if (d.note !== (e.note || '')) changes.note = d.note;
     if (canonical(d.lines) !== canonical(oldD.lines)) changes.lines = d.lines;
-    return Object.keys(changes).length ? [{ type: 'entry.amended', payload: { id, changes } }] : [];
+    return Object.keys(changes).length ? [{ type: 'entry.amended', payload: { id, changes } }, ...loanFollows(s, e, d)] : [];
   },
 
-  // « Supprimer » = annuler : l'écriture disparaît des listes mais reste dans le journal et l'historique.
+  // « Supprimer » = annuler : l'écriture disparaît des listes mais reste dans le journal et l'historique. Un achat à crédit
+  // emmène ce qu'il coûtait en plus (D24) : noté avec lui, annulé et rétabli avec lui.
   'entry.void'(s, { id, reason = null }) {
     const e = entry(s, id);
     if (e.status === 'void') return [];
     guardBalance(s, draftOf(s, e), null);
-    return [{ type: 'entry.voided', payload: { id, reason: reason ? clean(reason, 80) : null } }];
+    return [{ type: 'entry.voided', payload: { id, reason: reason ? clean(reason, 80) : null } },
+      ...(s.entries.get(costId(id))?.status === 'posted' ? [{ type: 'entry.voided', payload: { id: costId(id), reason: WITH_LOAN } }] : [])];
   },
 
-  'entry.restore'(s, { id }) {
+  'entry.restore'(s, { id }, ctx) {
     const e = entry(s, id);
     if (e.status !== 'void') return [];
     // la date d'une échéance qu'elle confirmait, réglée depuis par une autre opération (D18) : pas deux fois
@@ -709,7 +733,9 @@ const DECIDERS = {
     }
     if (e.kind === 'opening' && d.lines.some(l => isWallet(s, l.account) && openingOf(s, l.account))) fail('Ce portefeuille a déjà un solde de départ.', 'opening');
     guardBalance(s, null, back);
-    return [{ type: 'entry.restored', payload: { id } }];
+    const cost = s.entries.get(costId(id));
+    return [{ type: 'entry.restored', payload: { id } },
+      ...(cost?.status === 'void' && cost.void_reason === WITH_LOAN ? DECIDERS['entry.restore'](s, { type: 'entry.restore', id: cost.id }, ctx) : [])];
   },
 
   // Budgets (D11 revu) : une catégorie de dépenses, un montant (monnaie principale) et un rythme (2026-12-01, avec
@@ -1152,6 +1178,7 @@ const DECIDERS = {
     const { id, on } = cmd;
     const r = scheduleById(s, id) || fail(M.noDue, 'not_found');
     if (!validDate(on) || !isDateOf(r, on)) fail(M.notDateOf, 'date');
+    if (debtOf(s, r)) fail(M.debtApart, 'debt'); // une date promise se change sur la page de la personne (debt.promise)
     if (!isPending(s, r, on)) fail(M.settled, 'done');
     const withDate = 'date' in cmd && cmd.date !== undefined;
     const amount = cmd.amount ?? null;
@@ -1209,6 +1236,13 @@ const DECIDERS = {
     const r = scheduleById(s, id) || fail(M.noDue, 'not_found');
     if (!validDate(on) || !isDateOf(r, on)) fail(M.notDateOf, 'date');
     if (!isPending(s, r, on)) fail(M.settled, 'done');
+    // une promesse de rendre (D24) : un virement ordinaire, sans lien — ce qui reste promis se calcule (promisesOf)
+    if (debtOf(s, r)) {
+      fixedFields(tx, r.kind, null);
+      const day = movedOn(s, r, on) ?? on;
+      const draft = { type: r.kind, amount: amountOn(s, r, on), accountId: r.wallet, toAccountId: r.to, note: '', date: day < ctx.today ? day : ctx.today, ...tx, planned: false };
+      return DECIDERS['entry.record'](s, { type: 'entry.record', id: ctx.newId(), tx: draft }, ctx);
+    }
     // une à la fois (D18, revu le 2026-11-12) : d'avance, seulement la prochaine ; les retards, dans n'importe quel ordre.
     // Une fois déplacée (2026-11-30) est d'avance ou en retard selon sa date choisie
     const at = movedOn(s, r, on) ?? on;
@@ -1239,7 +1273,153 @@ const DECIDERS = {
     events[0].payload.due = on;
     return events;
   },
+
+  // --- prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : qui te doit, à qui tu dois ---
+  // Quelqu'un est un portefeuille à part, toujours hors du total. Prêter, rendre, emprunter : des virements ordinaires
+  // entre ce portefeuille et un des tiens ; prendre à crédit : une dépense depuis lui. Ici, seulement ce qui n'existe pas
+  // ailleurs : la personne, ce qui est promis, et ce qui datait d'avant Bougette.
+  // face : la graine de sa tête (sinon son identifiant)
+  'debt.create'(s, { id = null, name, kind = 'person', currency, face = '' }, ctx) {
+    const nid = id || ctx.newId();
+    if (s.accounts.has(nid)) fail(M.idTaken);
+    return [{ type: 'wallet.created', payload: {
+      id: nid, name: walletName(s, name, null), subtype: DEBT_KINDS.includes(kind) ? kind : fail(M.debtKind, 'kind'),
+      currency: SETTING_CHECK.currency(currency) ? currency : fail(M.badCurrency), identifier: faceOf(face), color: null, allow_negative: false, off_total: true,
+    } }];
+  },
+  'debt.update'(s, { id, changes = {} }) {
+    const w = debtWallet(s, id);
+    /** @type {Record<string, any>} */
+    const ch = {};
+    if ('name' in changes) ch.name = walletName(s, changes.name, id);
+    if ('kind' in changes) ch.subtype = DEBT_KINDS.includes(changes.kind) ? changes.kind : fail(M.debtKind, 'kind');
+    if ('face' in changes) ch.identifier = faceOf(changes.face);
+    for (const k of Object.keys(ch)) if (ch[k] === (w[k] ?? '')) delete ch[k];
+    return Object.keys(ch).length ? [{ type: 'wallet.updated', payload: { id, changes: ch } }] : [];
+  },
+  // Retirer quelqu'un : seulement sans opération (elles se suppriment d'abord, une par une : rien ne part en silence)
+  'debt.delete'(s, { id }) {
+    const w = debtWallet(s, id);
+    if (entriesOn(s, id).some(e => e.status !== 'void')) fail(`Il y a des opérations avec ${w.name} : supprime-les d’abord.`, 'used');
+    return [
+      ...schedulesOf(s).filter(r => debtOf(s, r) === id).map(r => ({ type: 'schedule.deleted', payload: { id: r.id } })),
+      { type: 'wallet.deleted', payload: { id } },
+    ];
+  },
+  // « C'était avant » : un prêt ou une dette d'avant Bougette. Aucun portefeuille ne bouge (contre « Solde initial »).
+  // owe : c'est toi qui dois. entry : l'écriture à corriger (sinon une nouvelle).
+  'debt.before'(s, { id = null, who, owe = false, amount, date = null, note = '' }, ctx) {
+    const w = debtWallet(s, who);
+    if (Number.isSafeInteger(amount) && amount > MAX_AMOUNT) fail(M.tooBig, 'amount');
+    if (!isPositiveAmount(amount)) fail(M.amount, 'amount');
+    const on = date || ctx.today;
+    if (!validDate(on)) fail(M.badDate, 'date');
+    if (on > ctx.today) fail(M.future, 'future');
+    const lines = balanceLines(who, owe ? -amount : amount, w.currency), text = clean(note, 120);
+    const old = id ? s.entries.get(id) : null;
+    if (!old) return [{ type: 'entry.recorded', payload: { id: id || ctx.newId(), kind: 'adjustment', occurred_on: on, status: 'posted', note: text, lines } }];
+    const was = linesOf(s, old.id);
+    if (old.kind !== 'adjustment' || old.status !== 'posted' || !was.some(l => l.account === who)) fail(M.noEntry, 'not_found');
+    /** @type {Record<string, any>} */
+    const changes = {};
+    if (on !== old.occurred_on) changes.occurred_on = on;
+    if (text !== (old.note || '')) changes.note = text;
+    if (canonical(lines) !== canonical(was)) changes.lines = lines;
+    return Object.keys(changes).length ? [{ type: 'entry.amended', payload: { id, changes } }, ...loanFollows(s, old, { occurred_on: on, lines })] : [];
+  },
+  // Rendu quand ? plan : null (sans date), une date ({ start }), ou plusieurs fois ({ start, every, interval, amount } :
+  // tant à chaque fois, la dernière prend le reste). entry : le prêt qu'on vient de noter — la promesse est la sienne, avec ce
+  // qu'il coûte en plus ; sans entry, pour tout ce qui reste dû, à la place de ce qui était promis. wallet : le
+  // portefeuille où ça rentrera, ou d'où ça sortira. Une date passée est permise (noté après coup, déjà en retard).
+  'debt.promise'(s, { who, entry: loan = null, wallet: wid, plan }, ctx) {
+    const w = debtWallet(s, who);
+    const bal = walletBalances(s)[who] || 0;
+    /** @type {NewEvent[]} */
+    const events = [];
+    const id = loan ? promiseId(loan) : ctx.newId();
+    if (loan) { if (s.schedules.has(id)) events.push({ type: 'schedule.deleted', payload: { id } }); }
+    else events.push(...dropPromises(s, who));
+    if (!plan) return events;
+    const added = loan ? addedBy(s, loan, who) : bal;
+    // rien à promettre : quittes, ou ce qu'on vient de noter a seulement réduit ce qui était dû dans l'autre sens
+    if (!bal || Math.sign(added) !== Math.sign(bal)) { if (loan) return events; fail(`Rien n’est dû entre toi et ${w.name}.`, 'even'); }
+    const own = ownWallet(s, wid);
+    if (own.currency !== w.currency) fail(M.currency, 'currency');
+    const sum = Math.min(Math.abs(added), Math.abs(bal));
+    if (!validDate(plan.start)) fail('Choisis la date.', 'start');
+    const every = plan.every ?? null;
+    if (every !== null && !EVERY.includes(every)) fail('Répétition inconnue.', 'every');
+    const step = plan.interval ?? 1;
+    if (!Number.isSafeInteger(step) || step < 1 || step > MAX_INTERVAL) fail('Indique tous les combien (un nombre entier).', 'interval');
+    const each = every ? plan.amount : sum;
+    if (!isPositiveAmount(each)) fail('Indique combien à chaque fois.', 'each');
+    const times = Math.ceil(sum / each);
+    if (times > 400) fail('Ça fait trop de fois : indique un montant plus grand.', 'each');
+    const many = times > 1;
+    const rule = { start: plan.start, every: many ? every : null, interval: many && step > 1 ? step : null };
+    const owed = bal > 0;
+    events.push({ type: 'schedule.created', payload: {
+      id, kind: 'transfer', amount: many ? each : sum, currency: w.currency, wallet: owed ? who : own.id, to: owed ? own.id : who, category: null, note: '',
+      ...rule, end: null, times: many ? times : null, reserve: null,
+    } });
+    const rest = sum - each * (times - 1);
+    if (many && rest !== each) events.push({ type: 'schedule.adjusted', payload: { id, on: nthDate({ ...rule, start: plan.start }, times - 1), amount: rest } });
+    return events;
+  },
 };
+
+/** La graine d'une tête : des lettres et des chiffres. @param {any} v */
+function faceOf(v) {
+  const f = clean(v, 34);
+  if (!IDENT.test(f)) fail(M.ident, 'ident');
+  return f;
+}
+/**
+ * Retirer ce qui reste promis à quelqu'un, ou par quelqu'un (D24) : une promesse déjà commencée s'arrête à sa prochaine date
+ * (ce qui a été payé reste lisible), une autre s'efface. @param {State} s @param {string} who @returns {NewEvent[]}
+ */
+function dropPromises(s, who) {
+  /** @type {Map<string, import('./dues.js').Promised[]>} */
+  const by = new Map();
+  for (const p of promisesOf(s).values()) if (p.who === who) by.set(p.schedule, [...(by.get(p.schedule) || []), p]);
+  return [...by].filter(([, l]) => l.some(p => p.left)).map(([id, l]) => {
+    const next = l.filter(p => p.left).map(p => p.date).sort()[0];
+    return l.some(p => p.date < next && p.paid) ? { type: 'schedule.stopped', payload: { id, on: next } } : { type: 'schedule.deleted', payload: { id } };
+  });
+}
+/** Pourquoi le coût d'un crédit est annulé : avec lui (le rétablir le rend). */
+const WITH_LOAN = 'avec son prêt';
+/**
+ * Un prêt qu'on corrige (D24) emmène ce qui a été noté avec lui : sa date promise (la même personne, le même sens) et ce qu'il
+ * coûte en plus (la même personne, le même jour). S'il n'y a plus rien à rendre, ou dans une autre monnaie, ils s'effacent.
+ * Ce que la promesse couvre n'est écrit nulle part : promisesOf le lit.
+ * @param {State} s @param {Row} e avant @param {{ occurred_on: string, lines: import('./ledger.js').Line[] }} d après @returns {NewEvent[]}
+ */
+function loanFollows(s, e, d) {
+  const was = linesOf(s, e.id).find(l => isDebt(s, l.account)), now = d.lines.find(l => isDebt(s, l.account));
+  if (!was) return [];
+  const to = now && now.currency === was.currency ? now : null, moved = to?.account !== was.account;
+  /** @type {NewEvent[]} */
+  const events = [];
+  const own = scheduleById(s, promiseId(e.id));
+  if (own) {
+    const owed = !!to && to.amount > 0, mine = isDebt(s, own.wallet) ? own.to : own.wallet;
+    const way = { wallet: owed ? to?.account : mine, to: owed ? mine : to?.account };
+    // (une promesse arrêtée, remplacée depuis par une autre, ne parle que des paiements déjà faits à l'ancienne)
+    if (!to || (own.stopped && moved)) events.push({ type: 'schedule.deleted', payload: { id: own.id } });
+    else if (way.wallet !== own.wallet || way.to !== own.to) events.push({ type: 'schedule.updated', payload: { id: own.id, changes: way } });
+  }
+  const cost = s.entries.get(costId(e.id)), lines = cost ? linesOf(s, cost.id) : [];
+  if (cost?.status === 'posted' && lines.some(l => l.account === was.account)) {
+    if (!to || to.amount > 0) return [...events, { type: 'entry.voided', payload: { id: cost.id, reason: null } }];
+    /** @type {Record<string, any>} */
+    const changes = {};
+    if (moved) changes.lines = lines.map(l => (l.account === was.account ? { ...l, account: to.account } : l));
+    if (cost.occurred_on === e.occurred_on && d.occurred_on !== e.occurred_on) changes.occurred_on = d.occurred_on;
+    if (Object.keys(changes).length) events.push({ type: 'entry.amended', payload: { id: cost.id, changes } });
+  }
+  return events;
+}
 
 /**
  * Une échéance se confirme avec son type et sa catégorie, sous-catégorie comprise (D18, revu le 2026-11-12) : une
@@ -1332,6 +1512,7 @@ function scheduleFields(s, c, ctx, cur, { anchored = false } = {}) {
   } else if (kind === 'expense' && w.savings && !w.spend_ok && !w.emergency) {
     fail(savingsNoSpend(w.name), 'savings');
   }
+  if (isDebtRow(w) || (to && isDebt(s, to))) fail(M.debtApart, 'debt');
   if (!validDate(c.start)) fail('Choisis la première date.', 'start');
   if (c.start < ctx.today && c.start !== cur?.start && !anchored) fail(notPast('La première date'), 'start');
   // rythme : une unité et tous les combien ; un ancien rythme (« quarter », « half ») devient des mois

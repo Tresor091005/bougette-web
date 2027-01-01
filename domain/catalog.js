@@ -184,7 +184,6 @@ const RAW = [
   ]],
   ['Argent', [
     ['coins', 'Pièces', 'monnaie'],
-    ['handshake', 'Prêt', 'dette accord remboursement'],
     ['credit-card', 'Carte', 'paiement carte bancaire'],
     ['chart-line-up', 'Placement', 'investissement bourse'],
     ['trend-up', 'Bénéfice', 'gain revenu'],
@@ -209,17 +208,20 @@ const RAW = [
 // Retirées du choix le 2026-11-18 (avec l'utilisateur) : les icônes qui sont des signes fixes de l'app ne se prêtent pas
 // aux catégories (billets, téléphone, banque : les types de portefeuille ; portefeuille, tirelire, coffre : l'épargne et
 // les réserves ; poignée de pièces : la tontine à venir ; cadenas : ce qui ne change plus ; flèches : un virement ;
-// bouclier : le fonds d'urgence et les sauvegardes ; balance : vérifier le solde). Une catégorie qui en a déjà une
-// la garde : elles restent connues (RETIRED), seulement absentes de la grille et de la recherche.
+// bouclier : le fonds d'urgence et les sauvegardes ; balance : vérifier le solde ; poignée de main : les prêts et les
+// dettes, D24). Une catégorie qui en a déjà une la garde : elles restent connues (RETIRED), seulement absentes de la
+// grille et de la recherche.
 /** @type {[string, string][]} */
 const RETIRED = [['money', 'Espèces'], ['device-mobile', 'Téléphone'], ['wallet', 'Portefeuille'], ['bank', 'Banque'],
   ['piggy-bank', 'Épargne'], ['hand-coins', 'Tontine'], ['vault', 'Coffre'], ['lock-simple', 'Sécurité'],
-  ['arrows-left-right', 'Échange'], ['shield-check', 'Assurance'], ['scales', 'Justice'], ['archive', 'Réserves']]; /* mot libre : l'icône archive, au sens de stock */
+  ['arrows-left-right', 'Échange'], ['shield-check', 'Assurance'], ['scales', 'Justice'], ['handshake', 'Prêt'], ['archive', 'Réserves']]; /* mot libre : l'icône archive, au sens de stock */
 export const CATALOG = RAW.map(([title, list]) => ({ title, icons: list.map(([name, label, words]) => ({ name, label, words })) }));
 
 /** Tous les noms d'icônes de catégorie. */
 export const CATEGORY_ICON_NAMES = CATALOG.flatMap(s => s.icons.map(i => i.name));
-const NAMES = new Set([...CATEGORY_ICON_NAMES, ...RETIRED.map(([n]) => n)]);
+/** Toutes celles qu'une catégorie peut avoir, retirées du choix comprises : elles se dessinent toujours (build-icons). */
+export const KNOWN_ICON_NAMES = [...CATEGORY_ICON_NAMES, ...RETIRED.map(([n]) => n)];
+const NAMES = new Set(KNOWN_ICON_NAMES);
 /** @type {Map<string, CatalogIcon>} */
 const BY_NAME = new Map(/** @type {[string, CatalogIcon][]} */ ([...RETIRED.map(([name, label]) => [name, { name, label, words: '' }]), ...CATALOG.flatMap(s => s.icons.map(i => [i.name, i]))]));
 

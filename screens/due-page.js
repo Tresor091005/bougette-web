@@ -29,7 +29,7 @@ import { DUE, RES } from '../domain/words.js';
 import {
   account, accounts, category, scheduleById, scheduleNext, schedules, createDue, updateDue, stopDue, dueStopErases,
   dueOccurrences, dueHead, dueRoot, dueTimes, dueSettled, previewDueUpdate, confirmDue, skipDue, unskipDue, unskipDues, dueSkippedAhead, skipDueRange, pendingCount, adjustDue, dueMoveBounds, budgetReport, settings,
-  available, endedDues, transactions, dueMerge, mergeDues,
+  available, endedDues, transactions, dueMerge, mergeDues, debtOfDue,
 } from '../core/store.js';
 import { assigned } from '../core/assign.js';
 import { money, esc, shortDate, yearDate, dayLabel, today, currencyOf } from '../core/format.js';
@@ -44,6 +44,7 @@ import { renewalOf, addDays } from '../domain/dues.js';
 import { openIncomeSheet } from './budget-sheet.js';
 import { openAccountSheet } from './accounts.js';
 import { openOperation } from './history.js';
+import { debtHref, promiseTitle } from './debt-sheets.js';
 import { topbarHTML, wireBack, rowHTML, sheetHead, sheetActions, fieldHTML } from './parts.js';
 import { tapCaret, amountSheet } from './amount-sheet.js';
 import { openEntry } from './entry.js';
@@ -110,8 +111,10 @@ function ruleLine(x, total) {
   return parts.join(' · ');
 }
 
-/** Le nom d'une échéance : son nom, sinon sa catégorie, sinon « Vers … » pour un virement. @param {{ note: string, kind: string, to: string|null, category: string|null }} d */
+/** Le nom d'une échéance : son nom, sinon sa catégorie, sinon « Vers … » pour un virement ; « Koffi te rend », « Rendre à Junior » entre toi et quelqu'un (D24). @param {{ note: string, kind: string, wallet?: string|null, to: string|null, category: string|null }} d */
 export function dueTitle(d) {
+  const met = debtOfDue(d);
+  if (met) return promiseTitle(met);
   if (d.note) return d.note;
   if (d.kind === 'transfer') return `Vers ${account(d.to || '')?.name || '…'}`;
   return category(d.category || '')?.name || DUE.One;
@@ -213,6 +216,8 @@ export const duePage = {
     const id = q.get('e') || '';
     const head = id ? scheduleById(dueHead(id)) : null;
     if (!head) { page = null; ctx.back('#/mois'); return; }
+    const met = debtOfDue(head);
+    if (met) { page = null; ctx.go(debtHref(met.who.id), { replace: true }); return; } // ce qui est promis se règle sur sa page (D24)
     const end = endedDues().find(x => x.head === head.id) || null;
     const root = dueRoot(head.id);
     const at = (page && page.keep && page.root === root && page.api.at()) || q.get('at');

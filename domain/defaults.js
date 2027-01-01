@@ -5,6 +5,14 @@ import { DEFAULT_FMT, currencyOf } from './format.js';
 export const KINDS = ['cash', 'emoney', 'bank'];
 /** @type {Record<string, string>} */
 export const KIND_LABEL = { cash: 'Espèces', emoney: 'Monnaie électronique', bank: 'Banque' };
+/**
+ * Prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : à qui on prête, chez qui on prend à crédit, à qui on emprunte. Dans
+ * le grand livre, c'est un portefeuille à part (toujours hors du total, jamais proposé parmi les portefeuilles) : solde
+ * positif, on te doit ; négatif, tu dois. Une personne, une boutique, un prêteur : seule la tête change.
+ */
+export const DEBT_KINDS = ['person', 'shop', 'lender'];
+/** @param {Record<string, any>|null|undefined} a une ligne de compte */
+export const isDebtRow = a => !!a && a.kind === 'wallet' && DEBT_KINDS.includes(a.subtype);
 
 /**
  * Anciens portefeuilles par défaut. Le premier lancement n'en crée plus (D10) : ils ne servent qu'à convertir les

@@ -144,6 +144,8 @@ const fmtShort = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'shor
 const fmtMonth = new Intl.DateTimeFormat('fr-FR', { month: 'long' });
 const fmtMonthY = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric' });
 
+/** L'année en cours : elle ne s'écrit pas dans une date. */
+const thisYear = () => parse(today()).getFullYear();
 // « Aujourd'hui », « Hier », « Demain » ou « jeudi 5 novembre ».
 export function dayLabel(s) {
   const t = today();
@@ -151,7 +153,7 @@ export function dayLabel(s) {
   if (s === addDays(t, -1)) return 'Hier';
   if (s === addDays(t, 1)) return 'Demain';
   const d = parse(s);
-  const txt = (d.getFullYear() === new Date().getFullYear() ? fmtDay : fmtDayY).format(d);
+  const txt = (d.getFullYear() === thisYear() ? fmtDay : fmtDayY).format(d);
   return txt.charAt(0).toUpperCase() + txt.slice(1);
 }
 export const shortDate = s => fmtShort.format(parse(s)).replace('.', '');
@@ -168,7 +170,7 @@ export function period(ref = today(), startDay = 1, offset = 0) {
   const prev = monthSpan(addDays(sp.start, -1), startDay);
   const start = parse(sp.start), end = parse(sp.end);
   const label = startDay === 1
-    ? cap(start.getFullYear() === new Date().getFullYear() ? fmtMonth.format(start) : fmtMonthY.format(start))
+    ? cap(start.getFullYear() === thisYear() ? fmtMonth.format(start) : fmtMonthY.format(start))
     : `${shortDate(sp.start)} – ${shortDate(sp.end)}`;
   const days = Math.round((end.getTime() - start.getTime()) / 864e5) + 1;
   return { start: sp.start, end: sp.end, label, days, prevLabel: cap(fmtMonth.format(parse(prev.start))) };

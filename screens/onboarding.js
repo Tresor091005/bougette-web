@@ -5,7 +5,7 @@
 // nouveaux écrans. Rien n'est écrit avant « C'est parti » (ou « Passer ») : revenir en arrière ne crée jamais de
 // doublon, et quitter en route ne laisse rien. Pas de choix de monnaie ici : le portefeuille a la monnaie principale
 // (la devise se change dans sa fiche, la monnaie d'affichage dans Moi → Monnaie et format).
-import { finishOnboarding, addAccount, allAccounts, categories, createDue, setSettings, settings } from '../core/store.js';
+import { finishOnboarding, addAccount, nameProblem, categories, createDue, setSettings, settings } from '../core/store.js';
 import { logo, icon } from '../core/icons.js';
 import { wordmark } from '../core/wordmark.js';
 import { buzz, toast, confirmSheet, promptSheet, openSheet, seg, wireSeg, shake, $, $$ } from '../core/ui.js';
@@ -138,7 +138,7 @@ export function render(app, ctx) {
     $('[data-name]', app).onclick = async () => {
       buzz(6);
       const v = await promptSheet({ title: 'Nom du portefeuille', value: f.name, placeholder: 'Ex. MTN MoMo, Espèces…', yes: 'Valider', max: 30,
-        check: x => (allAccounts().some(a => a.name.toLowerCase() === x.trim().replace(/\s+/g, ' ').toLowerCase()) ? 'Un portefeuille porte déjà ce nom.' : null) });
+        check: x => nameProblem(x) });
       if (v != null) { f.name = v.trim().replace(/\s+/g, ' '); $('[data-err]', app).innerHTML = ''; paint(); }
     };
     $('[data-bal]', app).onclick = async () => {
