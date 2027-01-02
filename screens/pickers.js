@@ -52,7 +52,7 @@ export function fillsHTML(id) {
 // une épargne qui a des réserves : la boîte à tiroirs (l'argent rangé par réserve) ; vide ou avec un objectif : la tirelire
 // (2026-11-20, avec l'utilisateur : le type suit ce qu'elle contient, personne ne le choisit)
 const savingsIcon = (/** @type {any} */ a) => (a?.id && openReserves(a.id).length ? 'archive' : 'piggy-bank');
-/** Le point d'un portefeuille pas sûr (rouge : un écart ; ocre : pas vérifié depuis plus de 7 jours), ou ''. @param {string} id */
+/** Le point d'un portefeuille pas sûr (rouge : un écart ; vert : il est retrouvé, à valider ; ocre : pas vérifié depuis plus de 7 jours), ou ''. @param {string} id */
 export const flagDot = id => { const f = walletFlag(id); return f.tone ? `<i class="wflag ${f.tone}" role="img" aria-label="${esc(f.text)}"></i>` : ''; };
 /**
  * La ligne qui mène à Mes soldes, là où des portefeuilles se montrent ensemble (Portefeuilles, le Journal sur tous) :

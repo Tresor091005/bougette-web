@@ -2,12 +2,12 @@
 // programmée : plan.js),
 // puis ce qui suit (répartir une rentrée, donner une destination à l'argent mis de côté).
 import { addTx, updateTx, confirmDue, account, pref, checkWallet, available, settings, openSpaceId } from '../../core/store.js';
-import { buzz, shake, reducedMotion, afterSheets, confirmSheet } from '../../core/ui.js';
+import { buzz, shake, reducedMotion, afterSheets, sheetOpen, confirmSheet } from '../../core/ui.js';
 import { money } from '../../core/format.js';
 import { farFromPlanned, entryDraft } from '../../domain/entry-rules.js';
 import { openAccountSheet } from '../accounts.js';
 import { openIncomeSheet } from '../budget-sheet.js';
-import { assigned } from '../../core/assign.js';
+import { assigned, remindLater } from '../../core/assign.js';
 import { checking, cur, savingsSpend, usableReserves, planning, isLoan, withDebt } from './state.js';
 import { saveDebt } from './loan.js';
 import { savePlan } from './plan.js';
@@ -72,8 +72,11 @@ export async function save(E, openEntry) {
   // (portefeuille compté dans le total, monnaie principale), une fois la saisie redescendue
   const w = account(data.accountId);
   if (done && !editing && data.type === 'income' && w && !w.excluded && !w.savings && w.currency === settings().currency) {
-    setTimeout(() => afterSheets(() => openSpaceId() === here && openIncomeSheet({
-      amount: data.amount, cur: w.currency, available: available(), walletId: w.id, openEntry, openAccountSheet,
-    })), closeIn + (reducedMotion() ? 0 : 520));
+    setTimeout(() => afterSheets(() => {
+      if (openSpaceId() !== here) return;
+      // une autre feuille attend dessous (un solde qu'on vérifie) : on la finit, la proposition reste dans la cloche
+      if (sheetOpen()) return remindLater(data.amount);
+      openIncomeSheet({ amount: data.amount, cur: w.currency, available: available(), walletId: w.id, openEntry, openAccountSheet });
+    }), closeIn + (reducedMotion() ? 0 : 520));
   }
 }

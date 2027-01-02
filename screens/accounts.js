@@ -17,7 +17,7 @@ import { icon } from '../core/icons.js';
 import { openSheet, seg, wireSeg, buzz, toast, confirmSheet, menuSheet, countUp, splitAmount, noticeHTML, fitText, afterSheets, keypad, exprHTML, exprCharsHTML, enableReorder, wireArrange, arrangeBtnHTML, isArranging, fabHTML, switchHTML, $, $$ } from '../core/ui.js';
 import { fold } from '../domain/suggest.js';
 import { accountPill, pickCurrency, pickDate, noWalletsHTML, ACCOUNT_ICON, flagDot, soldesLineHTML } from './pickers.js';
-import { soldesSay } from './soldes.js';
+import { soldesSay, walletStateHTML, checkOnArrival } from './soldes.js';
 import { opsHref } from './transactions.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML, fieldHTML, sheetHead, sheetActions } from './parts.js';
 import { amountSheet } from './amount-sheet.js';
@@ -161,7 +161,7 @@ export function openAccountSheet(id, { onSaved = null, excluded = false, savings
     buzz(6);
     // son solde se vérifie dans Mes soldes (2026-12-11, avec l'utilisateur : un seul endroit où ça se règle)
     // et sa vérification s'ouvre tout de suite, sur lui (2026-12-11, avec l'utilisateur)
-    if (a) { s.close(); afterSheets(() => import('./soldes.js').then(m => m.checkOnArrival(a.id))); return; }
+    if (a) { s.close(); afterSheets(() => checkOnArrival(a.id)); return; }
     const res = await amountSheet({ title: 'Solde de départ', question: 'Combien as-tu dessus aujourd’hui ?', value: balance, cur: f.currency, zero: true,
       button: v => (v ? `Partir de ${money(v, { cur: f.currency })}` : 'Partir de zéro') });
     if (res && 'amount' in res) { balance = res.amount; paint(); }
@@ -251,6 +251,8 @@ export async function walletMenu(a, { openEntry, go }) {
   const k = await menuSheet({
     title: esc(a.name),
     items: [
+      // en premier (2027-01-02, avec l'utilisateur : y arriver doit être simple et rapide), et où il en est ; ça se règle dans Mes soldes
+      ...(a.archived ? [] : [{ key: 'check', icon: 'check-circle', label: 'Vérifier son solde', note: walletStateHTML(a.id) }]),
       { key: 'edit', icon: 'pencil-simple', label: 'Modifier' },
       ...(a.archived ? [] : [{ key: 'add', icon: 'plus', label: 'Ajouter une opération' }]),
       { key: 'ops', icon: 'clock-counter-clockwise', label: 'Voir ses opérations' },
@@ -260,7 +262,8 @@ export async function walletMenu(a, { openEntry, go }) {
   });
   if (!k) return;
   afterSheets(async () => {
-    if (k === 'edit') openAccountSheet(a.id);
+    if (k === 'check') checkOnArrival(a.id);
+    else if (k === 'edit') openAccountSheet(a.id);
     else if (k === 'add') openEntry({ accountId: a.id });
     else if (k === 'ops') go(opsHref({ acc: a.id }));
     else if (k === 'arch') toggleArchive(a);
@@ -297,10 +300,11 @@ export function checkSayHTML(a, actual) {
 }
 
 // Vérifier un solde (D9) : « Combien as-tu vraiment dessus ? », pavé prérempli avec le solde de l'app (ou, pour une
-// vérification ouverte, avec ce qu'on avait compté). « C'est juste » note la vérification. Un autre montant : sans autre
-// opération, le solde de départ se corrige ; sinon l'écart (2026-12-10, avec l'utilisateur) — ne pas le noter d'office
-// mais aider à le retrouver : voir ce qui s'est passé depuis le dernier compte juste (la vérification reste ouverte, le
-// Journal la suit), noter l'oubli, ou « Je ne sais pas » : l'écart en « Non suivi », après confirmation.
+// vérification ouverte, avec ce qu'on avait compté), que le premier chiffre tapé remplace. « C'est juste » note la
+// vérification. Un autre montant : sans autre opération, le solde de départ se corrige ; sinon l'écart (2026-12-10, avec
+// l'utilisateur) — ne pas le noter d'office mais aider à le retrouver : voir ce qui s'est passé depuis le dernier compte
+// juste (la vérification reste ouverte, le Journal la suit), noter l'oubli, ou « Je ne sais pas » : l'écart en « Non
+// suivi », après confirmation.
 // Résout 'ok', 'fixed', 'open' (on part chercher), 'kept' (l'écart reste ouvert), 'later' (dans la boucle : plus tard,
 // au suivant), 'skip' ou null (fermée avant l'écart).
 // step (Mes soldes, « Vérifier mes soldes ») : où on en est d'un portefeuille à l'autre (i sur n), le suivant ; « Passer
@@ -310,99 +314,105 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
     let out = null;
     // l'écart se compte toujours contre le vrai solde de l'app ; un solde déjà négatif (données anciennes) part de 0 au
     // pavé, et « C'est juste » n'apparaît que si le montant tapé est exactement ce solde
-    const real = balances()[a.id] || 0;
-    const known = counted ?? Math.max(0, real);
-    let actual = known;
+    let real = balances()[a.id] || 0;
+    let actual = Math.max(0, counted ?? real);
     const s = openSheet(`<div class="check-sheet">
       <div class="e-head">${sheetHead({ title: esc(a.name), pill: accountPill(a) })}
         <button type="button" class="iconbtn soft close" data-close aria-label="Fermer">${icon('x')}</button></div>
       ${step ? `<div class="ck-prog"><span class="ck-bars">${Array.from({ length: step.n }, (_, k) => `<i${k < step.i ? ' class="on"' : ''}></i>`).join('')}</span><span class="ck-n">${step.i} sur ${step.n}</span></div>` : ''}
-      <div data-step>
+      <div data-step></div>
+    </div>`, { label: `Vérifier ${a.name}`, onClose: () => resolve(out) });
+    const stage = $('[data-step]', s.el);
+    const amt = v => money(v, { cur: a.currency });
+    const done = () => closeCheck(a.id);
+    $('[data-close]', s.el).onclick = () => { buzz(6); s.close(); };
+    countStep();
+
+    /** Ce qu'on a vraiment dessus. */
+    function countStep() {
+      stage.innerHTML = `
         <p class="ck-q">Combien as-tu vraiment dessus ?</p>
         <div class="e-stage"><div class="e-expr" data-expr></div><div class="e-say" data-say></div></div>
         <div data-pad></div>
         <button type="button" class="btn primary" data-ok></button>
-        ${step ? `<button type="button" class="link ck-skip" data-skip>${step.next ? `Ensuite : ${esc(step.next)} · ` : ''}Passer celui-ci</button>` : ''}
-      </div>
-    </div>`, { label: `Vérifier ${a.name}`, onClose: () => resolve(out) });
-    const exprEl = $('[data-expr]', s.el), say = $('[data-say]', s.el), ok = $('[data-ok]', s.el);
-    const amt = v => money(v, { cur: a.currency });
-    /** @type {ReturnType<typeof keypad>|null} */
-    let pad = null;
-    const paint = (v, expr = '', key = null) => {
-      actual = v;
-      // curseur déplacé (2026-11-18, comme la saisie) : les chiffres un à un, le curseur à sa place
-      exprEl.innerHTML = pad && pad.caret() < expr.length ? exprCharsHTML(expr, { cur: a.currency, caret: pad.caret() })
-        : exprHTML(expr, { cur: a.currency, typed: !!key && key !== 'del' && key !== 'caret' });
-      const gap = actual - real;
-      s.el.toggleAttribute('data-gap', !!gap); // un autre montant que celui de Bougette (Apprendre le lit)
-      say.innerHTML = !gap ? 'C’est ce que dit Bougette.' : !accountTxCount(a.id) ? `Le solde de départ passera à <b>${amt(actual)}</b>.`
-        : gap < 0 ? `Il manque <b>${amt(-gap)}</b> par rapport à Bougette.` : `Il y a <b>${amt(gap)}</b> de plus que dans Bougette.`;
-      ok.innerHTML = `${icon('check')}${gap ? (accountTxCount(a.id) ? 'Continuer' : `Corriger à ${amt(actual)}`) : 'C’est juste'}`;
-      fitText(exprEl, '.e-expr', 24);
-    };
-    pad = keypad($('[data-pad]', s.el), {
-      initial: known, cur: a.currency, onChange: paint,
-      // Entrée sur « Fermer » fait ce bouton-là, pas la vérification
-      onEnter: () => { const f = /** @type {HTMLElement} */ (document.activeElement); if (f && f !== ok && s.el.contains(f) && f.matches('button')) f.click(); else ok.click(); },
-    });
-    paint(known, pad.expr());
-    // toucher le montant place le curseur avant ou après le chiffre touché (comme dans la saisie, entry.js)
-    exprEl.addEventListener('click', e => {
-      if (!pad) return;
-      const expr = pad.expr();
-      if (!expr) return;
-      if (pad.caret() >= expr.length) exprEl.innerHTML = exprCharsHTML(expr, { cur: a.currency, caret: expr.length });
-      const x = /** @type {MouseEvent} */ (e).clientX;
-      let best = expr.length, dist = Infinity;
-      for (const c of /** @type {HTMLElement[]} */ ($$('.ch', exprEl))) {
-        const r = c.getBoundingClientRect(), i = Number(c.dataset.i);
-        for (const [edge, at] of [[r.left, i], [r.right, i + 1]]) {
-          const dd = Math.abs(x - edge);
-          if (dd < dist) { dist = dd; best = at; }
+        ${step ? `<button type="button" class="link ck-skip" data-skip>${step.next ? `Ensuite : ${esc(step.next)} · ` : ''}Passer celui-ci</button>` : ''}`;
+      const exprEl = $('[data-expr]', stage), say = $('[data-say]', stage), ok = $('[data-ok]', stage);
+      /** @type {ReturnType<typeof keypad>|null} */
+      let pad = null;
+      const paint = (v, expr = '', key = null) => {
+        actual = v;
+        // curseur déplacé (2026-11-18, comme la saisie) : les chiffres un à un, le curseur à sa place
+        exprEl.innerHTML = pad && pad.caret() < expr.length ? exprCharsHTML(expr, { cur: a.currency, caret: pad.caret() })
+          : exprHTML(expr, { cur: a.currency, typed: !!key && key !== 'del' && key !== 'caret' });
+        exprEl.classList.toggle('proposed', !!pad && pad.proposed());
+        const gap = actual - real;
+        s.el.toggleAttribute('data-gap', !!gap); // un autre montant que celui de Bougette (Apprendre le lit)
+        say.innerHTML = !gap ? 'C’est ce que dit Bougette.' : !accountTxCount(a.id) ? `Le solde de départ passera à <b>${amt(actual)}</b>.`
+          : gap < 0 ? `Il manque <b>${amt(-gap)}</b> par rapport à Bougette.` : `Il y a <b>${amt(gap)}</b> de plus que dans Bougette.`;
+        ok.innerHTML = `${icon('check')}${gap ? (accountTxCount(a.id) ? 'Continuer' : `Corriger à ${amt(actual)}`) : 'C’est juste'}`;
+        fitText(exprEl, '.e-expr', 24);
+      };
+      pad = keypad($('[data-pad]', stage), {
+        initial: actual, replace: true, cur: a.currency, onChange: paint,
+        // Entrée sur « Fermer » fait ce bouton-là, pas la vérification
+        onEnter: () => { const f = /** @type {HTMLElement} */ (document.activeElement); if (f && f !== ok && s.el.contains(f) && f.matches('button')) f.click(); else ok.click(); },
+      });
+      paint(actual, pad.expr());
+      // toucher le montant place le curseur avant ou après le chiffre touché (comme dans la saisie, entry.js)
+      exprEl.addEventListener('click', e => {
+        if (!pad) return;
+        const expr = pad.expr();
+        if (!expr) return;
+        if (pad.caret() >= expr.length) exprEl.innerHTML = exprCharsHTML(expr, { cur: a.currency, caret: expr.length });
+        const x = /** @type {MouseEvent} */ (e).clientX;
+        let best = expr.length, dist = Infinity;
+        for (const c of /** @type {HTMLElement[]} */ ($$('.ch', exprEl))) {
+          const r = c.getBoundingClientRect(), i = Number(c.dataset.i);
+          for (const [edge, at] of [[r.left, i], [r.right, i + 1]]) {
+            const dd = Math.abs(x - edge);
+            if (dd < dist) { dist = dd; best = at; }
+          }
         }
-      }
-      buzz(4);
-      pad.setCaret(best);
-      paint(actual, pad.expr(), 'caret');
-    });
-    $('[data-close]', s.el).onclick = () => { buzz(6); s.close(); };
-    const skip = $('[data-skip]', s.el);
-    if (skip) skip.onclick = () => { buzz(6); out = 'skip'; s.close(); };
-    const done = () => closeCheck(a.id);
-    ok.onclick = async () => {
-      if (pad.hasOp()) pad.resolve();
-      const gap = actual - real;
-      // juste, ou sans autre opération (le solde de départ se corrige) : comme avant
-      if (!gap || !accountTxCount(a.id)) {
-        if (!(await checkWallet(a.id, actual))) return;
-        done();
-        out = gap ? 'fixed' : 'ok';
-        buzz(12);
-        s.close();
-        return;
-      }
-      buzz(8);
-      gapStep(gap);
-    };
+        buzz(4);
+        pad.setCaret(best);
+        paint(actual, pad.expr(), 'caret');
+      });
+      const skip = $('[data-skip]', stage);
+      if (skip) skip.onclick = () => { buzz(6); out = 'skip'; s.close(); };
+      ok.onclick = async () => {
+        if (pad.hasOp()) pad.resolve();
+        const gap = actual - real;
+        // juste, ou sans autre opération (le solde de départ se corrige) : comme avant
+        if (!gap || !accountTxCount(a.id)) {
+          if (!(await checkWallet(a.id, actual))) return;
+          done();
+          out = gap ? 'fixed' : 'ok';
+          buzz(12);
+          s.close();
+          return;
+        }
+        buzz(8);
+        gapStep();
+      };
+    }
+
     /**
      * L'écart (2026-12-11, avec l'utilisateur : « ce sheet parle beaucoup trop », et on doit pouvoir ne rien décider) : le
      * montant, ce qu'on a compté face à Bougette, trois issues — revoir les opérations, noter l'oubli, corriger — et
      * « Plus tard ». Dès qu'il se montre, l'écart reste ouvert (Mes soldes, le point rouge) : « Plus tard » ou fermer la
      * feuille le laissent tel quel ; dans « Vérifier mes soldes », « Plus tard » passe au suivant.
-     * @param {number} gap ce qu'on a compté − le solde de l'app
      */
-    function gapStep(gap) {
+    function gapStep() {
+      const gap = actual - real; // ce qu'on a compté − le solde de l'app
       // jamais revérifié : toutes ses opérations (une notée à une date d'avant sa création compte aussi)
       const since = a.checkedAt ? checkedOn(a.id) : null;
       const n = transactions().filter(t => !t.void && !t.planned && (t.accountId === a.id || t.toAccountId === a.id) && (!since || t.date >= since)).length;
       const miss = gap < 0;
-      const keep = () => setOpenCheck({ wallet: a.id, counted: actual, since });
-      keep();
+      setOpenCheck({ wallet: a.id, counted: actual, since });
       out = 'kept';
       const row = (/** @type {string} */ attr, /** @type {string} */ ic, /** @type {string} */ t, /** @type {string} */ sub) =>
         `<button type="button" class="row menu-row" ${attr}><span class="pill acc">${icon(ic)}</span><div class="main"><div class="t">${t}</div><div class="s wrap">${sub}</div></div></button>`;
-      $('[data-step]', s.el).innerHTML = `
+      stage.innerHTML = `
         <p class="ck-big ${miss ? 'loss' : 'gain'}">${miss ? `Il manque ${amt(-gap)}` : `${amt(gap)} de plus`}</p>
         <p class="ck-say">Compté ${amt(actual)} · Bougette ${amt(real)}</p>
         <div class="group menu bp-acts ck-acts">
@@ -411,14 +421,16 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
           ${row('data-gap-fix', 'check', `Corriger à ${amt(actual)}`, 'L’écart passe en « Non suivi »')}
         </div>
         <button type="button" class="btn secondary ck-later" data-gap-later>Plus tard${step?.next ? `, passer à ${esc(step.next)}` : ''}</button>`;
-      $('[data-gap-later]', s.el).onclick = () => { buzz(6); out = step ? 'later' : 'kept'; s.close(); };
-      const see = $('[data-gap-see]', s.el);
+      $('[data-gap-later]', stage).onclick = () => { buzz(6); out = step ? 'later' : 'kept'; s.close(); };
+      const see = $('[data-gap-see]', stage);
       if (see) see.onclick = () => { buzz(6); out = 'open'; s.close(); afterSheets(() => { location.hash = opsHref({ acc: a.id, from: since, to: since ? today() : null }); }); };
-      $('[data-gap-add]', s.el).onclick = () => {
-        buzz(6); out = 'open'; s.close();
-        afterSheets(() => import('./entry.js').then(m => m.openEntry({ type: miss ? 'expense' : 'income', accountId: a.id, amount: Math.abs(gap) })));
+      // par-dessus : en se refermant, la saisie laisse voir ce qui manque encore, autant de fois qu'il y a d'oublis
+      // (2027-01-02, avec l'utilisateur : il fallait rouvrir la vérification pour chacun)
+      $('[data-gap-add]', stage).onclick = () => {
+        buzz(6);
+        import('./entry.js').then(m => m.openEntry({ type: miss ? 'expense' : 'income', accountId: a.id, amount: Math.abs(gap), onSaved: again }));
       };
-      $('[data-gap-fix]', s.el).onclick = async () => {
+      $('[data-gap-fix]', stage).onclick = async () => {
         buzz(6);
         const yes = await confirmSheet({ title: `Corriger ${esc(a.name)} à ${amt(actual)} ?`,
           text: `Les ${amt(Math.abs(gap))} sont notés comme ${miss ? 'dépense inconnue' : 'revenu inconnu'}, en « Non suivi ».`, yes: 'Corriger' });
@@ -428,6 +440,12 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
         buzz(12);
         s.close();
       };
+    }
+
+    /** Un oubli noté : ce qui manque encore ; plus rien, il reste à valider (« C'est juste »). */
+    function again() {
+      real = balances()[a.id] || 0;
+      if (actual === real) countStep(); else gapStep();
     }
   });
 }

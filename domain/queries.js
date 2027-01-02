@@ -69,6 +69,15 @@ export function walletBalances(s, upTo = null) {
 }
 
 /**
+ * L'écart d'une vérification laissée ouverte (D9) : ce qu'on a compté, face au solde de l'app ce jour-là (négatif : il manque).
+ * Ce qui est daté d'après n'y change rien (2027-01-02 : un déjeuner du lendemain faisait dire « 500 F de plus », ou « ça tombe
+ * juste » alors qu'il manquait toujours) ; un oubli noté à sa date, une opération corrigée, si.
+ * @param {State} s @param {string} id @param {{ counted: number, on: string|null }} check on : le jour du compte (null, d'une
+ * version d'avant : face au solde d'aujourd'hui)
+ */
+export const checkGap = (s, id, { counted, on }) => counted - (walletBalances(s, on)[id] || 0);
+
+/**
  * Portefeuilles (supprimés exclus), dans l'ordre choisi.
  * @param {State} s
  * @returns {Wallet[]}

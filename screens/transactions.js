@@ -64,9 +64,9 @@ export function opsHref({ acc = null, cat = null, exact = null, res = null, type
  * Sous le solde (2026-12-11, avec l'utilisateur : tout se règle dans Mes soldes, mais partout on doit le voir) : le
  * portefeuille choisi — son écart ouvert ou son retard (la ligne rouge ou ocre), sinon son dernier compte juste ; tous
  * les portefeuilles — la ligne de Mes soldes s'il y a quelque chose à voir. Tout mène à Mes soldes (data-go-soldes).
- * @param {any} acc @param {number} bal
+ * @param {any} acc
  */
-function checkLineHTML(acc, bal) {
+function checkLineHTML(acc) {
   // le Journal ne signale que les écarts (2026-12-11, avec l'utilisateur) : le retard (ocre) se voit ailleurs
   if (!acc) return soldesState().state === 'loss' ? soldesLineHTML(soldesSay) : '';
   const o = openCheckOf(acc.id);
@@ -74,8 +74,9 @@ function checkLineHTML(acc, bal) {
   const since = /** @type {string} */ (checkedOn(acc.id));
   const day = (/** @type {string} */ d) => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDate(d));
   const f = walletFlag(acc.id);
-  if (f.tone === 'loss') {
-    const sub = o ? `<span class="ops-chk-s">Tu as compté ${amt(o.counted)}, Bougette dit ${amt(bal)}.</span>` : '';
+  if (o) {
+    // les deux chiffres, avec les mots de la feuille de l'écart ; un autre jour qu'aujourd'hui, ce jour-là
+    const sub = o.gap ? `<span class="ops-chk-s">${o.on && o.on !== today() ? `Le ${day(o.on)} : compté` : 'Compté'} ${amt(o.counted)} · Bougette ${amt(o.counted - o.gap)}</span>` : '';
     return `<button type="button" class="sd-line ${f.tone}" data-go-soldes="${acc.id}"><i class="wflag ${f.tone}"></i><span>${esc(acc.name)} : ${esc(f.text)}${sub}</span>${icon('caret-right')}</button>`;
   }
   return `<button type="button" class="ops-chk" data-go-soldes="${acc.id}">✓ Juste le ${day(since)} ${icon('caret-right')}</button>`;
@@ -327,7 +328,7 @@ export function render(app, ctx) {
       <div class="big${bal < 0 ? ' neg' : ''}">${splitAmount(Math.abs(bal), { cur, neg: bal < 0 })}</div>
       ${others.length ? `<div class="sub">et ${others.length} autre${others.length > 1 ? 's' : ''} devise${others.length > 1 ? 's' : ''}</div>` : ''}
       <button type="button" class="ops-wal" data-wal>${acc ? '' : icon('wallet')}<span>${esc(acc ? acc.name : 'Tous les portefeuilles')}</span>${icon('caret-down')}</button>
-      ${!acc || !acc.archived ? checkLineHTML(acc, bal) : ''}
+      ${!acc || !acc.archived ? checkLineHTML(acc) : ''}
       ${res ? `<button type="button" class="fchip on ops-res" data-resx aria-label="Retirer le filtre : ${RES.one} ${esc(res.name)}">${res.category ? catIcon(category(res.category)?.icon || 'dots-three') : icon('piggy-bank')}<span>${esc(res.name)}</span>${icon('x')}</button>` : ''}
     </section>
     <div data-period></div>

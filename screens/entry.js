@@ -81,7 +81,8 @@ export function entryNow() {
 
 // copy : une opération à refaire (Dupliquer, depuis sa fiche) — nouvelle saisie remplie comme elle, à la date du jour.
 // date : la date proposée (À revoir, D21 : une opération mise de côté par la synchro garde la sienne) ; onSaved : appelé
-// une fois l'opération enregistrée. amount : un montant proposé (« Mettre X de côté » après un revenu), modifiable.
+// une fois l'opération enregistrée. amount : un montant proposé (un écart, ce qui reste dû, « Mettre X de côté » après un revenu),
+// comme sélectionné : le premier chiffre tapé le remplace (2027-01-02, avec l'utilisateur).
 // La saisie est découpée dans src/screens/entry/ : état (state.js), montant et bouton (amount.js), catégories (cats.js),
 // réserves (reserves.js), portefeuilles (wallets.js), feuilles (sheets.js), enregistrement (save.js), programmer (plan.js), prêts et
 // achats à crédit (loan.js). type 'loan', who, owe, debts : entre toi et quelqu'un (entryState).
@@ -206,7 +207,7 @@ export function openEntry({ type = 'expense', tx = null, copy = null, accountId 
     const pad = E.pad = keypad(fresh, {
       cur: cur(E),
       initial: checking(E) ? st.actual : st.amount,
-      replace: !!debts && !!amount && st.amount === amount, // ce qui reste dû : proposé, le premier chiffre le remplace
+      replace: !!amount && st.amount === amount, // proposé : le premier chiffre le remplace
       onChange: (minor, expr, key) => { if (checking(E)) st.actual = minor; else st.amount = minor; paintAmount(E, key); },
       // Entrée sur un bouton éteint : on règle le calcul et le bouton tremble (il dit ce qui manque)
       onEnter: () => { if (!goBtn.disabled) return goBtn.click(); if (pad.hasOp()) pad.resolve(); shake(goBtn); buzz([10, 40, 10]); },

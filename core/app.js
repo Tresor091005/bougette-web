@@ -5,7 +5,7 @@
 import * as soldesScreen from '../screens/soldes.js';
 import * as debtsScreen from '../screens/debts.js';
 import { step, backTarget } from '../domain/trail.js';
-import { inPractice, settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, openCheck, budgetView } from './store.js';
+import { inPractice, settings, subscribe, setErrorHandler, storageProblem, budgetReport, uiStyle, syncAppIcon, applyLook, savingsAccounts, savingsReport, duesToLook, openSpace, soldesState, budgetView } from './store.js';
 import { icon } from './icons.js';
 import { spaceHead } from './avatar.js';
 import { currentSpace } from './spaces.js';
@@ -245,11 +245,11 @@ function renderTabbar(active) {
     if (a.dataset.on !== key) { a.innerHTML = t.id === 'me' ? `<span class="tab-ava">${spaceHead(currentSpace())}</span>` : icon(t.icon, '', on ? 'fill' : 'regular'); a.dataset.on = key; }
     a.classList.toggle('on', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
-    // une vérification ouverte (2026-12-10, avec l'utilisateur) : la pastille du Journal, comme celle de Plan
+    // un écart à retrouver (2026-12-10, avec l'utilisateur) : la pastille du Journal, comme celle de Plan ; retrouvé, elle s'éteint
     if (a.dataset.tab === 'ops') {
-      const chk = !!openCheck();
+      const chk = soldesState().gaps > 0;
       a.classList.toggle('alert', chk);
-      a.setAttribute('aria-label', chk ? `${t.label} (une vérification en cours)` : t.label);
+      a.setAttribute('aria-label', chk ? `${t.label} (un écart à retrouver)` : t.label);
     }
     if (a.dataset.tab === 'month') {
       const look = budgetNeedsLook();

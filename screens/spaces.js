@@ -115,12 +115,13 @@ export function render(app, { back }) {
     const s = list.find(x => x.id === b.dataset.space);
     if (!s) return;
     buzz(6);
-    const items = [
-      ...(s.id !== cur.id ? [{ key: 'open', icon: 'arrows-left-right', label: 'Ouvrir cet espace' }] : []),
+    // l'espace ouvert : rien à ouvrir, et il ne s'archive pas ; il n'a que son nom à changer, on y va tout de suite
+    // (2027-01-02, avec l'utilisateur)
+    const k = s.id === cur.id ? 'rename' : await menuSheet({ title: esc(s.name), items: [
+      { key: 'open', icon: 'arrows-left-right', label: 'Ouvrir cet espace' },
       { key: 'rename', icon: 'pencil-simple', label: 'Renommer' },
-      ...(s.id !== cur.id ? [{ key: 'archive', icon: 'archive', label: 'Archiver', note: 'Il passe dans Archivés, plus bas. Rien n’est effacé.' }] : []),
-    ];
-    const k = await menuSheet({ title: esc(s.name), items });
+      { key: 'archive', icon: 'archive', label: 'Archiver', note: 'Il passe dans Archivés, plus bas. Rien n’est effacé.' },
+    ] });
     if (k === 'open') return openSpace(s);
     if (k === 'rename') {
       // renommer ne fait rien sortir ni ne casse rien : sans code à demander (2026-11-24, avec l'utilisateur)

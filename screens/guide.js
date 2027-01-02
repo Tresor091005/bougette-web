@@ -53,7 +53,8 @@ export function nextStep(L) {
   /** La touche suivante pour que le montant devienne celui qu'il faut. @returns {Next|null} */
   const key = () => {
     if (w.amount === undefined) return null;
-    const want = String(w.amount), now = name(/** @type {ParentNode} */ (sheet).querySelector('.e-expr')).replace(/\D/g, '').replace(/^0+/, '');
+    const expr = /** @type {ParentNode} */ (sheet).querySelector('.e-expr'), shown = name(expr).replace(/\D/g, '').replace(/^0+/, '');
+    const want = String(w.amount), now = shown !== want && expr?.classList.contains('proposed') ? '' : shown; // proposé : le premier chiffre le remplace
     if (now === want) return null;
     if (!want.startsWith(now)) return at('.key[data-k="del"]', 'Efface l’ancien montant');
     const rest = want.slice(now.length);

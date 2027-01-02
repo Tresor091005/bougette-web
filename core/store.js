@@ -796,43 +796,45 @@ export function pref(key, value) {
  * compté, le jour du dernier compte juste. Une par portefeuille (2026-12-11, avec l'utilisateur : deux portefeuilles
  * peuvent avoir chacun leur écart), dans les préférences de l'espace (un état de l'écran, pas une donnée : rien n'entre
  * dans le journal tant qu'on n'a pas conclu). Fermée quand le compte tombe juste et qu'on valide, ou quand on note l'écart.
- * @returns {{ wallet: string, counted: number, since: string|null }[]} dans l'ordre des portefeuilles
+ * on : le jour où on a compté ; gap : l'écart (checkGap, queries.js) ; now : ce qu'on a aujourd'hui s'il est toujours là.
+ * @returns {{ wallet: string, counted: number, since: string|null, on: string|null, gap: number, now: number }[]} dans l'ordre des portefeuilles
  */
 export function openChecks() {
   const map = pref('openChecks') || {};
   const old = pref('openCheck'); // l'ancienne forme, une seule
   if (old && old.wallet && !map[old.wallet]) map[old.wallet] = { counted: old.counted, since: old.since ?? null };
-  return accounts().filter(a => !a.archived && map[a.id] && Number.isSafeInteger(map[a.id].counted))
-    .map(a => ({ wallet: a.id, counted: map[a.id].counted, since: map[a.id].since ?? null }));
+  return accounts().filter(a => !a.archived && map[a.id] && Number.isSafeInteger(map[a.id].counted)).map(a => {
+    const { counted, since = null, on = null } = map[a.id];
+    const gap = lazy(`gap:${a.id}:${counted}:${on}`, s => Q.checkGap(s, a.id, { counted, on }));
+    return { wallet: a.id, counted, since, on, gap, now: (balances()[a.id] || 0) + gap };
+  });
 }
 /** La vérification ouverte d'un portefeuille, ou null. @param {string} id */
 export const openCheckOf = id => openChecks().find(o => o.wallet === id) || null;
-/** La première vérification ouverte (la pastille du Journal, le portefeuille proposé à la saisie), ou null. */
+/** La première vérification ouverte (le portefeuille proposé à la saisie), ou null. */
 export const openCheck = () => openChecks()[0] || null;
 /**
- * Ouvre ou ferme la vérification d'un portefeuille ; setOpenCheck(null) les ferme toutes.
+ * Ouvre (on vient de compter : aujourd'hui) ou ferme la vérification d'un portefeuille ; setOpenCheck(null) les ferme toutes.
  * @param {{ wallet: string, counted: number, since: string|null }|null} o @param {string} [closeId] ferme celle-ci
  */
 export function setOpenCheck(o, closeId) {
-  const map = Object.fromEntries(openChecks().map(x => [x.wallet, { counted: x.counted, since: x.since }]));
+  const map = Object.fromEntries(openChecks().map(x => [x.wallet, { counted: x.counted, since: x.since, on: x.on }]));
   if (pref('openCheck')) pref('openCheck', null);
-  if (o) map[o.wallet] = { counted: o.counted, since: o.since ?? null };
+  if (o) map[o.wallet] = { counted: o.counted, since: o.since ?? null, on: today() };
   else if (closeId) delete map[closeId];
   else for (const k of Object.keys(map)) delete map[k];
   pref('openChecks', Object.keys(map).length ? map : null);
 }
 /** Ferme la vérification ouverte d'un portefeuille. @param {string} id */
 export const closeCheck = id => setOpenCheck(null, id);
-/** L'écart de la vérification ouverte d'un portefeuille : ce qu'on a compté − le solde de l'app (négatif : il manque), ou null. @param {string} id */
-export function openGap(id) {
-  const o = openCheckOf(id);
-  return o ? o.counted - (balances()[id] || 0) : null;
-}
+/** Ce que dit une vérification ouverte, partout les mêmes mots. @param {number} gap @param {string} cur */
+export const gapSay = (gap, cur) => (!gap ? 'ça tombe juste, à valider' : gap < 0 ? `il manque ${money(-gap, { cur })}` : `${money(gap, { cur })} de plus`);
 /**
  * Mes soldes (2026-12-11, avec l'utilisateur : « avant toute analyse, il faut être sûr de la donnée ») : chaque portefeuille
  * actif, courant puis épargne, avec son solde, son dernier compte juste (since, days : depuis combien de jours) et l'écart
- * d'une vérification ouverte (gap). L'état d'ensemble, sur les portefeuilles courants : 'loss' (un écart ouvert), 'warn' (un
- * pas vérifié depuis plus de 7 jours — 30 s'il ne compte pas dans le solde), 'ok' ; worst : celui qui le dit.
+ * d'une vérification ouverte (gap). L'état d'ensemble : 'loss' (un écart ouvert), 'gain' (2027-01-02, avec l'utilisateur :
+ * l'oubli est noté, ça tombe juste, il reste à le valider), 'warn' (un courant pas vérifié depuis plus de 7 jours — 30 s'il
+ * ne compte pas dans le solde), 'ok' ; worst : celui qui le dit ; gaps : combien d'écarts.
  */
 export function soldesState() {
   const bal = balances(), t = today(), opens = openChecks();
@@ -840,30 +842,28 @@ export function soldesState() {
     const since = /** @type {string} */ (checkedOn(a.id));
     const days = Math.round((Date.parse(t) - Date.parse(since)) / 864e5);
     const o = opens.find(x => x.wallet === a.id);
-    return { a, balance: bal[a.id] || 0, since, days, gap: o ? o.counted - (bal[a.id] || 0) : null };
+    return { a, balance: bal[a.id] || 0, since, days, gap: o ? o.gap : null };
   });
   const current = rows.filter(x => !x.a.savings), savings = rows.filter(x => x.a.savings);
-  const open = current.find(x => x.gap !== null) || savings.find(x => x.gap !== null) || null;
+  const first = (/** @type {(x: any) => boolean} */ ok) => current.find(ok) || savings.find(ok) || null;
+  const open = first(x => !!x.gap), found = first(x => x.gap === 0);
   const stale = current.filter(x => x.days > staleAfter(x.a)).sort((p, q) => q.days - p.days);
-  const state = open ? 'loss' : stale.length ? 'warn' : 'ok';
-  const oldest = current.reduce((m, x) => (!m || x.since < m ? x.since : m), /** @type {string|null} */ (null));
-  const gaps = rows.filter(x => x.gap !== null).length;
-  return { current, savings, state, worst: open || stale[0] || null, stale, oldest, gaps };
+  const state = open ? 'loss' : found ? 'gain' : stale.length ? 'warn' : 'ok';
+  const oldest = (current.length ? current : savings).reduce((m, x) => (!m || x.since < m ? x.since : m), /** @type {string|null} */ (null)); // rien que de l'épargne : la sienne
+  const gaps = rows.filter(x => x.gap).length;
+  return { current, savings, state, worst: open || found || stale[0] || null, stale, oldest, gaps };
 }
 /**
  * Le signe d'un portefeuille (2026-12-11, avec l'utilisateur : partout où il se montre avec son solde, on doit voir qu'il
- * n'est pas sûr, sans avoir à cliquer) : 'loss' (un écart ouvert), 'warn' (un portefeuille courant pas vérifié depuis plus
- * de 7 jours), '' ; text : ce qu'il dit, en court. Tout se règle dans Mes soldes.
- * @param {string} id @returns {{ tone: ''|'warn'|'loss', text: string }}
+ * n'est pas sûr, sans avoir à cliquer) : 'loss' (un écart ouvert), 'gain' (il est retrouvé, il reste à valider), 'warn' (un
+ * portefeuille courant pas vérifié depuis plus de 7 jours), '' ; text : ce qu'il dit, en court. Tout se règle dans Mes soldes.
+ * @param {string} id @returns {{ tone: ''|'gain'|'warn'|'loss', text: string }}
  */
 export function walletFlag(id) {
   const a = account(id);
   if (!a || a.archived) return { tone: '', text: '' };
   const o = openCheckOf(id);
-  if (o) {
-    const gap = o.counted - (balances()[id] || 0);
-    return { tone: 'loss', text: !gap ? 'à valider' : gap < 0 ? `il manque ${money(-gap, { cur: a.currency })}` : `${money(gap, { cur: a.currency })} de plus` };
-  }
+  if (o) return { tone: o.gap ? 'loss' : 'gain', text: gapSay(o.gap, a.currency) };
   if (a.savings) return { tone: '', text: '' };
   const days = Math.round((Date.parse(today()) - Date.parse(/** @type {string} */ (checkedOn(id)))) / 864e5);
   return days > staleAfter(a) ? { tone: 'warn', text: `pas vérifié depuis ${days} j` } : { tone: '', text: '' };

@@ -13,7 +13,7 @@ import { axisFor } from '../domain/report.js';
 import { habitLinesHTML } from './habit.js';
 import { unread } from '../core/inbox.js';
 import { openInboxSheet } from './backup.js';
-import { soldesToSee } from './soldes.js';
+import { soldesToSee, soldesWord } from './soldes.js';
 import { accountPill, flagDot } from './pickers.js';
 import { duePill, wireDues } from './dues-ui.js';
 import { dueTitle, dueMoney, openConfirm } from './due-page.js';
@@ -265,6 +265,10 @@ export function render(app, { go, openEntry }) {
   const anyWallet = accounts().some(a => !a.archived);
   const say = answer(run, report, { today: t, end: span.end, have, wallets: wallets.length > 0 });
   const waiting = waitingHTML(t);
+  // où en est le solde, à côté de son nom : l'accès à Mes soldes, toujours là (D9 ; 2027-01-02, avec l'utilisateur : en
+  // refaisant l'accueil, il avait disparu quand tout est vérifié)
+  const sold = soldesState();
+  const sure = (/** @type {string} */ name, /** @type {string} */ ok) => `<button type="button" class="pf-sure ${sold.state}" data-go-soldes>${name}<span class="pf-st">${sold.state === 'ok' ? `✓ ${ok}` : `<i class="wflag ${sold.state}" aria-hidden="true"></i>${soldesWord(sold)}`}</span>${icon('caret-right')}</button>`;
 
   // prêts et dettes (D24) : une ligne, les deux totaux ; une autre monnaie s'ajoute à la suite ; rien tant qu'il n'y a rien
   const sums = debtTotals();
@@ -295,8 +299,8 @@ export function render(app, { go, openEntry }) {
     ${anyWallet ? waiting.html : ''}
     ${!wallets.length ? `<div class="pf-cases">${anyWallet ? caseHTML({ attrs: 'data-go="#/portefeuilles"', pill: accountPill({ kind: 'cash' }), title: 'Aucun portefeuille dans ton solde', act: '<button type="button" class="btn sm secondary" data-go="#/portefeuilles">Voir</button>' })
       : caseHTML({ attrs: 'data-new-wallet', pill: accountPill({ kind: 'cash' }), title: 'Pas encore de portefeuille', act: '<button type="button" class="btn sm primary" data-new-wallet>Ajouter</button>' })}</div>`
-      : `${same ? `<div class="section-h pf-h">${titleLink('Portefeuilles', 'data-go="#/portefeuilles"')}</div>`
-        : `<div class="pf-duo"><button type="button" data-go="#/portefeuilles"><span>Solde</span><b${have < 0 ? ' class="loss"' : ''}>${esc(money(have))}</b></button>
+      : `${same ? `<div class="section-h pf-h">${titleLink('Portefeuilles', 'data-go="#/portefeuilles"')}${sure('', 'vérifiés')}</div>`
+        : `<div class="pf-duo">${sure('<span>Solde</span>', 'vérifié')}<button type="button" data-go="#/portefeuilles" aria-label="Solde : ${esc(money(have))}"><b${have < 0 ? ' class="loss"' : ''}>${esc(money(have))}</b></button>
       <button type="button" data-go="#/mois"><span>Disponible</span><b${availCls}>${esc(money(report.available))}</b></button></div>`}
     <div class="pf-wal${wallets.length > 4 ? ' many' : ''}" data-side="wallets">${wallets.map(a => { const b = bal[a.id] || 0; return `<button type="button" class="pf-w" data-wallet="${esc(a.id)}">${accountPill(a)}<b${b < 0 ? ' class="loss"' : ''}>${esc(a.currency === main ? num(b) : money(b, { cur: a.currency }))}</b><span><span>${esc(a.name)}</span>${flagDot(a.id)}</span></button>`; }).join('')}</div>
 `}

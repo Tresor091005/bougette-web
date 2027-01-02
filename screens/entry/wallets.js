@@ -1,5 +1,5 @@
 // Le portefeuille en haut de la saisie, comme un destinataire ; pour un virement, les deux portefeuilles et la flèche.
-import { account, balances, openCheckOf } from '../../core/store.js';
+import { account, balances, openCheckOf, gapSay } from '../../core/store.js';
 import { buzz, $ } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
 import { esc, money } from '../../core/format.js';
@@ -32,8 +32,7 @@ export function paintFrom(E) {
   // une vérification ouverte sur ce portefeuille (2026-12-10, avec l'utilisateur) : la saisie le rappelle, pour corriger au
   // bon endroit
   const o = a ? openCheckOf(a.id) : null;
-  const gap = o ? o.counted - (bal[a.id] || 0) : null;
-  const line = gap === null ? '' : `<div class="e-vf-line${gap ? '' : ' ok'}">${gap ? `Vérification ${ofName(esc(a.name))} en cours · ${gap < 0 ? `il manque ${money(-gap, { cur: a.currency })}` : `${money(gap, { cur: a.currency })} de plus que Bougette`}` : `${esc(a.name)} : ça tombe juste, valide-le dans Mes soldes`}</div>`;
+  const line = !o ? '' : `<div class="e-vf-line${o.gap ? '' : ' ok'}">${o.gap ? `Vérification ${ofName(esc(a.name))} en cours · ${esc(gapSay(o.gap, a.currency))}${o.gap > 0 ? ' que Bougette' : ''}` : `${esc(a.name)} : ça tombe juste, valide-le dans Mes soldes`}</div>`;
   $('[data-from]', el).innerHTML = st.type === 'transfer'
     ? `${one(a, 'De', 'data-acc')}<button type="button" class="e-arrow" data-swap aria-label="Inverser De et À"${st.toAccountId ? '' : ' disabled'}>${icon('arrows-left-right')}</button>${one(account(st.toAccountId), 'À', 'data-to')}`
     : `${one(a, '', 'data-acc')}${line}`;

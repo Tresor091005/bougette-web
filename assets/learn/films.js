@@ -3,7 +3,7 @@
 /** @type {Record<string, Film>} */
 export const FILMS = {
   ou: {d: 17.2,say: ["Ouvre ton Journal","Touche « Voir le rapport »","Descends jusqu’à l’anneau","Touche la plus grosse part"]},
-  solde: {d: 18.5,say: ["Touche Vérifier","Efface l’ancien montant","Tape ce que tu as vraiment","Continue","Corrige d’un coup","Confirme"]},
+  solde: {d: 15.63,say: ["Touche Vérifier","Tape ce que tu as vraiment","Continue","Corrige d’un coup","Confirme"]},
   minute: {d: 33.93,say: ["Touche le +","Touche le jour","Choisis un jour à venir","Ça revient chaque mois","Valide","Tape le montant","Choisis la catégorie","Donne-lui un nom","Valide","Puis Programmer"]},
   noter: {d: 12.73,say: ["Touche le +","Tape le montant","Touche Zem","Puis Ajouter"]},
   revenu: {d: 14.97,say: ["Touche le +","Touche Revenu","Tape le montant","Touche Famille","Puis Ajouter"]},

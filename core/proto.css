@@ -61,17 +61,28 @@ html[data-radius="square"] *:not(.pill):not(.dot):not(.switch):not(.switch *):no
 .pf-ct b { font-weight: 500; }
 .pf-ct b:only-child { line-height: 1.3; white-space: normal; } /* une phrase seule prend ses deux lignes */
 .pf-ct span { font-size: var(--fs-2nd); color: var(--ink-2); }
-.pf-ct .loss { color: var(--loss); } .pf-ct .warn { color: var(--c3); }
+.pf-ct .loss { color: var(--loss); } .pf-ct .warn { color: var(--c3); } .pf-ct .gain { color: var(--gain); }
 .pf-case .btn { flex: none; }
 /* ce qu'il y a, et ce qui est vraiment libre ; puis les portefeuilles */
-.pf-duo { display: flex; justify-content: space-between; gap: var(--sp-6); margin-top: var(--sp-10); }
+.pf-duo { display: grid; grid-template-columns: minmax(0, auto) minmax(0, auto); justify-content: space-between; column-gap: var(--sp-6); margin-top: var(--sp-10); }
 .pf-duo button { min-width: 0; display: flex; flex-direction: column; text-align: left; }
-.pf-duo button:last-child { align-items: flex-end; }
+.pf-duo [data-go="#/portefeuilles"] { grid-row: 2; position: relative; }
+.pf-duo [data-go="#/portefeuilles"]::before { content: ''; position: absolute; inset: -4px 0 -12px; } /* l'appui de 44 px */
+.pf-duo > :last-child { grid-area: 1 / 2 / span 2; align-items: flex-end; }
 .pf-duo span { font-size: var(--fs-2nd); color: var(--ink-2); }
 .pf-duo b { max-width: 100%; font-size: 22px; font-weight: 500; line-height: 1.3; letter-spacing: -.02em; white-space: nowrap; } /* hors échelle : chiffre */
 .pf-duo .loss, .pf-w .loss { color: var(--loss); }
 .pf-duo .warn { color: var(--c3); }
 .pf-h { margin-top: var(--sp-11); }
+/* où en est le solde, à côté de son nom (D9) : l'accès à Mes soldes ; il passe au-dessus du montant sans l'élargir */
+.pf-duo .pf-sure { grid-area: 1 / 1 / auto / span 2; justify-self: start; }
+.pf-sure, .pf-duo .pf-sure { position: relative; display: flex; flex-direction: row; align-items: center; gap: var(--sp-4); white-space: nowrap; font-size: var(--fs-2nd); color: var(--ink-2); }
+.pf-sure { z-index: 1; } /* son appui passe devant celui du montant */
+.pf-sure::before { content: ''; position: absolute; inset: -20px 0 -6px; } /* l'appui de 44 px */
+.pf-sure .pf-st { display: flex; align-items: center; gap: var(--sp-3); }
+.pf-sure.loss .pf-st { color: var(--loss); } .pf-sure.warn .pf-st { color: var(--c3); } .pf-sure.gain .pf-st { color: var(--gain); }
+.pf-sure .wflag { margin: var(--sp-1) 0 0; }
+.pf-sure .ic { width: 12px; height: 12px; margin-left: calc(-1 * var(--sp-2)); opacity: .6; }
 .pf-wal { display: flex; margin: var(--sp-6) var(--bleed) 0; padding: 0 var(--gutter); }
 .pf-w { flex: 0 0 25%; min-width: 0; display: flex; flex-direction: column; align-items: center; scroll-snap-align: start; }
 .many .pf-w { flex-basis: calc(25% - var(--sp-2)); } /* le cinquième dépasse */
@@ -86,7 +97,7 @@ html[data-radius="square"] *:not(.pill):not(.dot):not(.switch):not(.switch *):no
 .pf-dl { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; }
 .pf-dl span + span::before { content: '·'; margin: 0 var(--sp-3); }
 .pf-dl b { color: var(--ink); font-weight: 500; }
-.pf-hold:active, .pf-pace:active, .pf-pay:active, .pf-go:active, .pf-duo button:active, .pf-w:active, .pf-debts:active { opacity: .7; }
+.pf-hold:active, .pf-pace:active, .pf-pay:active, .pf-go:active, .pf-duo button:active, .pf-sure:active, .pf-w:active, .pf-debts:active { opacity: .7; }
 @media (max-width: 345px) { .pf-go { gap: var(--sp-5); padding-right: var(--sp-4); } .pf-case .btn { padding: 0 var(--sp-7); } .pf-case { padding-right: var(--sp-4); } .many .pf-case { flex-basis: calc(100% - var(--sp-2)); } .pf-hold .pf-v { font-size: 38px; } } /* hors échelle : chiffre */
 
 /* l'ouverture (D3, D5, 2026-11-21) : les morceaux se lèvent l'un après l'autre, 40 ms d'écart, et les colonnes montent ; en

@@ -148,14 +148,14 @@ export const after = (E, accId) => balanceAfter(balances()[accId] || 0, E.tx, ca
 // opération qu'on modifie, un changement ; en vérification, un montant différent de celui proposé (ou un montant tapé avant). La croix ferme
 // toujours sans demander ; l'enregistrement aussi.
 /** @param {Entry} E */
-const started = E => (E.copyFrom !== null ? sigOf(E.st, E.opType, E.planAsked) !== E.copyFrom : !!E.st.amount || !!E.st.when);
+const started = E => (E.copyFrom !== null ? sigOf(E.st, E.opType, E.planAsked) !== E.copyFrom : (!!E.st.amount && !E.pad?.proposed()) || !!E.st.when);
 /** @param {Entry} E */
 export function dirty(E) {
   const { st, pad } = E;
   if (E.saving) return false;
   // (en vérification, l'opération commencée avant est gardée pour le retour : elle compte aussi)
   if (checking(E)) return st.actual !== E.checkFrom || !!(pad && pad.hasOp()) || started(E);
-  if (!E.editing) return started(E) || !!(pad && (E.copyFrom !== null ? pad.hasOp() : pad.expr()));
+  if (!E.editing) return started(E) || !!(pad && (E.copyFrom !== null ? pad.hasOp() : pad.expr() && !pad.proposed()));
   return edited(E.tx, candidate(E), st.note);
 }
 
