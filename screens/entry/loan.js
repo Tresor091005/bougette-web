@@ -1,11 +1,12 @@
-// L'onglet « Prêt » (D24, 2027-01-01, avec l'utilisateur) : entre toi et quelqu'un — prêter, emprunter, rendre, recevoir. Un
-// seul formulaire pour les quatre : la flèche dit le sens, la phrase où vous en serez, le bouton ce qui sera noté. Il sert
+// L'onglet « Prêt/dette » (D24, 2027-01-01, avec l'utilisateur) : entre toi et quelqu'un — prêter, emprunter, rendre, recevoir.
+// Un seul formulaire pour les quatre : de qui à qui, la double flèche d'un virement pour changer de sens (2027-01-02, avec
+// l'utilisateur : « Prêt » seul cachait les dettes), la phrase qui dit ce qu'on fait puis où vous en serez. Il sert
 // aussi au + de « Prêts et dettes » (« On me doit | Je dois » à la place des types) et à la page de quelqu'un (un titre : on
 // sait déjà avec qui). C'est un virement entre un de tes portefeuilles et cette personne (syncLoan, state.js).
 // « C'était avant », dans le choix du portefeuille : un prêt d'avant Bougette, aucun solde ne bouge. « Un achat à crédit »
 // devient une dépense qui n'est sortie d'aucun portefeuille ; il se choisit aussi depuis une dépense ordinaire.
 // « Rendu quand ? » n'est proposé que si l'opération ajoute à ce qui est dû ; « Des intérêts ? », que si c'est toi qui dois, une
-// fois la date choisie (ou chez un prêteur) — pas pour du pain pris à crédit : la même ligne que les frais d'un virement.
+// fois la date choisie — pas pour du pain pris à crédit : la même ligne que les frais d'un virement.
 import { account, balances, category, noteDebt, updateBefore, updateTx, debtById, costCategory } from '../../core/store.js';
 import { buzz, $, $$ } from '../../core/ui.js';
 import { icon } from '../../core/icons.js';
@@ -36,8 +37,8 @@ const addsDebt = E => !givesBack(E) || E.st.amount > Math.abs(balanceBefore(E));
 const total = E => E.st.amount + (costOffered(E) && E.st.cost ? E.st.cost : 0);
 /** Ce qui restera à rendre à cause d'elle (moins, si l'autre te devait déjà quelque chose). @param {Entry} E */
 const later = E => (E.st.amount ? Math.min(total(E), Math.abs(after(E, /** @type {any} */ (whoOf(E)).id)) + total(E) - E.st.amount) : 0);
-/** Ce qui est choisi pour « Rendu quand ? », à jour du montant. @param {Entry} E */
-const backPlan = E => planFor(E.st.back, later(E), 10 ** unitDec(cur(E)));
+/** Une unité de sa devise : 1 F, 100 centimes. @param {Entry} E */
+const unit = E => 10 ** unitDec(cur(E));
 
 /** Les quatre gestes, en un titre (ouvert depuis la page de quelqu'un). HTML. @param {Entry} E */
 export function loanTitle(E) {
@@ -56,7 +57,7 @@ function itHappened(E) {
   st.when = null; E.planAsked = false; st.reserveId = null; st.other = false;
   if (date > today()) st.date = today();
 }
-/** L'onglet « Prêt » s'ouvre : le portefeuille choisi reste le tien ; d'un achat à crédit, la personne reste. @param {Entry} E */
+/** L'onglet « Prêt/dette » s'ouvre : le portefeuille choisi reste le tien ; d'un achat à crédit, la personne reste. @param {Entry} E */
 export function enterLoan(E) {
   const { st } = E, a = account(st.accountId);
   itHappened(E);
@@ -105,13 +106,13 @@ function setWho(E, who) {
 /** Quelqu'un ajouté ici puis laissé sans rien : la saisie l'emporte en se fermant (entry.js). @param {Entry} E @param {string} who */
 const watchNew = (E, who) => { if (!debtById(who)?.moves && !E.added.includes(who)) E.added.push(who); };
 
-/** La ligne du haut : d'où part l'argent, la flèche (elle retourne le sens), où il va. @param {Entry} E @param {HTMLElement} host */
+/** La ligne du haut : d'où part l'argent, où il va ; la double flèche change le sens. @param {Entry} E @param {HTMLElement} host */
 export function paintLoanFrom(E, host) {
   const { st } = E, who = account(st.who), mine = st.before ? null : account(st.mine);
   const one = (/** @type {string} */ attr, /** @type {string} */ lbl, /** @type {string} */ pill, /** @type {string} */ name) => `<button type="button" class="e-wallet tw" ${attr} aria-label="${lbl} : ${name}">${pill}<b>${name}</b></button>`;
   const me = one('data-mine', st.owe ? 'Vers' : 'Depuis', mine ? accountPill(mine, 'sm') : `<span class="pill acc sm">${icon(st.before ? 'clock-counter-clockwise' : 'wallet')}</span>`, st.before ? 'C’était avant' : esc(mine?.name || 'Choisir'));
   const them = one('data-whop', 'Avec', who ? debtPill(/** @type {any} */ (who), 'sm') : `<span class="pill acc sm">${icon('user')}</span>`, esc(who?.name || 'Qui ?'));
-  host.innerHTML = `${st.owe ? them : me}<button type="button" class="e-arrow dt-go" data-flip aria-label="Changer de sens">${icon('arrow-right')}</button>${st.owe ? me : them}`;
+  host.innerHTML = `${st.owe ? them : me}<button type="button" class="e-arrow" data-flip aria-label="Changer de sens">${icon('arrows-left-right')}</button>${st.owe ? me : them}`;
   $('[data-flip]', host).onclick = () => { st.owe = !st.owe; buzz(8); E.refresh(); };
   const mb = /** @type {HTMLButtonElement} */ ($('[data-mine]', host)), wb = /** @type {HTMLButtonElement} */ ($('[data-whop]', host));
   mb.onclick = () => { buzz(6); chooseMine(E); };
@@ -166,12 +167,18 @@ export function paintWho(E, host) {
   };
 }
 
-/** Ce que la phrase dit : où vous en serez, ou où vous en êtes tant qu'aucun montant n'est tapé. HTML. @param {Entry} E */
+/**
+ * Ce que la phrase dit : ce qu'on est en train de faire tant qu'aucun montant n'est tapé (le titre le dit déjà sur la page de
+ * quelqu'un), puis où vous en serez. HTML. @param {Entry} E
+ */
 export function loanSay(E) {
-  const w = whoOf(E);
-  if (!w) return '';
-  const now = balanceBefore(E), cost = costOffered(E) && E.st.cost ? E.st.cost : 0;
-  return E.st.amount ? willOwe(w.name, after(E, w.id) - cost, w.currency) : now ? `${now > 0 ? esc(w.name) : 'Tu'} ${now > 0 ? `te doit <b>${money(now, { cur: w.currency })}</b>` : `dois <b>${money(-now, { cur: w.currency })}</b> à ${esc(w.name)}`}` : '';
+  const w = whoOf(E), owe = E.st.owe;
+  if (!w) return owe ? 'Tu empruntes à qui ?' : 'Tu prêtes à qui ?';
+  const now = balanceBefore(E), name = esc(w.name), sum = `<b>${money(Math.abs(now), { cur: w.currency })}</b>`;
+  if (E.st.amount) return willOwe(w.name, after(E, w.id) - (costOffered(E) && E.st.cost ? E.st.cost : 0), w.currency);
+  const owes = !now ? '' : now > 0 ? `${name} te doit ${sum}` : `Tu dois ${sum} à ${name}`;
+  if (onCredit(E) || E.debts === 'title') return owes;
+  return `${loanTitle(E)}${!now ? '' : givesBack(E) ? `, sur ${sum}` : now > 0 ? `, qui te doit déjà ${sum}` : `, tu lui dois déjà ${sum}`}`;
 }
 /** Le verbe du bouton, et avec qui. @param {Entry} E @returns {{ verb: string, to: string }} */
 export function loanVerb(E) {
@@ -184,9 +191,10 @@ export function loanVerb(E) {
 // --- « Rendu quand ? » ---
 /** @param {Entry} E */
 const backOffered = E => !E.editing && !E.due && (isLoan(E) || onCredit(E)) && !!whoOf(E) && addsDebt(E) && !!promiseWallet(cur(E));
-/** La pastille, après la date : une date, plusieurs fois, ou rien. @param {Entry} E */
+/** La pastille, après la date : une date, plusieurs fois, ou rien. Une date d'avant le prêt ne veut plus rien dire. @param {Entry} E */
 export function paintBack(E) {
   const { st, el } = E;
+  if (st.back && st.back.start < st.date) st.back = null;
   let b = /** @type {HTMLButtonElement|null} */ ($('[data-backp]', el));
   if (!backOffered(E)) { if (b) b.remove(); return; }
   if (!b) {
@@ -194,22 +202,22 @@ export function paintBack(E) {
     b.type = 'button'; b.className = 'mp'; b.dataset.backp = ''; b.innerHTML = '<span></span>';
     b.onclick = async () => {
       buzz(6);
-      const got = await pickPlan({ plan: backPlan(E), total: later(E), cur: cur(E) });
+      const got = await pickPlan({ plan: st.back, total: later(E), cur: cur(E), owe: onCredit(E) || st.owe, min: st.date });
       if (got === undefined) return;
       st.back = got; E.refresh();
     };
     $('[data-datep]', el).insertAdjacentElement('afterend', b);
   }
-  /** @type {HTMLElement} */ ($('span', b)).textContent = planLabel(backPlan(E), later(E));
+  /** @type {HTMLElement} */ ($('span', b)).textContent = planLabel(st.back, later(E), unit(E));
   b.classList.toggle('set', !!st.back);
 }
 
 // --- « Des intérêts ? » : ce que tu rendras en plus ---
 /** @param {Entry} E */
 export function costOffered(E) {
-  const { st } = E, w = whoOf(E);
-  if (E.editing || !w || !st.amount || !(onCredit(E) || (isLoan(E) && st.owe && !st.before && !givesBack(E)))) return false;
-  return !!(st.back || st.cost || debtById(w.id)?.kind === 'lender') && !!costCategory();
+  const { st } = E;
+  if (E.editing || !whoOf(E) || !st.amount || !(onCredit(E) || (isLoan(E) && st.owe && !st.before && !givesBack(E)))) return false;
+  return !!(st.back || st.cost) && !!costCategory();
 }
 /** @param {Entry} E @param {HTMLElement} box */
 export function paintCost(E, box) {
@@ -238,6 +246,6 @@ export function saveDebt(E, fee) {
   if (E.editing) return st.before ? updateBefore({ id: tx.id, who, owe: st.owe, amount: st.amount, date: st.date, note }) : updateTx(tx.id, { ...entryDraft(st), note });
   return noteDebt({
     who, how: credit ? 'credit' : st.before ? 'before' : st.owe ? 'borrow' : 'lend', owe: st.owe, amount: st.amount, cost: costOffered(E) ? st.cost : 0, category: st.categoryId, date: st.date, note, fee,
-    wallet: credit || st.before ? promiseWallet(cur(E)) : st.mine, plan: backOffered(E) ? backPlan(E) : null,
+    wallet: credit || st.before ? promiseWallet(cur(E)) : st.mine, plan: backOffered(E) ? planFor(st.back, later(E), unit(E)) : null,
   });
 }

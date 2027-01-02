@@ -3,7 +3,7 @@
 // Une seule feuille pour noter et programmer (2026-11-26, avec l'utilisateur) : la date décide. Aujourd'hui ou passée :
 // on note (la saisie habituelle, rien de plus). À venir, ou une répétition (st.when) : on programme (planning) et la
 // feuille se transforme sur place.
-// Avec quelqu'un (D24, 2027-01-01) : l'onglet « Prêt » (loan.js) est un virement entre un de tes portefeuilles (st.mine) et
+// Avec quelqu'un (D24, 2027-01-01) : l'onglet « Prêt/dette » (loan.js) est un virement entre un de tes portefeuilles (st.mine) et
 // une personne (st.who), dans un sens ou dans l'autre (st.owe) ; un achat à crédit, une dépense dont le « portefeuille » est
 // la personne. Ni l'un ni l'autre ne se programme : c'est déjà arrivé, et la date promise se dit à part (« Rendu quand ? »).
 import { account, category, accounts, categories, subcategories, pref, accCur, balances, savingsReport, spendImpact, dueRange, scheduleById, openCheck } from '../../core/store.js';
@@ -37,7 +37,7 @@ export const UNTRACKED_IDS = new Set(Object.values(UNTRACKED));
 /**
  * L'état de départ de la saisie (sans la feuille : openEntry la monte).
  * copy : une opération à refaire (Dupliquer) ; date : la date proposée ; reserveId : la réserve utilisée (D17) ;
- * amount : un montant proposé (sans opération de départ). type 'loan' : l'onglet « Prêt », avec who (la personne) et owe (l'argent
+ * amount : un montant proposé (sans opération de départ). type 'loan' : l'onglet « Prêt/dette », avec who (la personne) et owe (l'argent
  * vient d'elle) ; debts : ce que dit le haut de la feuille — 'sides' (« On me doit | Je dois »), 'title' (un titre : avec qui, on
  * le sait déjà), sinon les types. Une opération « c'était avant » qu'on corrige : tx.before.
  * @returns {Entry}
@@ -131,7 +131,7 @@ const sigOf = (st, opType, asked) => JSON.stringify([entrySig(st, opType), st.wh
 
 /** @param {Entry} E */
 export const checking = E => E.st.type === 'check';
-/** L'onglet « Prêt ». @param {Entry} E */
+/** L'onglet « Prêt/dette ». @param {Entry} E */
 export const isLoan = E => E.opType === 'loan';
 /** Un achat à crédit : une dépense due à quelqu'un, sortie d'aucun portefeuille. @param {Entry} E */
 export const onCredit = E => E.st.type === 'expense' && !!account(E.st.accountId)?.debt;

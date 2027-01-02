@@ -12,7 +12,7 @@ import {
   deleteAccount, accountTxCount, currencyLockCount, settings, KIND_LABEL, openReserves, setOpenCheck, closeCheck, checkedOn, transactions,
 } from '../core/store.js';
 import { RES } from '../domain/words.js';
-import { money, esc, symbol, readAmount, currencyOf, today, parse, iso, yearDate } from '../core/format.js';
+import { money, esc, symbol, readAmount, currencyOf, today, yearDate } from '../core/format.js';
 import { icon } from '../core/icons.js';
 import { openSheet, seg, wireSeg, buzz, toast, confirmSheet, menuSheet, countUp, splitAmount, noticeHTML, fitText, afterSheets, keypad, exprHTML, exprCharsHTML, enableReorder, wireArrange, arrangeBtnHTML, isArranging, fabHTML, switchHTML, $, $$ } from '../core/ui.js';
 import { fold } from '../domain/suggest.js';
@@ -243,7 +243,7 @@ async function toggleArchive(a) {
 // Les actions d'un portefeuille (D9) : toucher sa ligne les ouvre, Modifier en tête (2026-12-11, avec l'utilisateur : plus de ⋯
 // à côté d'une ligne qui ouvrait déjà la fiche). Supprimer : seulement sans opération (sinon éteint, la raison dessous :
 // on archive) ; garder au moins un portefeuille actif.
-async function walletMenu(a, { openEntry, go }) {
+export async function walletMenu(a, { openEntry, go }) {
   const active = accounts();
   const used = accountTxCount(a.id);
   const last = !a.archived && active.length <= 1;
@@ -269,16 +269,6 @@ async function walletMenu(a, { openEntry, go }) {
       if (ok && (await deleteAccount(a.id))) toast('Portefeuille supprimé');
     }
   });
-}
-
-// « vérifié il y a… » (D9) : date de la dernière vérification, avec ou sans écart (montrée dans le menu ⋯).
-export function checkedLabel(at) {
-  if (!at) return 'Jamais vérifié';
-  const n = Math.round((parse(today()).getTime() - parse(iso(new Date(at))).getTime()) / 86400000);
-  if (n <= 0) return 'Vérifié aujourd’hui';
-  if (n === 1) return 'Vérifié hier';
-  if (n < 31) return `Vérifié il y a ${n} jours`;
-  return n < 365 ? `Vérifié il y a ${Math.floor(n / 30)} mois` : 'Vérifié il y a plus d’un an';
 }
 
 // Ligne (D9) : pastille, nom, son type dessous, solde (toucher = ses actions, Modifier en tête) ; poignée pour
@@ -403,7 +393,8 @@ export function openCheckSheet(a, { counted = null, step = /** @type {{ i: numbe
      * @param {number} gap ce qu'on a compté − le solde de l'app
      */
     function gapStep(gap) {
-      const since = checkedOn(a.id);
+      // jamais revérifié : toutes ses opérations (une notée à une date d'avant sa création compte aussi)
+      const since = a.checkedAt ? checkedOn(a.id) : null;
       const n = transactions().filter(t => !t.void && !t.planned && (t.accountId === a.id || t.toAccountId === a.id) && (!since || t.date >= since)).length;
       const miss = gap < 0;
       const keep = () => setOpenCheck({ wallet: a.id, counted: actual, since });

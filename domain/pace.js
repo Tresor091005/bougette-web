@@ -27,7 +27,7 @@ export function daysLeftIn(p, today) {
 }
 
 /**
- * Jusqu'où tient ton argent, à ce rythme (accueil : la tuile « Ton argent tient » et l'anneau, D3).
+ * Jusqu'où tient ton argent, à ce rythme (la tête de l'accueil, D3).
  * base : l'argent courant compté moins les échéances à payer d'ici la fin de la période (elles sont déjà promises).
  * Le rythme : les dépenses des `window` derniers jours, aujourd'hui compris (moins si l'historique est plus court),
  * sans les prévues ni celles d'une échéance (déjà retirées de base : jamais deux fois), divisées par ces jours.

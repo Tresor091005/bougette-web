@@ -1,6 +1,6 @@
 // Mes soldes (2026-12-11, avec l'utilisateur : « avant toute analyse, il faut être sûr de la donnée qu'on manipule » ; la
 // vérification était éparpillée) : la page de la vérification. En tête, la réponse — sûrs, à vérifier (un portefeuille
-// courant pas vérifié depuis plus de 7 jours, ou jamais), ou un écart à retrouver — et « Vérifier mes soldes », qui passe
+// courant pas vérifié depuis plus de 7 jours), ou un écart à retrouver — et « Vérifier mes soldes », qui passe
 // d'un portefeuille courant à l'autre (la feuille de vérification, « 2 sur 3 », « Passer celui-ci ») ; dessous, un
 // portefeuille par ligne, son solde et où il en est (la toucher le vérifie seul) ; les épargnes à part, plus bas.
 import { soldesState, openCheckOf, staleAfter } from '../core/store.js';
@@ -18,7 +18,6 @@ const day = d => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDat
 function stateHTML(x, saving) {
   const amt = (/** @type {number} */ v) => money(v, { cur: x.a.currency });
   if (x.gap !== null) return x.gap ? `<span class="loss">${x.gap < 0 ? `Il manque ${amt(-x.gap)}` : `${amt(x.gap)} de plus`} · Reprendre</span>` : '<span class="gain">Ça tombe juste : à valider</span>';
-  if (x.days === null) return saving ? 'Jamais vérifiée' : '<span class="rs-warn">Jamais vérifié</span>';
   if (!saving && x.days > staleAfter(x.a)) return `<span class="rs-warn">Pas vérifié depuis ${x.days} jours</span>`;
   return `✓ Juste le ${day(x.since)}`;
 }
@@ -26,12 +25,21 @@ function stateHTML(x, saving) {
 /** « Espèces, MTN MoMo et Banque ». @param {string[]} l */
 const names = l => (l.length > 1 ? `${l.slice(0, -1).join(', ')} et ${l[l.length - 1]}` : l[0] || '');
 
-/** Ce que dit la tuile de l'accueil (et l'en-tête) : l'état, en court. @param {ReturnType<typeof soldesState>} st */
-export function soldesSay(st) {
+/**
+ * Ce qui ne va pas, en morceaux : le portefeuille (id, name) et ce qu'il a (say) ; plusieurs écarts : name « Mes soldes », sans id.
+ * null quand tout est vérifié. La case de l'accueil et soldesSay. @param {ReturnType<typeof soldesState>} st
+ */
+export function soldesToSee(st) {
   const w = st.worst;
-  if (st.state === 'loss' && st.gaps > 1) return `${st.gaps} écarts à retrouver`;
-  if (st.state === 'loss' && w) return w.gap < 0 ? `${w.a.name} : il manque ${money(-w.gap, { cur: w.a.currency })}` : `${w.a.name} : un écart à retrouver`;
-  if (st.state === 'warn' && w) return w.days === null ? `${w.a.name} : jamais vérifié` : `${w.a.name} : pas vérifié depuis ${w.days} j`;
+  if (st.state === 'loss' && st.gaps > 1) return { id: '', name: 'Mes soldes', say: `${st.gaps} écarts à retrouver` };
+  if (st.state === 'loss' && w) return { id: w.a.id, name: w.a.name, say: w.gap < 0 ? `il manque ${money(-w.gap, { cur: w.a.currency })}` : 'un écart à retrouver' };
+  if (st.state === 'warn' && w) return { id: w.a.id, name: w.a.name, say: `pas vérifié depuis ${w.days} j` };
+  return null;
+}
+/** L'état en une phrase courte (Portefeuilles, le Journal, Moi). @param {ReturnType<typeof soldesState>} st */
+export function soldesSay(st) {
+  const x = soldesToSee(st);
+  if (x) return x.id ? `${x.name} : ${x.say}` : x.say;
   if (!st.oldest) return 'Pas encore vérifiés';
   const n = Math.round((Date.parse(today()) - Date.parse(st.oldest)) / 864e5);
   return n <= 0 ? 'Vérifiés aujourd’hui' : n === 1 ? 'Vérifiés hier' : `Vérifiés il y a ${n} jours`;

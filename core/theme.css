@@ -67,7 +67,6 @@
   --sp-1: 2px; --sp-2: 4px; --sp-3: 6px; --sp-4: 8px; --sp-5: 10px; --sp-6: 12px; --sp-7: 14px;
   --sp-8: 16px; --sp-9: 18px; --sp-10: 20px; --sp-11: 22px; --sp-12: 24px; --sp-13: 26px; --sp-14: 28px;
   --gutter: var(--sp-10); --bleed: calc(-1 * var(--gutter));
-  --tile-gap: var(--sp-5); /* entre les tuiles de l'accueil */
   /* arrondis */
   --r-xs: 2px; --r-sm: 4px; --r-md: 12px; --r-lg: 14px; --r-xl: 16px; --r-2xl: 18px; --r-sheet: 28px; --r-pill: 99px;
   /* tout est contrôlé par tools/check-css.mjs (npm run check) : une valeur hors de ces jetons porte « hors échelle : raison » */
@@ -394,6 +393,7 @@ html.has-sheet #toast { bottom: calc(var(--sab) + 24px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0s !important; transition-duration: .01ms !important; transition-delay: 0s !important; }
 }
+.fitting, .fitting * { transition: none !important; } /* le temps de mesurer un texte (ui.js, fitText) */
 
 /* ---------- pavé (D4, D5) : opérateurs sur une rangée légère, chiffres en gélules ---------- */
 .keypad { display: grid; gap: 7px; } /* hors échelle : pavé */

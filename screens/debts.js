@@ -1,19 +1,21 @@
 // Prêts et dettes (D24, 2027-01-01, avec l'utilisateur). La page : ce qu'on te doit, ce que tu dois, et avec qui. La page de
-// quelqu'un : où vous en êtes, ce qui s'est passé entre vous comme une discussion, et ce qu'on peut faire — rendre, prêter
-// encore, écrire un rappel, changer la date. Un crédit payé en plusieurs fois a la sienne : une case par paiement.
-// Noter passe toujours par la saisie, onglet « Prêt » (entry/loan.js) ; rien n'est écrit ici en direct.
+// quelqu'un : où vous en êtes, ce qui est promis (sa règle sur une ligne, comme un budget), ce qui s'est passé entre vous comme
+// une discussion, et ce qu'on peut faire — rendre, prêter encore, changer la date. Un crédit payé en plusieurs fois a la sienne :
+// une case par paiement.
+// Noter passe toujours par la saisie, onglet « Prêt/dette » (entry/loan.js) ; rien n'est écrit ici en direct.
 import { debts, debtById, debtTalk, account, category, settings, scheduleById, promiseDebt } from '../core/store.js';
 import { openSheet, afterSheets, splitAmount, fitText, fabHTML, buzz, $, $$ } from '../core/ui.js';
 import { icon } from '../core/icons.js';
-import { money, esc, today, addDays, parse, shortDate } from '../core/format.js';
+import { money, esc, today, addDays, parse, shortDate, unitDec } from '../core/format.js';
 import { spaceHead } from '../core/avatar.js';
 import { currentSpace } from '../core/spaces.js';
-import { DEBTS, totalsOf, inParts, partsOf } from '../domain/debts.js';
+import { DEBTS, totalsOf, inParts, partsOf, planFor, planOf } from '../domain/debts.js';
 import { daysBetween } from '../domain/pace.js';
 import { topbarHTML, wireBack, rowHTML, sectionHTML, emptyState, endedHTML, sheetHead } from './parts.js';
 import { debtPill } from './pickers.js';
 import { openOperation } from './history.js';
-import { day, longDay, debtHref, editWho, pickPlan, openReminder, promiseWallet } from './debt-sheets.js';
+import { day, longDay, debtHref, editWho, pickPlan, promiseWallet } from './debt-sheets.js';
+import { rhythmPhrase } from './due-page.js';
 
 /** @typedef {import('../domain/debts.js').Debt} Debt */
 /** @typedef {import('../domain/debts.js').Talk} Talk */
@@ -101,11 +103,23 @@ function partsHTML(d) {
     : `<div class="dt-tab" role="img" aria-label="${label}">${d.plan.map(p => `<div class="${!p.left ? 'ok' : p === next ? `next${p.date < today() ? ' late' : ''}` : ''}"><i>${!p.left ? icon('check') : p === next ? Number(p.date.slice(8)) : ''}</i>${under(p.date)}</div>`).join('')}</div>`}
     <p class="dt-note">${label} · se termine le ${longDay(last.date)}</p>`;
 }
-/** Ce qui a été rendu, et pour quand est le reste. @param {Debt} d */
+/** Ce qui a été rendu, et depuis quand c'est en retard : une info par ligne (D0). @param {Debt} d */
 function progressHTML(d) {
-  const next = d.open[0];
   return `<div class="dt-prog"><span class="bar thick"><i style="width:${d.given ? Math.round((d.back * 100) / d.given) : 0}%"></i></span>
-    <p><span>${d.back ? `${m(d.back, d)} ${done(d)} sur ${m(d.given, d)}` : `Depuis le ${day(d.since || today())}`}</span>${d.late ? `<span class="loss">en retard depuis le ${day(d.late)}</span>` : next ? `<span>pour ${on(next.date)}</span>` : ''}</p></div>`;
+    <span class="bp-ln">${d.back ? `${m(d.back, d)} ${done(d)} sur ${m(d.given, d)}` : `Depuis le ${day(d.since || today())}`}</span>${d.late ? `<span class="bp-ln loss">En retard depuis le ${day(d.late)}</span>` : ''}</div>`;
+}
+/**
+ * Ce qui est promis, sa règle sur une ligne entre l'état et les actions, comme un budget ou une opération programmée (D0) :
+ * « 5 000 F · toutes les 2 semaines le jeudi », « 6 000 F · une seule fois · le 6 janv », « Sans date ». Une ligne par promesse.
+ * @param {Debt} d
+ */
+function ruleHTML(d) {
+  const lines = [...new Set(d.open.map(p => p.schedule))].map(id => {
+    const p = /** @type {import('../domain/dues.js').Promised} */ (d.open.find(x => x.schedule === id)), r = /** @type {import('../domain/dues.js').Schedule} */ (scheduleById(id));
+    return p.times > 1 ? `${m(r.amount, d)} · ${rhythmPhrase(r)}` : `${m(p.left, d)} · ${rhythmPhrase(r)} · ${on(p.date)}`;
+  });
+  if (d.undated) lines.push(lines.length ? `${m(d.undated, d)} · sans date` : 'Sans date');
+  return `<p class="bp-rule">${lines.join('<br>')}</p>`;
 }
 /** « dans 4 jours », « en retard de 3 jours »… @param {string} x */
 function inDays(x) {
@@ -132,19 +146,17 @@ export const personScreen = {
     const talk = debtTalk(id).length;
     const more = owed || (even && person) ? act('lend', 'arrow-up-right', even ? 'Prêter' : 'Prêter encore') : '';
     const borrow = owe || even ? (d.kind === 'shop' ? act('credit', 'storefront', even ? 'Acheter à crédit' : 'Acheter encore à crédit') : act('borrow', 'arrow-down-left', even ? 'Emprunter' : 'Emprunter encore')) : '';
-    const when = even ? '' : act('date', 'calendar-blank', !next ? 'Mettre une date' : d.open.length > 1 ? 'Changer les dates' : 'Changer la date', !next ? '' : d.open.length > 1 ? `${d.open.length} paiements, jusqu’au ${day(d.open[d.open.length - 1].date)}` : `${next.date < today() ? 'C’était promis' : 'Promis'} pour ${on(next.date)}`);
-    const write = owed ? act('write', 'share-network', `Écrire à ${name}`, 'Un rappel poli, déjà écrit') : '';
+    const when = even ? '' : act('date', 'calendar-blank', !next ? 'Mettre une date' : d.open.length > 1 ? 'Changer les dates' : 'Changer la date');
     const edit = act('edit', 'pencil-simple', 'Modifier');
     const group = (/** @type {string} */ html) => (html ? `<section class="section"><div class="group">${html}</div></section>` : '');
     const body = parts && !person
       // un crédit : la prochaine fois, ce qu'il coûte, puis ce qu'on peut faire
       ? group((next ? info('calendar-check', owe ? 'Prochain paiement' : 'Prochaine rentrée', inDays(next.date), `<span class="amt">${m(next.left, d)}</span>`, next.date < today() ? 'loss' : '') : '')
           + (d.cost ? info('coins', 'Ce crédit te coûte', `${m(d.given, d)} au lieu de ${m(d.given - d.cost, d)}`, `<span class="amt out">${m(d.cost, d)}</span>`, 'wrap') : ''))
-        + group(act('pay', 'check', owe ? 'Payer maintenant' : 'J’ai reçu de l’argent', next && next.date > today() ? `Sans attendre ${on(next.date)}` : '') + act('talk', 'list-bullets', 'Voir les opérations', `${talk} opération${talk > 1 ? 's' : ''}`) + write + when + edit)
-      : `${even ? '' : `<button type="button" class="btn primary dt-pay" data-do="pay">${icon('check')}${owed ? (person ? `${name} m’a rendu de l’argent` : 'J’ai reçu de l’argent') : person ? 'J’ai rendu de l’argent' : 'J’ai payé'}</button>`}
-        ${!parts && d.open.length > 1 ? sectionHTML({ title: 'Promis', body: `<div class="group plain">${d.open.map(p => rowHTML({ tag: 'div', title: inDays(p.date), titleCls: p.date < today() ? 'loss' : '', end: `<span class="amt">${m(p.left, d)}</span>` })).join('')}</div>` }) : ''}
+        + ruleHTML(d) + `<div class="group bp-acts">${act('pay', 'check', owe ? 'Payer maintenant' : 'J’ai reçu de l’argent', next && next.date > today() ? `Sans attendre ${on(next.date)}` : '') + act('talk', 'list-bullets', 'Voir les opérations', `${talk} opération${talk > 1 ? 's' : ''}`) + when + edit}</div>`
+      : `${even ? '' : `${ruleHTML(d)}<button type="button" class="btn primary dt-pay" data-do="pay">${icon('check')}${owed ? (person ? `${name} m’a rendu de l’argent` : 'J’ai reçu de l’argent') : person ? 'J’ai rendu de l’argent' : 'J’ai payé'}</button>`}
         ${talk ? sectionHTML({ title: person ? 'Entre vous' : 'Les opérations', body: talkHTML(d) }) : ''}
-        ${group(write + more + borrow + when + edit)}`;
+        ${group(more + borrow + when + edit)}`;
     app.innerHTML = `<div class="screen month no-tabs">${topbarHTML({ title: name })}
       ${head}${even ? '' : parts ? partsHTML(d) : progressHTML(d)}${body}</div>`;
     wireBack(app, () => ctx.back('#/dettes'));
@@ -154,7 +166,7 @@ export const personScreen = {
     const pay = () => ctx.openEntry({ type: 'loan', debts: 'title', who: id, owe: owed, amount: next ? next.left : d.amount });
     /** @type {Record<string, () => any>} */
     const acts = {
-      pay, write: () => openReminder(d), edit: async () => { if ((await editWho(id)) === '') ctx.go('#/dettes', { replace: true }); },
+      pay, edit: async () => { if ((await editWho(id)) === '') ctx.go('#/dettes', { replace: true }); },
       lend: () => ctx.openEntry({ type: 'loan', debts: 'title', who: id, owe: false }),
       borrow: () => ctx.openEntry({ type: 'loan', debts: 'title', who: id, owe: true }),
       credit: () => ctx.openEntry({ type: 'expense', accountId: id }),
@@ -181,8 +193,7 @@ function wireTalk(root, ctx, sheet = null) {
 /** « Rendu quand ? » pour tout ce qui reste, à la place de ce qui était promis. @param {Debt} d */
 async function changeDate(d) {
   const p = d.open[0], rule = p ? scheduleById(p.schedule) : null;
-  const plan = !p ? null : d.open.length > 1 && rule?.every ? { start: p.date, every: rule.every, interval: rule.interval || 1, amount: rule.amount } : { start: p.date };
-  const got = await pickPlan({ plan, total: d.amount, cur: d.currency });
+  const got = await pickPlan({ plan: planOf(d.open, rule), total: d.amount, cur: d.currency, owe: d.side === 'owe', min: d.since || today() });
   if (got === undefined) return;
-  await promiseDebt(d.id, (rule && (d.side === 'owed' ? rule.to : rule.wallet)) || promiseWallet(d.currency), got);
+  await promiseDebt(d.id, (rule && (d.side === 'owed' ? rule.to : rule.wallet)) || promiseWallet(d.currency), planFor(got, d.amount, 10 ** unitDec(d.currency)));
 }

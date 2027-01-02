@@ -168,7 +168,7 @@ export function watchRowHTML(w) {
   return `<div class="row mrow b-cat b-none" style="--c:var(--${c?.color || 'c0'})">
     <button type="button" class="mrow-go" data-cat-go="${w.id}" aria-label="${esc(categoryLabel(w.id))} : plus que d’habitude">${chip(c)}
     <span class="main"><span class="l1"><span class="t">${esc(nameOf(w.id))}</span><span class="v">${money(w.spent, { cur })} <small>ce mois</small></span></span>
-    <span class="l2"><span class="s">${habitSay(w.pace, { cur, day: today(), stage: true })}</span></span></span></button></div>`;
+    <span class="l2"><span class="s">${habitSay(w.pace, { cur, day: today() })}</span></span></span></button></div>`;
 }
 
 /** Une ligne de planRows. @param {any} l */

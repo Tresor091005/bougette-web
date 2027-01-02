@@ -206,17 +206,6 @@ export const arrangeBtnHTML = () => '<button type="button" class="iconbtn" data-
 // Bouton + flottant des pages de gestion : ajouter sans défiler jusqu'en bas de la liste.
 export const fabHTML = label => `<button type="button" class="fab-add" data-add aria-label="${String(label).replace(/"/g, '&quot;')}">${icon('plus')}</button>`;
 
-/**
- * Partager un texte : le menu de partage d'Android (WhatsApp, SMS…), celui du navigateur, sinon il est copié.
- * @param {string} text @param {{ title?: string, copied?: string }} [o] copied : ce qu'on dit une fois copié
- */
-export async function shareText(text, { title = 'Bougette', copied = 'Copié.' } = {}) {
-  const a = /** @type {any} */ (globalThis).BougetteAndroid;
-  try { if (a?.shareText) { if (!a.shareText(text)) toast('Impossible de partager.'); return; } } catch (e) { /* le navigateur */ }
-  try { if (navigator.share) { await navigator.share({ title, text }); return; } } catch (e) { if (/** @type {any} */ (e)?.name === 'AbortError') return; }
-  try { await navigator.clipboard.writeText(text); toast(copied); } catch (e) { toast('Impossible de partager.'); }
-}
-
 // Menu d'actions (bouton ⋯) : une ligne par action. title, label et note sont du HTML : l'appelant échappe les noms
 // saisis (esc). Idem pour confirmSheet (title, text). items : { key, icon, label, danger?, off? (éteinte), note? (raison
 // écrite dessous) }. Résout la clé choisie, ou null si on ferme.
@@ -526,15 +515,24 @@ export function splitAmount(v, { cur, key = null, neg = false } = {}) {
 export const FIT = '.hero .big, .row .amt, .preview-card .pv1, .mrow .v';
 // min : plancher en px ; par défaut la moitié de la taille d'origine, jamais sous 11 px.
 export function fitText(root, sel = FIT, min = null) {
+  // sans transition le temps de mesurer : avec « réduire les animations » (theme.css), toute valeur changée passe par une
+  // transition très courte ; la taille d'avant se lisait encore, et le texte finissait au plancher (2027-01-02)
+  root.classList.add('fitting');
+  const range = document.createRange();
   (root.matches && root.matches(sel) ? [root] : $$(sel, root)).forEach(el => {
     el.style.fontSize = '';
-    let size = parseFloat(getComputedStyle(el).fontSize), guard = 0;
+    const cs = getComputedStyle(el), dots = cs.textOverflow === 'ellipsis';
+    const inner = () => el.getBoundingClientRect().width - ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((n, k) => n + parseFloat(cs[k]), 0);
+    // un texte qui finit en « … » se mesure sans arrondi : une fraction de pixel de trop lui mange déjà deux lettres
+    const spills = () => { if (!dots) return el.scrollWidth > el.clientWidth + 1; range.selectNodeContents(el); return range.getBoundingClientRect().width > inner() + .02; };
+    let size = parseFloat(cs.fontSize), guard = 0;
     const floor = min ?? Math.max(11, Math.round(size * 0.5));
-    while (el.scrollWidth > el.clientWidth + 1 && size > floor && guard++ < 40) {
+    while (spills() && size > floor && guard++ < 40) {
       size = Math.max(floor, size - Math.max(1, size * 0.06));
       el.style.fontSize = size.toFixed(1) + 'px';
     }
   });
+  root.classList.remove('fitting');
 }
 
 // Pastille de catégorie (D8) : teinte mêlée à la surface, icône Phosphor duotone dans la teinte.

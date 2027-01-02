@@ -5,7 +5,8 @@
 import { isDebtRow } from './defaults.js';
 import { linesOf, isWallet } from './projection.js';
 import { linesToMove } from './ledger.js';
-import { promisesOf } from './dues.js';
+import { promisesOf, nthDate, MAX_PROMISED } from './dues.js';
+import { between, datesOfWhen } from './when.js';
 
 /** @typedef {import('./projection.js').State} State */
 /** @typedef {import('./projection.js').Row} Row */
@@ -143,12 +144,14 @@ export function splitIn(total, each) {
 }
 
 /**
- * En n fois : combien à chaque fois. Un montant rond qu'on donne vraiment (20 000 en 3 fois : 7 000, 7 000, 6 000, plutôt que
- * 6 667) ; la dernière prend le reste, pas moins de la moitié des autres. unit : une unité de la devise (1 F, 100 centimes).
+ * En n fois : combien à chaque fois. Des parts égales quand ça tombe juste (30 000 en 2 fois : 15 000) ; sinon un montant rond
+ * qu'on donne vraiment (20 000 en 3 fois : 7 000, 7 000, 6 000, plutôt que 6 667), et la dernière prend le reste, pas moins de la
+ * moitié des autres. unit : une unité de la devise (1 F, 100 centimes).
  * @param {number} total @param {number} n @param {number} [unit]
  */
 export function eachFor(total, n, unit = 1) {
   if (n <= 1) return total;
+  if (total % n === 0 && (total / n) % unit === 0) return total / n;
   for (const k of [10000, 5000, 1000, 500, 100, 50, 10, 5, 1]) {
     const each = Math.ceil(total / n / (k * unit)) * k * unit;
     if (Math.ceil(total / each) === n && (total - each * (n - 1)) * 2 >= each) return each;
@@ -157,31 +160,51 @@ export function eachFor(total, n, unit = 1) {
 }
 
 /**
- * Le total à rendre a changé depuis qu'on a choisi « en plusieurs fois » (le montant, les intérêts) : le nombre de fois reste, la
- * somme de chaque fois suit. of : le total du moment où c'était choisi. Sans répétition, rien ne change.
- * @template {{ every?: string|null, amount?: number, of?: number }} P
- * @param {P|null} plan @param {number} total @param {number} [unit] @returns {P|null}
+ * Quand ce sera rendu, tel qu'on l'a choisi (2027-01-02, avec l'utilisateur : comme « Quand ? » d'une opération programmée, le
+ * rythme et l'intervalle libres). Un jour ; des jours (days : en décalages depuis start), un paiement chacun ; ou un rythme, avec
+ * un nombre de fois (times) ou une somme à chaque fois (amount) — l'un donne l'autre, et suit le total s'il change.
+ * @typedef {{ start: string, days?: number[], every?: import('./dues.js').Every|null, interval?: number, times?: number, amount?: number }} Plan
  */
-export function planFor(plan, total, unit = 1) {
-  const was = plan?.every && plan.of !== total ? splitIn(plan.of || 0, plan.amount || 0) : null;
-  return was && plan && total > 0 ? { ...plan, amount: eachFor(total, was.times, unit), of: total } : plan;
-}
-
 /**
- * Le rappel à envoyer, déjà écrit (l'app n'envoie rien : la personne le relit et choisit comment). tone : 'kind' ou 'straight'.
- * @param {Debt} d @param {string} today @param {'kind'|'straight'} tone @param {(n: number) => string} money @param {(date: string) => string} day
+ * En combien de fois, combien à chaque fois, et la dernière (elle prend le reste). Sans total (le montant n'est pas encore
+ * tapé), seul le nombre compte. @param {Plan} plan @param {number} total @param {number} [unit]
  */
-export function reminderText(d, today, tone, money, day) {
-  const sum = money(d.amount), since = d.since ? ` du ${day(d.since)}` : '';
-  const what = d.back ? `il reste ${sum} sur les ${money(d.given)}${since}` : `les ${sum}${since}`;
-  const on = d.open.length ? d.open[0].date : null;
-  if (tone === 'straight') {
-    const owes = `Bonjour ${d.name}, ${d.back ? what : `tu me dois ${sum}${d.since ? ` depuis le ${day(d.since)}` : ''}`}.`;
-    const when = !on ? '' : on < today ? ` C’était pour le ${day(on)}.` : on === today ? ' C’est pour aujourd’hui.' : ` C’est pour le ${day(on)}.`;
-    return `${owes}${when} ${on && on >= today ? 'Je compte dessus, merci.' : 'Tu me rends ça quand ?'}`;
+export function planParts(plan, total, unit = 1) {
+  const days = (plan.days || []).length + 1;
+  if (!plan.every) {
+    const fits = (/** @type {number} */ v) => v > 0 && v * (days - 1) < total;
+    const each = days === 1 ? total : [plan.amount || 0, eachFor(total, days, unit)].find(fits) ?? Math.floor(total / days);
+    return { times: days, each, last: total - each * (days - 1) };
   }
-  const hello = `Salut ${d.name}, ${d.back ? `petit rappel : ${what}` : `petit rappel pour ${what}`}.`;
-  if (!on) return `${hello} Tu penses pouvoir quand ? Merci !`;
-  if (on < today) return `${hello} On avait dit le ${day(on)} : tu penses pouvoir quand ? Merci !`;
-  return `${hello} On a dit ${on === today ? 'aujourd’hui' : `le ${day(on)}`}, ça tient toujours ? Merci !`;
+  const times = Math.max(2, days, plan.times || 0);
+  if (!total) return { times, each: 0, last: 0 };
+  const each = plan.amount || eachFor(total, times, unit), s = splitIn(total, each);
+  return s ? { times: s.times, each, last: s.last } : { times: 1, each: total, last: total };
+}
+/** Le nombre de fois juste au-dessus ou au-dessous que ce total permet (1 : en une fois) ; null s'il n'y en a pas. @param {number} total @param {number} times @param {1|-1} way @param {number} [unit] */
+export function nextTimes(total, times, way, unit = 1) {
+  for (let n = times + way; n >= 1 && n <= MAX_PROMISED; n += way) if (n === 1 || !total || splitIn(total, eachFor(total, n, unit))?.times === n) return n;
+  return null;
+}
+/** Ce qui sera noté pour ce total : un jour, ou tant à chaque fois. @param {Plan|null} plan @param {number} total @param {number} [unit] @returns {Plan|null} */
+export function planFor(plan, total, unit = 1) {
+  if (!plan) return null;
+  const { times, each } = planParts(plan, total, unit);
+  return times < 2 ? { start: plan.start } : { start: plan.start, days: plan.days || [], every: plan.every || null, interval: plan.interval || 1, amount: each };
+}
+/**
+ * Ce qui reste promis, relu comme un choix (« Changer les dates ») : son rythme, s'il redonne exactement ces dates, sinon ses
+ * jours un par un. @param {Promised[]} open par date @param {import('./dues.js').Schedule|null} rule celle de la première @returns {Plan|null}
+ */
+export function planOf(open, rule) {
+  const dates = [...new Set(open.map(p => p.date))], start = dates[0];
+  if (dates.length < 2) return start ? { start } : null;
+  const same = !!rule && open.every(p => p.schedule === rule.id);
+  const gaps = (/** @type {string[]} */ list) => list.slice(1).map(d => between(start, d));
+  if (same && rule.every) {
+    const beat = { start, every: rule.every, interval: rule.interval || 1 }, next = /** @type {string} */ (nthDate(beat, 1));
+    const plan = { ...beat, days: gaps(dates.filter(d => d < next)) };
+    if (datesOfWhen(plan, dates.length).join() === dates.join()) return { ...plan, amount: rule.amount };
+  }
+  return { start, days: gaps(dates), ...(same ? { amount: rule.amount } : {}) };
 }

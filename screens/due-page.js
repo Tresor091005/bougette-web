@@ -89,7 +89,7 @@ export function endedLabel(x) {
 export const dueHref = (id, at = null) => `#/mois/echeance?e=${encodeURIComponent(id)}${at ? `&at=${at}` : ''}`;
 
 /** Le rythme avec son jour : « chaque mois le 1er », « chaque mois le 2e lundi », « tous les 2 mois le dernier jour », « toutes les 2 semaines le lundi », « une seule fois ». @param {Schedule} x */
-function rhythmPhrase(x) {
+export function rhythmPhrase(x) {
   if (x.days?.length) return low(whenPhrase({ start: x.start, days: x.days, every: x.every, interval: x.interval || 1 }));
   if (!x.every) return 'une seule fois';
   const words = low(rhythmLabel(x.every, x.interval));
@@ -148,6 +148,17 @@ export async function confirmNow(d, openEntry) {
     setTimeout(() => afterSheets(() => openIncomeSheet({ amount: d.amount, cur: w.currency, available: available(), walletId: w.id, openEntry, openAccountSheet })), 400);
   }
   return true;
+}
+/**
+ * « Confirmer » (2026-11-24, avec l'utilisateur) : la saisie préremplie (on vérifie, on change le portefeuille, la catégorie, le
+ * montant) ; plusieurs fois à régler la même semaine : la feuille de la semaine (les cocher, changer un jour) ; ce que tu dois
+ * à quelqu'un (D24) se rend, en tout ou en partie : toujours la saisie. Sur la page d'une échéance et sur l'accueil ; une
+ * ancienne opération prévue : sa fiche, où elle se confirme.
+ * @param {any} d @param {(o: any) => any} openEntry @param {(h: string) => any} [go]
+ */
+export function openConfirm(d, openEntry, go) {
+  if (!d.schedule && d.entry) return openOperation(d.entry, go);
+  return afterSheets(() => (d.needsWallet || debtOfDue(d) ? openEntry({ due: d }) : confirmWeekOr(d, () => openEntry({ due: d }))));
 }
 /** Passer une fois (elle ne compte pas cette fois-ci). @param {import('../domain/dues.js').Due} d */
 export async function skipNow(d) {
@@ -858,11 +869,8 @@ function occurrences(tabsHost, cardHost, id, { at, openEntry, ro, onSelect }) {
     };
     swipeOn($('[data-card]', cardHost), go);
     const click = (/** @type {string} */ q, /** @type {() => any} */ fn) => { const b = $(q, cardHost); if (b) b.onclick = () => { buzz(6); fn(); }; };
-    // « Confirmer » (d'avance : « Confirmer maintenant ») : la saisie préremplie s'ouvre par-dessus (on vérifie, on change le portefeuille, la catégorie, le montant)
-    // la page ; en revenant, on retrouve la page
-    // Confirmer (2026-11-24, avec l'utilisateur) : la saisie préremplie ; plusieurs fois à régler la même semaine : la
-    // feuille de la semaine (les cocher, changer un jour)
-    click('[data-other]', () => afterSheets(() => (d.needsWallet ? openEntry({ due: d }) : confirmWeekOr(d, () => openEntry({ due: d })))));
+    // « Confirmer » (d'avance : « Confirmer maintenant ») : la saisie préremplie s'ouvre par-dessus la page ; en revenant, on la retrouve
+    click('[data-other]', () => openConfirm(d, openEntry));
     // « Modifier cette fois » (2026-11-30, avec l'utilisateur ; avant : « Changer le montant ») : le montant et la date de
     // cette fois seulement, sans regarder le solde (Confirmer, lui, peut être refusé) ; « Revenir à d’habitude »
     click('[data-once]', () => afterSheets(() => editOnce(d)));

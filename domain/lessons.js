@@ -34,12 +34,13 @@
 /** @typedef {{ text: string, icon: string, tint: string, to: 'expense'|'income'|'transfer', why: string }} Situation */
 /**
  * @typedef {{ id: string, kind: 'souci'|'moment', ask: string, answer: string, find: string, icon: string, tint: string, steps: Step[], start: Start[], want: Want,
- *   done: (n: Now, s: Seen) => boolean, end: string, proof: { at: string, say: string }, sort?: Situation[],
+ *   done: (n: Now, s: Seen) => boolean, end: string, proof: { at: string, say: string }, sort?: Situation[], unchecked?: boolean,
  *   real: { title: string, say: string, label: string, act: 'expense'|'income'|'transfer'|'plan'|'journal'|'soldes'|'rapport' } }} Lesson
  *   kind : un souci qui dure (« Ça te parle ? ») ou un moment (« Ça vient d'arriver ? ») ; ask : ce que la personne se dit, à la
  *   première personne, sans accord au masculin ni au féminin ; answer : la réponse, en une phrase ; find : d'autres mots pour la
  *   chercher (la loupe d'Apprendre) ; start : où toucher sur la page, le premier bouton présent ; proof : où le film s'arrête à la
- *   fin, sur ce que le geste a changé, et ce que ça veut dire
+ *   fin, sur ce que le geste a changé, et ce que ça veut dire ; unchecked : dans l'exercice, aucun solde n'a été vérifié depuis le
+ *   premier jour
  */
 
 const pad = (/** @type {number} */ n) => String(n).padStart(2, '0');
@@ -101,7 +102,9 @@ const amended = ({ txs, before }) => txs.some(t => { const b = before.get(t.id);
 const CASH = { id: 'cash', name: 'Espèces' }, MTN = { id: 'mtn', name: 'MTN MoMo' };
 const PLUS = { on: '[data-fab]', say: 'Touche le +' };
 const JOURNAL = { on: '.tab[data-tab="ops"]', say: 'Ouvre ton Journal' };
-const FAB = '[data-fab]', TAB_OPS = '.tab[data-tab="ops"]';
+const FAB = '[data-fab]', TAB_OPS = '.tab[data-tab="ops"]', TAB_HOME = '.tab[data-tab="home"]';
+/** Vérifier un solde : la case de l'accueil, ou la ligne d'Espèces dans Mes soldes. */
+const CHECK = '.pf-case .btn[data-go-soldes]', CHECK_IN = '[data-check="cash"]';
 
 /** @type {Step} */
 const S_PLUS = { box: 'Le +', say: 'Touche le +, en bas', icon: 'plus', at: [FAB], ok: s => !!s.entry, stay: true };
@@ -133,15 +136,14 @@ export const LESSONS = [
     id: 'solde', kind: 'souci', ask: 'J’oublie de noter pendant des jours', answer: 'Pas grave : compte ton argent, Bougette rattrape d’un coup.',
     find: 'régulier retard trou jours oubli solde vérifier faux écart différence manque non suivi compter portefeuille juste corriger rattraper', icon: 'calendar-x', tint: 'c1',
     steps: [
-      { box: 'Mes soldes', say: 'Touche Mes soldes, sur l’accueil', icon: 'scales', at: ['.pf-foot[data-go="#/soldes"]', '.tab[data-tab="home"]'], ok: s => s.page === 'soldes' || !!s.check, stay: true },
-      { box: 'Espèces', say: 'Choisis Espèces', icon: 'money', at: ['[data-check="cash"]', '.pf-foot[data-go="#/soldes"]', '.tab[data-tab="home"]'], ok: s => !!s.check, stay: true },
-      { box: 'Ce que tu as', say: 'Tape ce que tu as vraiment', icon: 'numpad', at: ['.check-sheet .keypad .digits', '[data-check="cash"]', '.pf-foot[data-go="#/soldes"]', '.tab[data-tab="home"]'], ok: s => !!s.check && s.check.gap },
-      { box: 'Corriger', say: 'Continue, puis touche Corriger', icon: 'check', at: ['[data-yes]', '[data-gap-fix]', '.check-sheet [data-ok]', '[data-check="cash"]', '.pf-foot[data-go="#/soldes"]', '.tab[data-tab="home"]'], ok: () => false },
+      { box: 'Vérifier', say: 'Touche Vérifier, sur l’accueil', icon: 'scales', at: [CHECK_IN, CHECK, TAB_HOME], ok: s => !!s.check, stay: true },
+      { box: 'Ce que tu as', say: 'Tape ce que tu as vraiment', icon: 'numpad', at: ['.check-sheet .keypad .digits', CHECK_IN, CHECK, TAB_HOME], ok: s => !!s.check && s.check.gap },
+      { box: 'Corriger', say: 'Continue, puis touche Corriger', icon: 'check', at: ['[data-yes]', '[data-gap-fix]', '.check-sheet [data-ok]', CHECK_IN, CHECK, TAB_HOME], ok: () => false },
     ],
-    start: [{ on: '[data-check="cash"]', say: 'Choisis Espèces' }, { on: '.pf-foot[data-go="#/soldes"]', say: 'Touche Mes soldes' }],
-    want: { amount: 7000, fix: true },
+    start: [{ on: CHECK_IN, say: 'Choisis Espèces' }, { on: CHECK, say: 'Touche Vérifier' }],
+    want: { amount: 7000, fix: true }, unchecked: true,
     done: ({ wallets }) => wallets.some(w => !!w.checkedAt),
-    end: 'C’est rattrapé', proof: { at: '[data-check="cash"]', say: 'C’est rattrapé' },
+    end: 'C’est rattrapé', proof: { at: CHECK_IN, say: 'C’est rattrapé' },
     real: { title: 'Et toi, combien as-tu en poche ?', say: 'Compte, puis compare avec Bougette.', label: 'Vérifier', act: 'soldes' },
   },
   {
@@ -158,7 +160,7 @@ export const LESSONS = [
     start: [PLUS],
     want: { type: 'expense', amount: 25000, cat: 'home-rent', name: 'Loyer', day: 5, rep: 'month' },
     done: ({ dues }) => dues.length > 0,
-    end: 'C’est prévu', proof: { at: '.pf-t[data-go="#/mois/echeances"]', say: 'Tu le vois venir' },
+    end: 'C’est prévu', proof: { at: '.pf-pay', say: 'Tu le vois venir' },
     real: { title: 'Et toi, ce qui revient chaque mois ?', say: 'Loyer, crédit, Canal : dis-le une seule fois.', label: 'Programmer', act: 'plan' },
   },
   {
@@ -168,7 +170,7 @@ export const LESSONS = [
     start: [PLUS],
     want: { type: 'expense', amount: 500, cat: 'transport-zem' },
     done: n => added(n).some(t => t.type === 'expense'),
-    end: 'C’est noté', proof: { at: '.pf-wbody', say: 'Ton solde suit' },
+    end: 'C’est noté', proof: { at: '.pf-duo', say: 'Ton solde suit' },
     real: { title: 'Et toi, ta dernière dépense ?', say: 'Note-la maintenant, dans ton vrai carnet.', label: 'La noter', act: 'expense' },
   },
   {
@@ -192,7 +194,7 @@ export const LESSONS = [
     start: [PLUS],
     want: { type: 'transfer', amount: 5000, from: MTN, to: CASH },
     done: n => added(n).some(t => t.type === 'transfer' && t.accountId === 'mtn' && t.toAccountId === 'cash'),
-    end: 'C’est viré', proof: { at: '.pf-wbody', say: 'MoMo baisse, Espèces monte' },
+    end: 'C’est viré', proof: { at: '.pf-wal', say: 'MoMo baisse, Espèces monte' },
     sort: [
       { text: 'Tu paies un zem 300 F', icon: 'motorcycle', tint: 'c7', to: 'expense', why: 'Le zem est payé : cet argent est parti.' },
       { text: 'Tu retires 5 000 F de MoMo en espèces', icon: 'coins', tint: 'c3', to: 'transfer', why: 'Rien n’est dépensé : l’argent change de poche.' },

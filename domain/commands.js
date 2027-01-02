@@ -15,7 +15,7 @@ import { reservesOf, allocationOf } from './reserves.js';
 import { budgetsOf, meet, currentWindow, budgetMonth, periodOfDates, periodAmount, sameRhythm, rhythmWords, cutStart, cutEnd, withCut, switchDay, resumable } from './budgets.js';
 import { isMonthStart, byOptions } from './month-start.js';
 import {
-  scheduleById, isDateOf, isPending, reserveFor, adjustedOn, rootOf, EVERY, MAX_INTERVAL, datesOf, addDays, doneOf, handledDates, dateAfter, schedulesOf, indexAt, nthDate,
+  scheduleById, isDateOf, isPending, reserveFor, adjustedOn, rootOf, EVERY, MAX_INTERVAL, MAX_PROMISED, datesOf, addDays, doneOf, handledDates, dateAfter, schedulesOf, indexAt, nthDate,
   chainOf, ownCount, continueAt, confirmRange, nextOpenDate, settledIn, nextPending, stopErases, movedOn, moveBounds, staleMoves, pendingIn,
   amountOn, isDebt, debtOf, promiseId, costId, addedBy, promisesOf,
 } from './dues.js';
@@ -80,7 +80,6 @@ const M = {
   badKind: 'Type d’opération inconnu.',
   badOrder: 'Ordre invalide.',
   noDebt: 'Cette personne n’est pas dans Prêts et dettes.',
-  debtKind: 'Choisis : une personne, une boutique ou un prêteur.',
   debtApart: 'Ce que vous vous devez se note dans Prêts et dettes.',
   future: 'Cette date n’est pas encore arrivée : choisis aujourd’hui ou avant.',
 };
@@ -1283,7 +1282,7 @@ const DECIDERS = {
     const nid = id || ctx.newId();
     if (s.accounts.has(nid)) fail(M.idTaken);
     return [{ type: 'wallet.created', payload: {
-      id: nid, name: walletName(s, name, null), subtype: DEBT_KINDS.includes(kind) ? kind : fail(M.debtKind, 'kind'),
+      id: nid, name: walletName(s, name, null), subtype: DEBT_KINDS.includes(kind) ? kind : fail('Genre inconnu.', 'kind'),
       currency: SETTING_CHECK.currency(currency) ? currency : fail(M.badCurrency), identifier: faceOf(face), color: null, allow_negative: false, off_total: true,
     } }];
   },
@@ -1292,7 +1291,6 @@ const DECIDERS = {
     /** @type {Record<string, any>} */
     const ch = {};
     if ('name' in changes) ch.name = walletName(s, changes.name, id);
-    if ('kind' in changes) ch.subtype = DEBT_KINDS.includes(changes.kind) ? changes.kind : fail(M.debtKind, 'kind');
     if ('face' in changes) ch.identifier = faceOf(changes.face);
     for (const k of Object.keys(ch)) if (ch[k] === (w[k] ?? '')) delete ch[k];
     return Object.keys(ch).length ? [{ type: 'wallet.updated', payload: { id, changes: ch } }] : [];
@@ -1327,8 +1325,9 @@ const DECIDERS = {
     if (canonical(lines) !== canonical(was)) changes.lines = lines;
     return Object.keys(changes).length ? [{ type: 'entry.amended', payload: { id, changes } }, ...loanFollows(s, old, { occurred_on: on, lines })] : [];
   },
-  // Rendu quand ? plan : null (sans date), une date ({ start }), ou plusieurs fois ({ start, every, interval, amount } :
-  // tant à chaque fois, la dernière prend le reste). entry : le prêt qu'on vient de noter — la promesse est la sienne, avec ce
+  // Rendu quand ? plan : null (sans date), une date ({ start }), ou plusieurs fois, tant à chaque fois (amount), la dernière
+  // prend le reste : des jours choisis ({ start, days, amount }, days en décalages comme une opération programmée), ou un rythme
+  // ({ start, every, interval, days?, amount }). entry : le prêt qu'on vient de noter — la promesse est la sienne, avec ce
   // qu'il coûte en plus ; sans entry, pour tout ce qui reste dû, à la place de ce qui était promis. wallet : le
   // portefeuille où ça rentrera, ou d'où ça sortira. Une date passée est permise (noté après coup, déjà en retard).
   'debt.promise'(s, { who, entry: loan = null, wallet: wid, plan }, ctx) {
@@ -1351,19 +1350,21 @@ const DECIDERS = {
     if (every !== null && !EVERY.includes(every)) fail('Répétition inconnue.', 'every');
     const step = plan.interval ?? 1;
     if (!Number.isSafeInteger(step) || step < 1 || step > MAX_INTERVAL) fail('Indique tous les combien (un nombre entier).', 'interval');
-    const each = every ? plan.amount : sum;
+    const more = startDays(plan.start, plan.days, every, step);
+    const each = every || more.length ? plan.amount : sum;
     if (!isPositiveAmount(each)) fail('Indique combien à chaque fois.', 'each');
-    const times = Math.ceil(sum / each);
-    if (times > 400) fail('Ça fait trop de fois : indique un montant plus grand.', 'each');
-    const many = times > 1;
-    const rule = { start: plan.start, every: many ? every : null, interval: many && step > 1 ? step : null };
+    // un rythme : autant de fois qu'il faut ; des jours choisis : une fois chacun, et il reste quelque chose pour le dernier
+    const times = every ? Math.ceil(sum / each) : more.length + 1;
+    if (times > MAX_PROMISED) fail('Ça fait trop de fois : indique un montant plus grand.', 'each');
+    const many = times > 1, rest = sum - each * (times - 1);
+    if (rest <= 0) fail('Ça fait trop à chaque fois : il ne resterait rien pour la dernière date.', 'each');
+    const rule = { start: plan.start, every: many ? every : null, interval: many && every && step > 1 ? step : null, ...(many && more.length ? { days: more } : {}) };
     const owed = bal > 0;
     events.push({ type: 'schedule.created', payload: {
       id, kind: 'transfer', amount: many ? each : sum, currency: w.currency, wallet: owed ? who : own.id, to: owed ? own.id : who, category: null, note: '',
-      ...rule, end: null, times: many ? times : null, reserve: null,
+      ...rule, end: null, times: many && every ? times : null, reserve: null,
     } });
-    const rest = sum - each * (times - 1);
-    if (many && rest !== each) events.push({ type: 'schedule.adjusted', payload: { id, on: nthDate({ ...rule, start: plan.start }, times - 1), amount: rest } });
+    if (many && rest !== each) events.push({ type: 'schedule.adjusted', payload: { id, on: nthDate(rule, times - 1), amount: rest } });
     return events;
   },
 };
@@ -1522,13 +1523,7 @@ function scheduleFields(s, c, ctx, cur, { anchored = false } = {}) {
   const n = c.interval ?? 1;
   if (every !== null && (!Number.isSafeInteger(n) || n < 1 || n > MAX_INTERVAL)) fail('Indique tous les combien (un nombre entier).', 'interval');
   const interval = every ? (old || 1) * n : 1;
-  // les autres jours de départ (D18 revu le 2026-11-18) : des décalages en jours depuis la première date ; avec une
-  // répétition, ils tiennent dans sa première période (lundi, mardi, vendredi de la même semaine)
-  const raw = c.days ?? [];
-  if (!Array.isArray(raw) || raw.some((/** @type {any} */ x) => !Number.isSafeInteger(x) || x < 1 || x > 3660)) fail('Les jours choisis sont illisibles.', 'days');
-  const days = [...new Set(/** @type {number[]} */ (raw))].sort((a, b) => a - b);
-  if (days.length > 62) fail('Choisis au plus 63 jours.', 'days');
-  if (every && days.length && addDays(c.start, days[days.length - 1]) >= /** @type {string} */ (nthDate({ start: c.start, every, interval }, 1))) fail('Choisis des jours dans une même période (une semaine, un mois…).', 'days');
+  const days = startDays(c.start, c.days, every, interval);
   // la lecture d'une règle par mois d'un seul jour (« le 2e lundi », « le dernier jour ») : permise par sa première date
   const by = c.by ?? null;
   if (by !== null) {
@@ -1542,6 +1537,20 @@ function scheduleFields(s, c, ctx, cur, { anchored = false } = {}) {
   return { kind, amount: c.amount, currency: w.currency, wallet: w.id, to, category: cat, note: clean(c.note, 120), start: c.start,
     every, interval: every && interval > 1 ? interval : null, end: every ? end : null, times: every ? times : null, reserve,
     ...(days.length ? { days } : {}), ...(by ? { by } : {}) };
+}
+
+/**
+ * Les autres jours de départ d'une règle (D18 revu le 2026-11-18) : des décalages en jours depuis la première date ; avec une
+ * répétition, ils tiennent dans sa première période (lundi, mardi, vendredi de la même semaine).
+ * @param {string} start @param {any} raw @param {import('./dues.js').Every|null} every @param {number} interval @returns {number[]}
+ */
+function startDays(start, raw, every, interval) {
+  const list = raw ?? [];
+  if (!Array.isArray(list) || list.some((/** @type {any} */ x) => !Number.isSafeInteger(x) || x < 1 || x > 3660)) fail('Les jours choisis sont illisibles.', 'days');
+  const days = [...new Set(/** @type {number[]} */ (list))].sort((a, b) => a - b);
+  if (days.length > 62) fail('Choisis au plus 63 jours.', 'days');
+  if (every && days.length && addDays(start, days[days.length - 1]) >= /** @type {string} */ (nthDate({ start, every, interval }, 1))) fail('Choisis des jours dans une même période (une semaine, un mois…).', 'days');
+  return days;
 }
 
 /** @param {State} s @param {string} id */

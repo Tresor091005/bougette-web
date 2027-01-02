@@ -9,7 +9,7 @@ import { inPractice, settings, subscribe, setErrorHandler, storageProblem, budge
 import { icon } from './icons.js';
 import { spaceHead } from './avatar.js';
 import { currentSpace } from './spaces.js';
-import { closeAllSheets, closeTopSheet, sheetOpen, buzz, toast, dockTip, paintDockTip, afterSheets } from './ui.js';
+import { closeAllSheets, closeTopSheet, sheetOpen, buzz, toast, dockTip, paintDockTip, afterSheets, $$ } from './ui.js';
 import { openEntry } from '../screens/entry.js';
 import { dailyCopy, copyOtherSpaces, pauseCopies, resumeCopies } from './backup.js';
 import { checkReserves } from './reserve-alerts.js';
@@ -53,7 +53,7 @@ const ROUTES = {
   '': { mod: home, tab: 'home' },
   operations: { mod: ops, tab: 'ops' },
   mois: { mod: month, tab: 'month' },
-  // Rapports (2026-11-27, avec l'utilisateur : reproduits de Money Lover), ouverts depuis le Journal et la tuile des dépenses de l'accueil
+  // Rapports (2026-11-27, avec l'utilisateur : reproduits de Money Lover), ouverts depuis le Journal
   rapport: { mod: report },
   // les anciennes adresses (Vue d'ensemble, Détail) : tout tient sur Rapport depuis le 2026-11-28
   'rapport/net': { mod: report },
@@ -80,9 +80,9 @@ const ROUTES = {
   // « Moi » (D9) est un onglet ; ce qui s'y ouvre (portefeuilles, monnaie, catégories) est une page avec un retour
   reglages: { mod: settingsScreen, tab: 'me' },
   portefeuilles: { mod: accountsScreen },
-  // Mes soldes (2026-12-11, avec l'utilisateur) : la page de la vérification, ouverte par sa tuile de l'accueil
+  // Mes soldes (2026-12-11, avec l'utilisateur) : la page de la vérification, ouverte par la case de l'accueil
   soldes: { mod: soldesScreen },
-  // Prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : la page, ouverte par sa tuile de l'accueil et depuis Moi, et celle de quelqu'un
+  // Prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : la page, ouverte par sa ligne de l'accueil et depuis Moi, et celle de quelqu'un
   dettes: { mod: debtsScreen },
   'dettes/qui': { mod: debtsScreen.personScreen },
   'reglages/monnaie': { mod: currencyScreen },
@@ -100,7 +100,7 @@ const ROUTES = {
   // espaces de données (D19)
   'reglages/espaces': { mod: spacesScreen },
   bienvenue: { mod: onboarding },
-  // Apprendre (2026-12-14, refait le 2026-12-23) : la page et une leçon, ouvertes par l'accueil (la tuile, la toque), le
+  // Apprendre (2026-12-14, refait le 2026-12-23) : la page et une leçon, ouvertes par l'accueil (la toque), le
   // « ? » d'une page et À propos
   apprendre: { mod: learnScreen.pathScreen },
   'apprendre/lecon': { mod: learnScreen.lessonScreen },
@@ -171,6 +171,8 @@ function render({ keepScroll = false, y: backY = undefined } = {}) {
   const y = window.scrollY;
   if (current && current.cleanup) current.cleanup();
   const ctx = { go, back, openEntry, refresh: () => render({ keepScroll: true }) };
+  // ce qu'on a fait glisser de côté (data-side) : sa place, comme le défilement de la page
+  const side = new Map($$('[data-side]', app).map(e => [e.dataset.side, e.scrollLeft]));
   app.innerHTML = '';
   if (!same) dockTip(null);
   const cleanup = route.mod.render(app, ctx);
@@ -179,6 +181,7 @@ function render({ keepScroll = false, y: backY = undefined } = {}) {
     const s = app.querySelector('.screen');
     if (s) /** @type {HTMLElement} */ (s).style.animation = 'none';
     window.scrollTo(0, y);
+    $$('[data-side]', app).forEach(e => { e.scrollLeft = side.get(e.dataset.side) || 0; });
   } else if (backY) {
     const s = app.querySelector('.screen');
     if (s) /** @type {HTMLElement} */ (s).style.animation = 'none';
@@ -308,7 +311,7 @@ document.addEventListener('click', e => {
   const open = () => (id ? import('../screens/soldes.js').then(m => m.checkOnArrival(id)) : go('#/soldes'));
   if (sheetOpen()) { closeAllSheets(); afterSheets(open); } else open();
 }, true);
-// Apprendre (2026-12-23, avec l'utilisateur) : le « ? » d'une page, la tuile et la toque de l'accueil (data-learn, vide : la
+// Apprendre (2026-12-23, avec l'utilisateur) : le « ? » d'une page et la toque de l'accueil (data-learn, vide : la
 // page) ; pendant l'exercice ils se voient, comme en vrai, et ne mènent nulle part
 document.addEventListener('click', e => {
   const b = /** @type {HTMLElement|null} */ (/** @type {HTMLElement} */ (e.target).closest?.('[data-learn]'));

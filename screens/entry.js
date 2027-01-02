@@ -54,7 +54,7 @@ import { enterLoan, leaveLoan, loanTitle, paintBack } from './entry/loan.js';
 import { editNote } from './entry/sheets.js';
 import { save } from './entry/save.js';
 
-const TYPES = [['expense', 'Dépense'], ['income', 'Revenu'], ['transfer', 'Virement'], ['loan', 'Prêt']];
+const TYPES = [['expense', 'Dépense'], ['income', 'Revenu'], ['transfer', 'Virement'], ['loan', 'Prêt/dette']];
 const SIDES = [['lend', 'On me doit'], ['owe', 'Je dois']];
 const fmtDate = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 // Libellé court de la date : « Aujourd'hui », « Hier », « Mer. 4 nov. », « Mer 31 déc 2025 » une autre année.

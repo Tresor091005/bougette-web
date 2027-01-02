@@ -341,8 +341,8 @@ function readPromises(s) {
   }
   return book;
 }
-/** Une promesse a une fin ; une règle sans fin (elle ne vient pas de l'app) n'est lue que sur ses premières fois. */
-const MAX_PROMISED = 400;
+/** Le plus de fois d'une promesse ; une règle sans fin (elle ne vient pas de l'app) n'est lue que sur celles-là. */
+export const MAX_PROMISED = 400;
 /**
  * Les dates d'une promesse, et ce que chacune porte pour couvrir ce montant : tant à chaque fois, la dernière prend le reste —
  * sauf si la promesse s'est arrêtée là (une autre l'a remplacée). @param {Schedule} r @param {string} who @param {number} cover

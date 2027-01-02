@@ -8,7 +8,8 @@ export const KIND_LABEL = { cash: 'Espèces', emoney: 'Monnaie électronique', b
 /**
  * Prêts et dettes (D24, 2027-01-01, avec l'utilisateur) : à qui on prête, chez qui on prend à crédit, à qui on emprunte. Dans
  * le grand livre, c'est un portefeuille à part (toujours hors du total, jamais proposé parmi les portefeuilles) : solde
- * positif, on te doit ; négatif, tu dois. Une personne, une boutique, un prêteur : seule la tête change.
+ * positif, on te doit ; négatif, tu dois. Une personne, une boutique, un prêteur : seule la tête change (un prêteur ne se crée plus
+ * depuis le 2027-01-02 ; ceux qui existent se lisent toujours).
  */
 export const DEBT_KINDS = ['person', 'shop', 'lender'];
 /** @param {Record<string, any>|null|undefined} a une ligne de compte */

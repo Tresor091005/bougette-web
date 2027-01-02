@@ -71,14 +71,14 @@ function checkLineHTML(acc, bal) {
   if (!acc) return soldesState().state === 'loss' ? soldesLineHTML(soldesSay) : '';
   const o = openCheckOf(acc.id);
   const amt = (/** @type {number} */ v) => money(v, { cur: acc.currency });
-  const since = checkedOn(acc.id);
+  const since = /** @type {string} */ (checkedOn(acc.id));
   const day = (/** @type {string} */ d) => (d.slice(0, 4) === today().slice(0, 4) ? shortDate(d) : yearDate(d));
   const f = walletFlag(acc.id);
   if (f.tone === 'loss') {
     const sub = o ? `<span class="ops-chk-s">Tu as compté ${amt(o.counted)}, Bougette dit ${amt(bal)}.</span>` : '';
     return `<button type="button" class="sd-line ${f.tone}" data-go-soldes="${acc.id}"><i class="wflag ${f.tone}"></i><span>${esc(acc.name)} : ${esc(f.text)}${sub}</span>${icon('caret-right')}</button>`;
   }
-  return `<button type="button" class="ops-chk" data-go-soldes="${acc.id}">${since ? `✓ Juste le ${day(since)}` : 'Jamais vérifié'} ${icon('caret-right')}</button>`;
+  return `<button type="button" class="ops-chk" data-go-soldes="${acc.id}">✓ Juste le ${day(since)} ${icon('caret-right')}</button>`;
 }
 
 // Filtres lus dans l'adresse ; un portefeuille, une catégorie ou une réserve disparus sont ignorés.

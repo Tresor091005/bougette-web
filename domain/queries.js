@@ -9,7 +9,7 @@ import { linesOf, isWallet } from './projection.js';
 /** @typedef {import('./projection.js').Row} Row */
 /** @typedef {import('./ledger.js').Line} Line */
 /** @typedef {{ id: string, kind: string, occurred_on: string, status: string, lines: Line[], note?: string }} Draft */
-/** @typedef {{ id: string, name: string, kind: string, currency: string, ident: string, opening: number, color: string|null, archived: boolean, allowNegative: boolean, checkedAt: string|null, excluded: boolean, savings: boolean, spendOk: boolean, goal: { amount: number, on: string|null }|null, emergency: boolean, debt: boolean }} Wallet */
+/** @typedef {{ id: string, name: string, kind: string, currency: string, ident: string, opening: number, color: string|null, archived: boolean, allowNegative: boolean, checkedAt: string|null, createdAt: string, excluded: boolean, savings: boolean, spendOk: boolean, goal: { amount: number, on: string|null }|null, emergency: boolean, debt: boolean }} Wallet */
 /** @typedef {{ id: string, name: string, icon: string|null, emoji: string|null, color: string|null, type: string, archived: boolean, parent: string|null }} Category */
 /**
  * Une opération à la forme de l'interface. schedule / due : l'échéance qu'elle confirme (sa règle et la date prévue).
@@ -82,7 +82,7 @@ export function walletList(s) {
   }
   return [...s.accounts.values()].filter(a => a.kind === 'wallet' && !a.deleted_at).sort(bySort).map(a => ({
     id: a.id, name: a.name, kind: a.subtype, currency: a.currency, ident: a.identifier || '', opening: opening[a.id] || 0,
-    color: a.color, archived: !!a.archived_at, allowNegative: !!a.allow_negative, checkedAt: a.checked_at ?? null,
+    color: a.color, archived: !!a.archived_at, allowNegative: !!a.allow_negative, checkedAt: a.checked_at ?? null, createdAt: a.created_at,
     // hors du total (D11) : ni dans le total ni dans Disponible ; un fonds d'urgence l'est toujours (2026-11-19)
     excluded: !!a.off_total || !!a.emergency,
     // épargne (D17) : compte dans le total, jamais dans Disponible ; objectif indicatif. Fonds d'urgence (revu le

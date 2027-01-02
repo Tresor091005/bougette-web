@@ -30,7 +30,7 @@ let PREFIX = SPACE.prefix;
 export const openSpaceId = () => spaceId;
 // Le verrouillage (D16) protège l'app entière : ses préférences sont communes à tous les espaces, comme le style, les mises
 // à jour et la page Développeur ouverte (« dev », 2026-11-21).
-const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo', 'learned', 'learnTile']);
+const GLOBAL_PREFS = new Set(['lock', 'lockOpen', 'lockFails', 'style', 'font', 'icons', 'updateCheckedAt', 'updateNotified', 'dev', 'habitInfo', 'learned']);
 function read(key, fallback, prefix = PREFIX) {
   try {
     const v = localStorage.getItem(prefix + key);
@@ -136,10 +136,13 @@ const PRACTICE = 'exercice';
 /** @type {{ session: any, spaceId: string, SPACE: any, PREFIX: string, warn: string } | null} */
 let parked = null;
 export const inPractice = () => !!parked;
-/** @param {any[]} cmds */
-export async function enterPractice(cmds) {
+/** @param {any[]} cmds @param {{ unchecked?: boolean }} [o] unchecked : ses soldes n'ont pas été vérifiés depuis son premier jour (« J'oublie de noter pendant des jours ») */
+export async function enterPractice(cmds, { unchecked = false } = {}) {
   if (parked) return;
-  const ses = await openSession({ db: await openWasmDb({ persist: false }), today, detectCurrency: () => 'XOF' });
+  // rien dans un journal n'est plus vieux que son ouverture : l'horloge recule au premier jour le temps de l'ouvrir
+  let clock = unchecked ? () => Date.parse(cmds[0].at) : Date.now;
+  const ses = await openSession({ db: await openWasmDb({ persist: false }), clock: () => clock(), today, detectCurrency: () => 'XOF' });
+  clock = Date.now;
   await ses.dispatch(cmds);
   parked = { session, spaceId, SPACE, PREFIX, warn: storageWarning };
   spaceId = PRACTICE;
@@ -507,6 +510,12 @@ export const rhythmRule = (catId, except = null) => B.rhythmRule(S(), catId, tod
 // --- échéances et opérations programmées (D18) : les dates sont calculées ; rien ne s'écrit tout seul ---
 /** Les échéances à régler, une ligne chacune avec son étape en cours (écran Budget). */
 export const dueItems = () => lazy('dueItems:' + today(), s => D.dueItems(s, today()));
+/**
+ * La prochaine fois à payer après aujourd'hui, même au-delà du mois ; ou null (la case de l'accueil). Toute dépense, même payée
+ * par une réserve ou un portefeuille hors du solde : ce jour-là, elle aussi attendra « Confirmer ». Un virement, seulement s'il
+ * quitte l'argent courant (drawsCurrent) : d'un portefeuille courant à l'autre, on ne paie rien.
+ */
+export const nextToPay = () => dueItems().find(d => d.state === 'soon' && !d.paused && (d.kind === 'expense' || D.drawsCurrent(S(), d))) || null;
 /** Les échéances terminées (plus rien à régler ni à venir), les plus récentes d'abord : en lecture seule (D18). */
 export const endedDues = () => lazy('endedDues:' + today(), s => D.endedDues(s, today()));
 /** Les fois d'une échéance (sa page), d'une de ses règles. @param {string} id */
@@ -821,30 +830,30 @@ export function openGap(id) {
 }
 /**
  * Mes soldes (2026-12-11, avec l'utilisateur : « avant toute analyse, il faut être sûr de la donnée ») : chaque portefeuille
- * actif, courant puis épargne, avec son solde, son dernier compte juste (since, days : depuis combien de jours ; null :
- * jamais) et l'écart d'une vérification ouverte (gap). L'état d'ensemble, sur les portefeuilles courants : 'loss' (un
- * écart ouvert), 'warn' (un pas vérifié depuis plus de 7 jours — 30 s'il ne compte pas dans le solde — ou jamais), 'ok' ; worst : celui qui le dit.
+ * actif, courant puis épargne, avec son solde, son dernier compte juste (since, days : depuis combien de jours) et l'écart
+ * d'une vérification ouverte (gap). L'état d'ensemble, sur les portefeuilles courants : 'loss' (un écart ouvert), 'warn' (un
+ * pas vérifié depuis plus de 7 jours — 30 s'il ne compte pas dans le solde), 'ok' ; worst : celui qui le dit.
  */
 export function soldesState() {
   const bal = balances(), t = today(), opens = openChecks();
   const rows = accounts().filter(a => !a.archived).map(a => {
-    const since = checkedOn(a.id);
-    const days = since ? Math.round((Date.parse(t) - Date.parse(since)) / 864e5) : null;
+    const since = /** @type {string} */ (checkedOn(a.id));
+    const days = Math.round((Date.parse(t) - Date.parse(since)) / 864e5);
     const o = opens.find(x => x.wallet === a.id);
     return { a, balance: bal[a.id] || 0, since, days, gap: o ? o.counted - (bal[a.id] || 0) : null };
   });
   const current = rows.filter(x => !x.a.savings), savings = rows.filter(x => x.a.savings);
   const open = current.find(x => x.gap !== null) || savings.find(x => x.gap !== null) || null;
-  const stale = current.filter(x => x.days === null || x.days > staleAfter(x.a)).sort((p, q) => (q.days ?? 1e9) - (p.days ?? 1e9));
+  const stale = current.filter(x => x.days > staleAfter(x.a)).sort((p, q) => q.days - p.days);
   const state = open ? 'loss' : stale.length ? 'warn' : 'ok';
-  const oldest = current.reduce((m, x) => (x.since && (!m || x.since < m) ? x.since : m), /** @type {string|null} */ (null));
+  const oldest = current.reduce((m, x) => (!m || x.since < m ? x.since : m), /** @type {string|null} */ (null));
   const gaps = rows.filter(x => x.gap !== null).length;
   return { current, savings, state, worst: open || stale[0] || null, stale, oldest, gaps };
 }
 /**
  * Le signe d'un portefeuille (2026-12-11, avec l'utilisateur : partout où il se montre avec son solde, on doit voir qu'il
  * n'est pas sûr, sans avoir à cliquer) : 'loss' (un écart ouvert), 'warn' (un portefeuille courant pas vérifié depuis plus
- * de 7 jours, ou jamais), '' ; text : ce qu'il dit, en court. Tout se règle dans Mes soldes.
+ * de 7 jours), '' ; text : ce qu'il dit, en court. Tout se règle dans Mes soldes.
  * @param {string} id @returns {{ tone: ''|'warn'|'loss', text: string }}
  */
 export function walletFlag(id) {
@@ -856,9 +865,7 @@ export function walletFlag(id) {
     return { tone: 'loss', text: !gap ? 'à valider' : gap < 0 ? `il manque ${money(-gap, { cur: a.currency })}` : `${money(gap, { cur: a.currency })} de plus` };
   }
   if (a.savings) return { tone: '', text: '' };
-  const since = checkedOn(id);
-  const days = since ? Math.round((Date.parse(today()) - Date.parse(since)) / 864e5) : null;
-  if (days === null) return { tone: 'warn', text: 'jamais vérifié' };
+  const days = Math.round((Date.parse(today()) - Date.parse(/** @type {string} */ (checkedOn(id)))) / 864e5);
   return days > staleAfter(a) ? { tone: 'warn', text: `pas vérifié depuis ${days} j` } : { tone: '', text: '' };
 }
 /**
@@ -866,8 +873,12 @@ export function walletFlag(id) {
  * dans le solde, 30 sinon (on le regarde moins, il pèse moins sur ce qu'on lit). @param {any} a
  */
 export const staleAfter = a => (a?.excluded ? 30 : 7);
-/** Le jour du dernier compte juste d'un portefeuille (toute vérification finie le laisse juste), ou null. @param {string} id */
-export const checkedOn = id => { const a = account(id); return a?.checkedAt ? String(a.checkedAt).slice(0, 10) : null; };
+/**
+ * Le jour du dernier compte juste d'un portefeuille : sa dernière vérification (finie, elle le laisse juste), sinon le jour où il
+ * a été créé — son solde de départ, c'est toi qui viens de le compter (2027-01-02, avec l'utilisateur : le montant donné au
+ * premier lancement se voyait « jamais vérifié »). null : pas un portefeuille. @param {string} id
+ */
+export const checkedOn = id => { const a = account(id), at = a?.checkedAt || a?.createdAt; return at ? String(at).slice(0, 10) : null; };
 
 // Le ⓘ à côté de « d'habitude » (2026-11-30, avec l'utilisateur : Moi › Affichage, « Expliquer “d'habitude” ») : allumé par
 // défaut, un réglage du téléphone commun aux espaces ; éteint, aucun ⓘ nulle part (la phrase reste).

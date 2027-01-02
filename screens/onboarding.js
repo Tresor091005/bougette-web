@@ -3,8 +3,8 @@
 // régulier ? » (une rentrée programmée et le début du mois), « C'est prêt ». (2026-12-01, avec l'utilisateur ; avant :
 // un seul écran, puis l'accueil vide.) Un compte Google qui ramène ses données : l'espace prend les siennes, pas de
 // nouveaux écrans. Rien n'est écrit avant « C'est parti » (ou « Passer ») : revenir en arrière ne crée jamais de
-// doublon, et quitter en route ne laisse rien. Pas de choix de monnaie ici : le portefeuille a la monnaie principale
-// (la devise se change dans sa fiche, la monnaie d'affichage dans Moi → Monnaie et format).
+// doublon, et quitter en route ne laisse rien. La monnaie se demande avec le premier portefeuille (2027-01-02, avec
+// l'utilisateur ; avant, on la supposait) : c'est la sienne, et la monnaie principale de l'espace.
 import { finishOnboarding, addAccount, nameProblem, categories, createDue, setSettings, settings } from '../core/store.js';
 import { logo, icon } from '../core/icons.js';
 import { wordmark } from '../core/wordmark.js';
@@ -12,9 +12,9 @@ import { buzz, toast, confirmSheet, promptSheet, openSheet, seg, wireSeg, shake,
 import { googleAvailable, account } from '../core/google.js';
 import { linkAccount } from '../core/cloud.js';
 import { isDemo } from '../core/spaces.js';
-import { money, esc, today } from '../core/format.js';
+import { money, esc, today, currencyOf } from '../core/format.js';
 import { monthStartLabel, salaryOf } from '../domain/month-start.js';
-import { pickMonthStart } from './pickers.js';
+import { pickCurrency, pickMonthStart } from './pickers.js';
 import { askIdentity } from './lock.js';
 import { amountSheet } from './amount-sheet.js';
 import { fieldHTML, rowHTML, sheetHead, topbarHTML, wireBack } from './parts.js';
@@ -30,17 +30,17 @@ export function render(app, ctx) {
   // ce qui se décide en chemin, écrit à la fin (commit)
   const f = {
     // « Espèces » et 0 d'avance (2026-12-01, avec l'utilisateur : on peut continuer tout de suite)
-    name: 'Espèces', balance: 0, walletId: /** @type {string|null} */ (null),
+    cur: settings().currency, name: 'Espèces', balance: 0, walletId: /** @type {string|null} */ (null),
     regular: true, day: /** @type {number|string|null} */ (null), amount: 0, dueDone: false,
   };
-  const cur = settings().currency;
   const home = () => { buzz(12); ctx.go('#/', { replace: true }); };
 
   /** Écrit ce qui a été décidé, une seule fois chacun (un nouvel essai après une erreur ne double rien), puis l'accueil. */
   const commit = async (/** @type {boolean} */ withDue) => {
     if (!f.walletId) {
       // le portefeuille de la fiche (addAccount : la commande wallet.create), type courant par défaut, monnaie principale
-      const w = await addAccount({ name: f.name, kind: 'cash', balance: f.balance, currency: cur });
+      if (f.cur !== settings().currency && !(await setSettings({ currency: f.cur }))) return false;
+      const w = await addAccount({ name: f.name, kind: 'cash', balance: f.balance, currency: f.cur });
       if (!w) return false;
       f.walletId = w.id;
     }
@@ -126,15 +126,25 @@ export function render(app, ctx) {
     step = 1;
     const paint = () => {
       const named = !!f.name;
+      $('[data-cur]', app).innerHTML = `<b>${esc(currencyOf(f.cur).name)}</b>${caret}`;
       $('[data-name]', app).innerHTML = `<b${named ? '' : ' class="muted"'}>${esc(named ? f.name : 'Ex. MTN MoMo, Espèces…')}</b>${caret}`;
-      $('[data-bal]', app).innerHTML = `<b>${esc(money(f.balance, { cur }))}</b>${caret}`;
+      $('[data-bal]', app).innerHTML = `<b>${esc(money(f.balance, { cur: f.cur }))}</b>${caret}`;
     };
     frame('Où est ton argent ?',
-      `${fieldHTML({ label: 'Nom', control: '<button type="button" class="field-btn" data-name></button>' })}
+      `${fieldHTML({ label: 'Ta monnaie', control: '<button type="button" class="field-btn" data-cur></button>' })}
+      ${fieldHTML({ label: 'Nom', control: '<button type="button" class="field-btn" data-name></button>' })}
       ${fieldHTML({ label: 'Combien il y a dessus', control: '<button type="button" class="field-btn" data-bal></button>' })}
       <p class="ob-help">Tu en ajouteras d’autres quand tu veux.</p><div class="ob-err" data-err></div>`,
       '<button type="button" class="btn primary" data-next>Continuer</button>', welcome);
     paint();
+    $('[data-cur]', app).onclick = async () => {
+      buzz(6);
+      const c = await pickCurrency({ current: f.cur, title: 'Ta monnaie' });
+      if (!c || c === f.cur) return;
+      // les montants déjà tapés gardent leur valeur (une monnaie avec ou sans centimes)
+      const k = 10 ** (currencyOf(c).dec - currencyOf(f.cur).dec);
+      f.balance = Math.round(f.balance * k); f.amount = Math.round(f.amount * k); f.cur = c; paint();
+    };
     $('[data-name]', app).onclick = async () => {
       buzz(6);
       const v = await promptSheet({ title: 'Nom du portefeuille', value: f.name, placeholder: 'Ex. MTN MoMo, Espèces…', yes: 'Valider', max: 30,
@@ -143,8 +153,8 @@ export function render(app, ctx) {
     };
     $('[data-bal]', app).onclick = async () => {
       buzz(6);
-      const r = await amountSheet({ title: 'Solde de départ', question: 'Combien as-tu dessus aujourd’hui ?', value: f.balance, cur, zero: true,
-        button: v => (v ? `Partir de ${money(v, { cur })}` : 'Partir de zéro') });
+      const r = await amountSheet({ title: 'Solde de départ', question: 'Combien as-tu dessus aujourd’hui ?', value: f.balance, cur: f.cur, zero: true,
+        button: v => (v ? `Partir de ${money(v, { cur: f.cur })}` : 'Partir de zéro') });
       if (r && 'amount' in r) { f.balance = r.amount; paint(); }
     };
     $('[data-next]', app).onclick = () => {
@@ -171,7 +181,7 @@ export function render(app, ctx) {
       $('[data-yes]', app).hidden = !f.regular;
       $('[data-irr]', app).hidden = f.regular;
       $('[data-day]', app).innerHTML = `<b${f.day ? '' : ' class="muted"'}>${f.day ? esc(monthStartLabel(f.day)) : 'Choisir un jour'}</b>${caret}`;
-      $('[data-amt]', app).innerHTML = `<b${f.amount ? '' : ' class="muted"'}>${f.amount ? esc(money(f.amount, { cur })) : 'Indiquer le montant'}</b>${caret}`;
+      $('[data-amt]', app).innerHTML = `<b${f.amount ? '' : ' class="muted"'}>${f.amount ? esc(money(f.amount, { cur: f.cur })) : 'Indiquer le montant'}</b>${caret}`;
     };
     paint();
     wireSeg($('.ob-seg', app), v => { f.regular = v === 'yes'; $('[data-err]', app).innerHTML = ''; paint(); });
@@ -182,8 +192,8 @@ export function render(app, ctx) {
     };
     $('[data-amt]', app).onclick = async () => {
       buzz(6);
-      const r = await amountSheet({ title: 'Ton revenu', question: 'Combien reçois-tu chaque mois ?', value: f.amount, cur,
-        button: v => `Recevoir ${money(v, { cur })}` });
+      const r = await amountSheet({ title: 'Ton revenu', question: 'Combien reçois-tu chaque mois ?', value: f.amount, cur: f.cur,
+        button: v => `Recevoir ${money(v, { cur: f.cur })}` });
       if (r && 'amount' in r) { f.amount = r.amount; $('[data-err]', app).innerHTML = ''; paint(); }
     };
     $('[data-next]', app).onclick = () => {

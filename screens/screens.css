@@ -1,7 +1,7 @@
 /* Styles propres aux écrans : accueil (D3, D10), saisie (D4), mouvement (D5), Mois et Portefeuilles (D9), Journal et fiche d'une opération (D6), catégories (D7, D8),
    premier lancement, Moi et portefeuilles. Jetons dans core/theme.css. */
 
-/* ================= accueil (D3 ; ses tuiles dans core/proto.css) ================= */
+/* ================= accueil (D3 ; sa mise en page dans core/proto.css) ================= */
 /* cloche (ROADMAP 1b) : un point quand un message n'a pas été lu */
 .bell { position: relative; }
 .bell .dot { position: absolute; top: 9px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--loss); box-shadow: 0 0 0 2px var(--paper); }
@@ -1604,8 +1604,8 @@ html.locked :is(.ln-box, .ln-halo) { visibility: hidden; } /* l'app s'est verrou
 .dt-way .label { font-size: var(--fs-body); color: var(--ink-2); }
 .dt-way .big { font-size: 32px; } /* hors échelle : chiffre */
 .dt-prog { margin-top: var(--sp-10); }
-.dt-prog .bar.thick, .dt-prog + .bar.thick { margin: 0; }
-.dt-prog p { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--sp-1) var(--sp-6); margin-top: var(--sp-5); font-size: var(--fs-2nd); color: var(--ink-2); }
+.dt-prog .bar.thick { margin: 0 0 var(--sp-5); }
+.dt-prog .bp-ln { color: var(--ink-2); }
 .dt-prog .loss { color: var(--loss); }
 .dt-pay { width: 100%; margin-top: var(--sp-10); }
 .dt-talk { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-5); }
@@ -1629,17 +1629,19 @@ html.locked :is(.ln-box, .ln-halo) { visibility: hidden; } /* l'app s'est verrou
 .dt-tab .next.late i { box-shadow: inset 0 0 0 2px var(--loss); color: var(--loss); }
 /* ajouter quelqu'un */
 .dt-edit .dt-face { display: grid; justify-items: center; gap: var(--sp-2); width: 100%; margin: var(--sp-2) 0 var(--sp-5); font-size: var(--fs-meta); color: var(--ink-2); }
-.dt-parts-say { margin: var(--sp-7) 0 var(--sp-2); font-size: var(--fs-2nd); color: var(--ink-2); text-align: center; }
-/* le rappel, déjà écrit */
-.dt-letter { display: block; width: 100%; margin: var(--sp-2) 0 var(--sp-7); padding: var(--sp-7) var(--sp-8) var(--sp-8); border: 0; border-radius: var(--r-2xl) var(--r-2xl) 5px var(--r-2xl); background: var(--accent-soft); color: var(--ink); font: 400 16px/1.45 var(--sans); resize: none; overflow: hidden; } /* hors échelle : une bulle ; 16 px, sinon l'iPhone grossit la page en la touchant */
-.dt-tones { display: flex; gap: var(--sp-4); margin-bottom: var(--sp-9); }
-/* saisie : l'onglet « Prêt », l'achat à crédit */
+/* « Rendu quand ? » : en combien de fois, et combien à chaque fois */
+.dt-times .when-nv { min-width: 46px; padding: 0; } /* hors échelle : « 12 fois » ne bouge pas les boutons, et 12 500 000 F tient à côté */
+.dt-times .wk-amt { position: relative; margin-left: auto; padding: 0 var(--sp-4); }
+.dt-times .wk-amt::before { content: ''; position: absolute; inset: -3px 0; } /* hors échelle : l'appui de 44 px */
+.dt-times .wk-amt[disabled] { text-decoration: none; }
+.dt-when .when-say b { display: block; overflow: hidden; white-space: nowrap; } /* du quel au quel : sur une ligne, quitte à écrire plus petit */
+@media (max-width: 345px) { .when-row:has(.dt-times) .when-lb { width: 24px; } .dt-when .when-top .sheet-title { font-size: var(--fs-section); white-space: nowrap; } } /* hors échelle : la place du montant ; « Rendu quand ? » sur une ligne */
+/* saisie : l'onglet « Prêt/dette », l'achat à crédit */
 .e-head .seg.four { flex: 1 1 auto; min-width: 0; }
 .e-head .seg.four button { min-width: 0; padding: 0; }
+@media (max-width: 345px) { .e-head .seg.four button { font-size: var(--fs-meta); letter-spacing: -.02em; } } /* hors échelle : « Prêt/dette » tient dans son quart */
 .e-head .sheet-title { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .e-wallet .dt-head svg { width: 30px; height: 30px; margin-top: -3px; } /* hors échelle : le visage remplit son rond */
-.e-arrow.dt-go { background: var(--accent-soft); }
-.e-arrow.dt-go .ic { color: var(--accent-text); }
 .sc.dt-sc { gap: var(--sp-3); padding-left: var(--sp-4); }
 .dt-sc .dt-head { width: 24px; height: 24px; }
 .dt-sc .dt-head svg { width: 26px; height: 26px; margin-top: -3px; } /* hors échelle : idem */
@@ -1650,13 +1652,4 @@ html.locked :is(.ln-box, .ln-halo) { visibility: hidden; } /* l'app s'est verrou
 :is(.month, .ops-dues) .mrow-go > .dt-head svg { width: 42px; height: 42px; } /* hors échelle : comme les pastilles de 36 px */
 :is(.ops, .ended) .catitems .dt-head { width: 28px; height: 28px; }
 :is(.ops, .ended) .catitems .dt-head svg { width: 32px; height: 32px; } /* hors échelle : comme les pastilles de 28 px */
-/* l'accueil : la tuile, les têtes de chaque côté */
-.pf-who { display: grid; grid-template-columns: 82px auto; align-items: center; } /* hors échelle : les têtes l'une sous l'autre */
-.pf-stack { display: inline-flex; align-items: center; margin: calc(-1 * var(--sp-1)) 0; }
-.pf-stack .dt-head.sm { width: 24px; height: 24px; margin-right: -4px; }
-.pf-stack .dt-head.sm svg { width: 28px; height: 28px; margin-top: -3px; } /* hors échelle : le visage remplit son rond */
-.pf-stack .pill.sm { width: 24px; height: 24px; margin-left: var(--sp-2); }
-.pf-stack small { margin-left: var(--sp-5); font-size: var(--fs-meta); color: var(--ink-2); }
-.pf-wl .gain { color: var(--gain); }
-.pf-wl .loss { color: var(--loss); }
 .e-expr.proposed .nb { padding: 0 var(--sp-2); border-radius: var(--r-sm); background: var(--accent-soft); } /* un montant proposé, comme sélectionné : le premier chiffre le remplace */

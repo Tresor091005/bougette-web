@@ -31,11 +31,16 @@ function when(d) {
   return `Le ${dayShort(d.date)}${rank}${flags}`;
 }
 
-/** Une ligne : une échéance et son étape en cours ; ce qui est promis entre toi et quelqu'un (D24) a sa tête, en + si on te rend. @param {DueItem} d */
+/** Sa pastille : quelqu'un a sa tête (D24), un virement le portefeuille où il va, le reste sa catégorie. @param {import('../domain/dues.js').Due} d @param {string} [size] */
+export function duePill(d, size = '') {
+  const met = debtOfDue(d);
+  return met ? accountPill(met.who, size) : d.kind === 'transfer' ? accountPill(account(d.to || '') || { kind: 'cash' }, size) : chip(d.category ? category(d.category) : null, size);
+}
+
+/** Une ligne : une échéance et son étape en cours ; ce qui est promis entre toi et quelqu'un (D24) est en + si on te rend. @param {DueItem} d */
 function rowHTML(d) {
-  const c = d.category ? category(d.category) : null;
-  const met = debtOfDue(d), back = met?.dir === 'in';
-  const pill = met ? accountPill(met.who) : d.kind === 'transfer' ? accountPill(account(d.to || '') || { kind: 'cash' }, 'sm') : chip(c);
+  const back = debtOfDue(d)?.dir === 'in';
+  const pill = duePill(d, d.kind === 'transfer' && !debtOfDue(d) ? 'sm' : '');
   // pas d'action sur la ligne (2026-11-22, avec l'utilisateur : les gélules prenaient trop de place, un rond ✓ jurait) :
   // la toucher ouvre sa page, où sont Confirmer et Passer
   return `<div class="row mrow due-row" data-due="${esc(d.key)}">
@@ -117,7 +122,7 @@ export const allDuesScreen = {
   render(app, ctx) {
     const items = dueItems();
     // l'intro (2026-11-20, avec l'utilisateur, comme « Tous les budgets ») : ce qui reste à payer, les retards, ce qui rentre
-    // en face ; ce mois-ci, ou jusqu'à la date choisie pour Disponible (2026-12-23, avec l'utilisateur : la tuile « À payer
+    // en face ; ce mois-ci, ou jusqu'à la date choisie pour Disponible (2026-12-23, avec l'utilisateur : sur l'accueil, « À payer
     // d'ici le 4 févr » disait 47 000 F, la page 800 F)
     const rep = budgetReport(), cur = rep.cur;
     const late = items.filter(d => d.state === 'late' && debtOfDue(d)?.dir !== 'in').length; // ce qu'on te doit n'est pas à payer

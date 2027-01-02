@@ -30,7 +30,7 @@ const learned = () => pref('learned') || [];
 /** @param {string} id */
 const markLearned = id => { const l = learned(); if (!l.includes(id)) pref('learned', [...l, id]); };
 /** La prochaine leçon à faire, après celle-ci d'abord. @param {string} [after] */
-export function nextLesson(after = '') {
+function nextLesson(after = '') {
   const done = learned(), k = LESSONS.findIndex(l => l.id === after) + 1;
   return [...LESSONS.slice(k), ...LESSONS.slice(0, k)].find(l => !done.includes(l.id)) || null;
 }
@@ -247,7 +247,7 @@ async function startTry(L, ctx) {
     // la place : ce qu'elle a à dire irait dans l'exercice, et serait perdu
     if (!(await pauseCloud())) { resumeCloud(); toast('La synchro n’a pas fini. Réessaie dans un instant.'); return; }
     await pauseCopies();
-    await enterPractice(practiceCommands(today()));
+    await enterPractice(practiceCommands(today()), L);
   } catch (e) {
     console.error(e);
     resumeCopies(); resumeCloud();
